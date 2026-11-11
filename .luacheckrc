@@ -119,6 +119,13 @@ read_globals = {
 files["tests/"] = { std = "+luajit" }
 -- The headless test client's dev addon (tools/client): it closes a chat box and takes the ready screenshot.
 files["tools/client/"] = { read_globals = { "ChatEdit_DeactivateChat", "Screenshot" } }
+-- The !!DevCheck dev addon (tools/devcheck) and its spec: the client's error frame, its error handler, the world map
+-- toggle, the secure-value check, the addon's saved runs and its slash alias.
+files["tools/devcheck/"] = {
+	read_globals = { "UIErrorsFrame", "seterrorhandler", "ToggleWorldMap", "issecurevariable", "debugstack", "time" },
+	globals = { "DevCheckDB", "SLASH_DEVSMOKE1" },
+}
+files["tests/devcheck_spec.lua"] = { globals = { "DevCheckDB", "SLASH_DEVSMOKE1" } }
 
 -- Tracker colours.
 read_globals[#read_globals + 1] = "OBJECTIVE_TRACKER_COLOR"
