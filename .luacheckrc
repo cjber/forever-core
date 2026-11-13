@@ -104,9 +104,28 @@ files["tests/"] = { std = "+luajit" }
 -- The headless test client's dev addon (tools/client): it closes a chat box and takes the ready screenshot.
 files["tools/client/"] = { read_globals = { "ChatEdit_DeactivateChat", "Screenshot" } }
 -- The !!DevCheck dev addon (tools/devcheck) and its spec: the client's error frame, its error handler, the world map
--- toggle, the secure-value check, the addon's saved runs and its slash alias.
+-- toggle, the secure-value check, the addon's saved runs and its slash alias; the Agent chat tab's window functions,
+-- BugGrabber's own API, and the panels the close command hides.
 files["tools/devcheck/"] = {
-	read_globals = { "UIErrorsFrame", "seterrorhandler", "ToggleWorldMap", "issecurevariable", "debugstack", "time" },
+	read_globals = {
+		"UIErrorsFrame",
+		"seterrorhandler",
+		"ToggleWorldMap",
+		"issecurevariable",
+		"debugstack",
+		"time",
+		"NUM_CHAT_WINDOWS",
+		"GetChatWindowInfo",
+		"FCF_OpenNewWindow",
+		"FCF_SelectDockFrame",
+		"BugGrabber",
+		"ProfessionsFrame",
+		"WorldMapFrame",
+		"SettingsPanel",
+		"HideUIPanel",
+		"C_TradeSkillUI",
+		"C_AddOns",
+	},
 	globals = { "DevCheckDB", "SLASH_DEVSMOKE1" },
 }
 files["tests/devcheck_spec.lua"] = { globals = { "DevCheckDB", "SLASH_DEVSMOKE1" } }
