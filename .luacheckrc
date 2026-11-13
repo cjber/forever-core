@@ -130,10 +130,11 @@ files["tools/devcheck/"] = {
 		"C_TradeSkillUI",
 		"C_AddOns",
 		"DevCheckEval",
+		"DevCheckEvalRun",
 	},
 	globals = { "DevCheckDB", "SLASH_DEVSMOKE1" },
 }
-files["tests/devcheck_spec.lua"] = { globals = { "DevCheckDB", "SLASH_DEVSMOKE1", "DevCheckEval" } }
+files["tests/devcheck_spec.lua"] = { globals = { "DevCheckDB", "SLASH_DEVSMOKE1", "DevCheckEval", "DevCheckEvalRun" } }
 
 -- Tracker colours.
 read_globals[#read_globals + 1] = "OBJECTIVE_TRACKER_COLOR"
