@@ -1,6 +1,6 @@
 std = "lua51"
 max_line_length = 120
-exclude_files = { ".agents/**", ".claude/**", "docs/**", "tools/.cache/**", ".types/**", "types/**", ".release/**", "Nav/**" , ".bugpatrol/runs/**", ".speedpatrol/runs/**", ".sloppatrol/runs/**"}
+exclude_files = { ".agents/**", ".claude/**", "docs/**", "tools/.cache/**", "tools/.venv/**", ".types/**", "types/**", ".release/**", "Nav/**" , ".bugpatrol/runs/**", ".speedpatrol/runs/**", ".sloppatrol/runs/**", "tools/devcheck/!!DevCheck/!!DevCheckInbox/**"}
 globals = {
 	"EventUtil",
 	-- UI/TrackerHost.lua: the companion tracker registry a store build's vendored host still uses.
@@ -125,10 +125,11 @@ files["tools/devcheck/"] = {
 		"HideUIPanel",
 		"C_TradeSkillUI",
 		"C_AddOns",
+		"DevCheckEval",
 	},
 	globals = { "DevCheckDB", "SLASH_DEVSMOKE1" },
 }
-files["tests/devcheck_spec.lua"] = { globals = { "DevCheckDB", "SLASH_DEVSMOKE1" } }
+files["tests/devcheck_spec.lua"] = { globals = { "DevCheckDB", "SLASH_DEVSMOKE1", "DevCheckEval" } }
 
 -- Tracker colours.
 read_globals[#read_globals + 1] = "OBJECTIVE_TRACKER_COLOR"

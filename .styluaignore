@@ -3,3 +3,5 @@ Nav/
 .agents/
 .docs-unused/
 docs/
+tools/devcheck/!!DevCheck/!!DevCheckInbox/
+tools/.venv/
