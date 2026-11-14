@@ -133,6 +133,7 @@ files["tools/devcheck/"] = {
 		"C_AddOns",
 		"DevCheckEval",
 		"DevCheckEvalRun",
+		"Screenshot",
 	},
 	globals = { "DevCheckDB", "SLASH_DEVSMOKE1" },
 }
