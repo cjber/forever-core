@@ -117,6 +117,7 @@ files["tools/devcheck/"] = {
 		"seterrorhandler",
 		"ToggleWorldMap",
 		"issecurevariable",
+		"issecretvalue",
 		"debugstack",
 		"time",
 		"NUM_CHAT_WINDOWS",
@@ -135,7 +136,7 @@ files["tools/devcheck/"] = {
 	},
 	globals = { "DevCheckDB", "SLASH_DEVSMOKE1" },
 }
-files["tests/devcheck_spec.lua"] = { globals = { "DevCheckDB", "SLASH_DEVSMOKE1", "DevCheckEval", "DevCheckEvalRun" } }
+files["tests/devcheck_spec.lua"] = { globals = { "DevCheckDB", "SLASH_DEVSMOKE1", "DevCheckEval", "DevCheckEvalRun", "issecretvalue" } }
 
 -- Tracker colours and the quest item button's client helpers.
 read_globals[#read_globals + 1] = "OBJECTIVE_TRACKER_COLOR"
