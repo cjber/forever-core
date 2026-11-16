@@ -42,6 +42,7 @@ python3 tools/lint_client_calls.py        # refuse a call of a client function t
 python3 tools/forever_perf.py             # the !!DevPerf and !!DevCheck session report
 python3 tools/client/check_client.py job -- tools/client/perf.sh  # one profiled job in the shared session
 python3 tools/client/check_client.py lease     # hold the client for an interactive agent, prints a token
+python3 tools/client/check_client.py lease --desktop  # the client in a nested Desktop for desktool
 python3 tools/client/check_client.py smoke --repo forever-core --ref main  # the release's headless-smoke status
 python3 tools/client/check_client.py proof --repo R --ref SHA --checkout PATH --flow "update notice=/lf"
                                           # record the checkout's .visual-proof.json from a client session
