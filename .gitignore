@@ -17,6 +17,3 @@ scratch/
 .speedpatrol/runs/
 .sloppatrol/runs/
 
-# !!DevCheck's generated eval inbox: tools/devcheck/eval.py writes the snippet there and links it into the client's
-# AddOns as the !!DevCheckInbox addon. It is the only place a snippet is written, so no tracked file changes.
-tools/devcheck/!!DevCheck/!!DevCheckInbox/
