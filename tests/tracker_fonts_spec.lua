@@ -7,10 +7,10 @@ local t = harness.new({ hostSettings = { x = 30, y = -40 } })
 local check = t.check
 local env = t.env
 
-local function NewFont(name, size)
+local function NewFont(name, size, face)
 	local font = { name = name, size = size }
 	function font:GetFont() -- luacheck: ignore 212
-		return "Fonts\\FRIZQT__.TTF", self.size, ""
+		return face or "Fonts\\FRIZQT__.TTF", self.size, ""
 	end
 	function font:SetFont(_, newSize)
 		self.size = newSize
@@ -23,7 +23,9 @@ local function NewFont(name, size)
 end
 env.ObjectiveTrackerLineFont = NewFont("ObjectiveTrackerLineFont", 1)
 env.ObjectiveTrackerHeaderFont = NewFont("ObjectiveTrackerHeaderFont", 1)
-env.ChatFontNormal = NewFont("ChatFontNormal", 14)
+-- The chat font is Arial Narrow on Roman locales; the game's own tracker fonts and GameFontNormal are Friz Quadrata.
+env.ChatFontNormal = NewFont("ChatFontNormal", 14, "Fonts\\ARIALN.TTF")
+env.GameFontNormal = NewFont("GameFontNormal", 12)
 env.CreateFont = function(name)
 	local font = NewFont(name, 0)
 	env[name] = font
@@ -60,6 +62,7 @@ t.drain()
 local lineFallback, headerFallback = env.ForeverCoreTrackerLineFont, env.ForeverCoreTrackerHeaderFont
 check(lineFallback and lineFallback.size == 12, "line text falls back to the game's 12 px minimum")
 check(headerFallback and headerFallback.size == 14, "section header falls back to the 14 px minimum")
+check(headerFallback and select(1, headerFallback:GetFont()) == "Fonts\\FRIZQT__.TTF", "the fallback keeps the UI face")
 check(lineFallback and lineFallback.shadow and lineFallback.shadow[2] == -1, "the fallback carries a shadow")
 check(line.Text.font == lineFallback and line.Dash.font == lineFallback, "a line's text and dash use the fallback")
 check(block.HeaderText.font == lineFallback, "a block header uses the fallback")
@@ -81,5 +84,24 @@ t.recheck("QUEST_LOG_UPDATE")
 check(line.Text.font == lineFallback, "a font shrunk after the first layout falls back without a placement change")
 t.drain()
 check(module.updates > before, "the shrunk font lays the section out again")
+
+-- Edit Mode scales the stock 14 pt header to 13.999999046326, a 32-bit float short of 14: still readable, so the
+-- text stays on the shared font, and a fallback follows it back (#1134).
+env.ObjectiveTrackerHeaderFont.size = 13.999999046326
+env.ObjectiveTrackerLineFont.size = 11.999999046326
+module.Header.Text.font, line.Text.font = env.ObjectiveTrackerHeaderFont, env.ObjectiveTrackerLineFont
+t.host:MarkDirty()
+t.drain()
+check(module.Header.Text.font == env.ObjectiveTrackerHeaderFont, "a float-rounded 14 pt header keeps the shared font")
+check(line.Text.font == env.ObjectiveTrackerLineFont, "a float-rounded 12 pt line stays on the shared font")
+env.ObjectiveTrackerHeaderFont.size = 1
+module.Header.Text.font = env.ObjectiveTrackerHeaderFont
+t.host:MarkDirty()
+t.drain()
+check(module.Header.Text.font == headerFallback, "a shrunk header still falls back")
+env.ObjectiveTrackerHeaderFont.size = 13.999999046326
+t.host:MarkDirty()
+t.drain()
+check(module.Header.Text.font == env.ObjectiveTrackerHeaderFont, "a fallback header follows a float-rounded 14 pt font")
 
 print("tracker_fonts_spec: " .. t.checks() .. " checks passed")
