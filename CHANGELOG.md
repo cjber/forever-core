@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.17.8] - 2026-11-29
+
+### Fixed
+
+- **Tracker section headers keep the game's font.** A header at the stock 14 pt size no longer reads as too small because of a float rounding error, so it stays on the shared tracker font instead of falling back to Arial Narrow. A fallback header also uses the game's UI face, and returns to the shared font once that is readable. (#1134)
+
 ## [1.17.7] - 2026-11-27
 
 ### Fixed
