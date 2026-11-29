@@ -322,13 +322,22 @@ local pools
 
 -- Edit Mode sizes the shared tracker fonts, and a tracker replacement can shrink them and their stock sources to 1 px
 -- (EllesmereUI does, and strips their shadow), so every section's text turned unreadable at once (#1099). The text
--- core builds keeps its own fallback fonts at the game's minimum sizes, in the chat font's locale-aware face with a
+-- core builds keeps its own fallback fonts at the game's minimum sizes, in the game font's locale-aware face with a
 -- shadow, and follows the shared font again once that is readable. The game's own tracker is never touched.
 local LINE_FONT, LINE_FALLBACK, LINE_MINIMUM = "ObjectiveTrackerLineFont", "ForeverCoreTrackerLineFont", 12
 local HEADER_FONT, HEADER_FALLBACK, HEADER_MINIMUM = "ObjectiveTrackerHeaderFont", "ForeverCoreTrackerHeaderFont", 14
 
 ---@type table<FontString, boolean>
 local usingFallback = setmetatable({}, { __mode = "k" })
+
+-- Font heights are whole pixels but come back as 32-bit floats (the stock 14 pt header reads 13.999999046326 once Edit
+-- Mode scales it), so a height is compared rounded: a strict comparison called a readable font too small (#1134).
+---@param size any
+---@param minimum number
+---@return boolean readable false when size is not a number
+local function IsReadable(size, minimum)
+	return type(size) == "number" and math.floor(size + 0.5) >= minimum
+end
 
 ---@param text FontString?
 ---@param shared string the font object the game gives this text
@@ -341,8 +350,7 @@ local function ReadableFont(text, shared, fallback, minimum)
 	end
 	if usingFallback[text] then
 		local face = rawget(_G, shared) --[[@as Font?]]
-		local size = face and select(2, face:GetFont())
-		if type(size) ~= "number" or size < minimum then
+		if not (face and IsReadable(select(2, face:GetFont()), minimum)) then
 			return false
 		end
 		text:SetFontObject(shared)
@@ -350,11 +358,11 @@ local function ReadableFont(text, shared, fallback, minimum)
 		return true
 	end
 	local size = select(2, text:GetFont())
-	if type(size) ~= "number" or size >= minimum then
+	if type(size) ~= "number" or IsReadable(size, minimum) then
 		return false
 	end
 	if not rawget(_G, fallback) then
-		local file, _, flags = ChatFontNormal:GetFont()
+		local file, _, flags = GameFontNormal:GetFont()
 		local font = CreateFont(fallback)
 		font:SetFont(file, minimum, flags)
 		font:SetShadowColor(0, 0, 0, 1)
