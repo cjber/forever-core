@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location(
@@ -58,6 +59,12 @@ class RestrictionClassesTest(unittest.TestCase):
         self.assertEqual(rows["SimpleScriptRegionAPI_SetPassThroughButtons"], ["nocombat"])
         self.assertEqual(rows["CopyToClipboard"], ["always"])
         self.assertIn(["untagged"], rows.values())
+
+    def test_client_evidence_classifies_a_name_with_no_wiki_tag(self):
+        name = "C_Bank.PurchaseBankTab"
+        with patch.object(fetch, "restricted_names", return_value=[("F", name)]):
+            self.assertEqual(fetch.fetch_restrictions(Path()), {name: ["always"]})
+        self.assertEqual(self.rows()[name], ["always"])
 
     def test_a_noscript_name_is_not_refused_to_addon_file_code(self):
         rows = self.rows()
