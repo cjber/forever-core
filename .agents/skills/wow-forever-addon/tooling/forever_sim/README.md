@@ -138,8 +138,9 @@ end)
   time, and an `untagged` name keeps the combat-only rule. A name can carry more than one class (a tag of
   `protected,hwevent` is `always,hwevent`), and the call is refused when any of them applies. Only `protected` is
   `always`: a tag the sim cannot model (`noscript`, which blocks `/run` and `loadstring` rather than addon file code,
-  `secureframe`, `restrictedframe`, or a state such as an instance) stays untagged. A name observed to differ from
-  the wiki is overridden beside the global and widget rules, with the issue that saw it. A widget method is keyed by
+  `secureframe`, `restrictedframe`, or a state such as an instance) stays untagged. When the wiki omits a class,
+  the pin generator can use cited client evidence. The global and widget rules also carry client-observed
+  overrides. A widget method is keyed by
   its documented system (`SimpleButtonAPI_SetEnabled`) or, for a block the live client recorded, by its own name
   (`SetEnabled`): `fetch.py --refresh-restrictions --probe <ForeverProbe SavedVariables>` merges every call the
   client refused into the pin, classed from the recorded event and combat state.
