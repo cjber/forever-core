@@ -210,6 +210,24 @@ test("an always restriction is refused out of combat", function()
 	assert(sim:expectError("tried to call the protected function 'CopyToClipboard()'"))
 end)
 
+test("PurchaseBankTab blocks addon execution and allows secure execution", function()
+	local sim = fixtureSim("SimRestrictionProbe")
+	local purchases = 0
+	sim.impl["C_Bank.PurchaseBankTab"] = function()
+		purchases = purchases + 1
+	end
+	local before = #sim.actions
+	sim:runAs("SimRestrictionProbe", "C_Bank.PurchaseBankTab(Enum.BankType.Character)")
+	local block = sim.actions[before + 1]
+	assert(block and block.event == "ADDON_ACTION_BLOCKED", "the addon call did not record a taint block")
+	assert(block.addon == "SimRestrictionProbe" and block.func == "C_Bank.PurchaseBankTab()")
+	assert(purchases == 0, "the blocked call reached the implementation")
+
+	sim.G.C_Bank.PurchaseBankTab(sim.G.Enum.BankType.Character)
+	assert(purchases == 1, "the secure call did not reach the implementation")
+	assert(#sim.actions == before + 1, "the secure call recorded a taint block")
+end)
+
 -- The live client refused both from shipped builds (cjber/forever-core#538): OpenTradeSkill to tainted code at any
 -- time, and C_UI.Reload to tainted code outside a hardware event.
 test("OpenTradeSkill is refused to tainted code at any time", function()
