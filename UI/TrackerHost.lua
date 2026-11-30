@@ -827,6 +827,7 @@ local function RegionEnd(block, region, ends)
 	if not point or not point:find("TOP", 1, true) then
 		return nil
 	end
+	---@type number?
 	local anchorEnd = 0
 	if anchor and anchor ~= block then
 		anchorEnd = RegionEnd(block, anchor, ends)
