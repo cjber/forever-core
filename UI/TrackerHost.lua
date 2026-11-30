@@ -815,9 +815,73 @@ local function BindTrackerWheel(frame, handler, seen)
 	end
 end
 
--- Sizes the viewport to the cap the column gave this section, shows the bar only when the blocks pass it, and holds
--- the view on the quest at the top. `headerHeight` and `contentsHeight` are Blizzard's own numbers.
-local UsableHeight
+-- Resolve Blizzard's vertical anchors in block units, independent of scroll and slide offsets.
+local function RegionEnd(block, region, ends)
+	if region == block.HeaderText then
+		return region:GetHeight()
+	end
+	if ends[region] then
+		return ends[region]
+	end
+	local point, anchor, relativePoint, _, y = region:GetPoint(1)
+	if not point or not point:find("TOP", 1, true) then
+		return nil
+	end
+	local anchorEnd = 0
+	if anchor and anchor ~= block then
+		anchorEnd = RegionEnd(block, anchor, ends)
+		if not anchorEnd then
+			return nil
+		end
+		if relativePoint and relativePoint:find("TOP", 1, true) then
+			anchorEnd = anchorEnd - anchor:GetHeight()
+		end
+	end
+	local bottom = anchorEnd - (y or 0) + region:GetHeight()
+	ends[region] = bottom
+	return bottom
+end
+
+-- Under screen pressure, keep the first objective and its title visible.
+local function UsableHeight(module)
+	local minimum = module:GetMinimumHeight()
+	if minimum == 0 then
+		return 0
+	end
+	local block = module.firstBlock
+	local ends = {}
+	local first = math.huge
+	for _, line in pairs(block.usedLines or {}) do
+		first = math.min(first, RegionEnd(block, line, ends) or math.huge)
+	end
+	return math.min(minimum, (module.headerHeight or 0) - (tonumber(module.fromHeaderOffsetY) or -10) + first)
+end
+
+local function WholeRowViewport(module, limit)
+	local viewport = 0
+	for _, entry in ipairs(module:BlockStarts()) do
+		local block, start = entry.block, entry.start
+		if start >= limit then
+			break
+		end
+		local bottom = start + (block.height or block:GetHeight() or 0)
+		if bottom <= limit then
+			viewport = bottom
+		else
+			local ends = {}
+			for _, line in pairs(block.usedLines or {}) do
+				local rowEnd = RegionEnd(block, line, ends)
+				if rowEnd and start + rowEnd <= limit then
+					viewport = math.max(viewport, start + rowEnd)
+				end
+			end
+			break
+		end
+	end
+	return viewport
+end
+
+-- Size the viewport within the section's cap and hold the view on the quest at the top.
 function Module:LayoutTrackerScroll()
 	if not self.scrollFrame or InCombatLockdown() then
 		return
@@ -826,6 +890,9 @@ function Module:LayoutTrackerScroll()
 	local body = math.max(0, (self.contentsHeight or 0) - header)
 	local cap = self.trackerCap or body
 	local viewport = math.min(body, math.max(0, cap - header))
+	if viewport > 0 and viewport < body then
+		viewport = WholeRowViewport(self, viewport)
+	end
 	local usable = UsableHeight(self)
 	if header + viewport < usable then
 		viewport = 0
@@ -911,9 +978,7 @@ function Module:UpdateHeight()
 	end
 end
 
--- The first block is the smallest useful expanded viewport: a shorter one shows its header and a clipped objective
--- row, which makes the section unusable even though its scrollbar is visible. This derives the floor from Blizzard's
--- measured header and pooled block metrics, rather than a display-size threshold.
+-- Prefer the measured height of the first complete block.
 function Module:GetMinimumHeight()
 	if not self.trackerScrollable or type(self.IsCollapsed) == "function" and self:IsCollapsed() then
 		return 0
@@ -925,26 +990,6 @@ function Module:GetMinimumHeight()
 	local header = self.headerHeight or 0
 	local offset = tonumber(self.fromHeaderOffsetY) or -10
 	return header + math.max(0, (block.height or block:GetHeight() or 0) - offset)
-end
-
--- Prefer a whole first block, but under screen pressure a title and its first objective still make a readable page.
-UsableHeight = function(module)
-	local minimum = module:GetMinimumHeight()
-	local block = module.firstBlock
-	if minimum == 0 or not block then
-		return minimum
-	end
-	for _, line in pairs(block.usedLines or {}) do
-		local _, anchor, _, _, y = line:GetPoint(1)
-		if block.HeaderText and anchor == block.HeaderText or anchor == block then
-			local title = block.HeaderText and block.HeaderText:GetHeight() or 0
-			return math.min(
-				minimum,
-				(module.headerHeight or 0) - (module.fromHeaderOffsetY or -10) + title - (y or 0) + line:GetHeight()
-			)
-		end
-	end
-	return minimum
 end
 
 -- A scrollable section lays every block out, even the ones past the cap: they live in the scroll child, not in the

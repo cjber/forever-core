@@ -412,10 +412,10 @@ scroll.drain()
 scroll.check(scroll.pending() == 0, "the first layout settles in one frame")
 scroll.check(capped.available == 200, "a section other than Quests caps at 200 units")
 scroll.check(
-	capped.trackerOverflow == true and capped.scrollRange == 329,
+	capped.trackerOverflow == true and capped.scrollRange == 354,
 	"the capped section scrolls its overflow and one line gap of tail room"
 )
-scroll.check(capped:GetContentsHeight() == 200, "the capped section reports its visible height")
+scroll.check(capped:GetContentsHeight() == 175, "the capped section ends at the last complete block")
 scroll.check(capped:GetMinimumHeight() == 75, "the minimum height uses the measured header, offset and first block")
 scroll.check(capped.scrollBar:IsShown(), "an overflowing section shows the minimal scrollbar")
 scroll.check(
@@ -423,7 +423,7 @@ scroll.check(
 	"the bar is the client's EventFrame template, not a Slider"
 )
 scroll.check(
-	capped.scrollBar:GetVisibleExtentPercentage() == 175 / (175 + capped.scrollRange),
+	capped.scrollBar:GetVisibleExtentPercentage() == 150 / (150 + capped.scrollRange),
 	"the bar shows the viewport's fraction"
 )
 scroll.check(capped.ContentsFrame:GetWidth() == capped:GetWidth() - 18, "the bar takes its 18-unit gutter")
@@ -480,13 +480,13 @@ scroll.check(capped.available == 200, "the default cap is restored")
 
 capped:OnTrackerWheel(-1)
 scroll.check(capped.scrollOffset == 60, "the wheel moves one block, not a fixed step")
-scroll.check(math.abs(capped.scrollBar:GetScrollPercentage() - 60 / 329) < 1e-9, "the bar follows the view")
+scroll.check(math.abs(capped.scrollBar:GetScrollPercentage() - 60 / 354) < 1e-9, "the bar follows the view")
 capped.scrollBar:SetScrollPercentage(0.5)
-scroll.check(math.abs(capped.scrollOffset - 164.5) < 1e-9, "dragging the bar moves the view")
+scroll.check(math.abs(capped.scrollOffset - 177) < 1e-9, "dragging the bar moves the view")
 scroll.check(select(5, capped.ContentsFrame:GetPoint()) == capped.scrollOffset, "the contents follow the bar")
 scroll.host:MarkDirty()
 scroll.drain()
-scroll.check(math.abs(capped.scrollOffset - 164.5) < 1e-9, "a layout keeps the view the same way into its top block")
+scroll.check(math.abs(capped.scrollOffset - 177) < 1e-9, "a layout keeps the view the same way into its top block")
 
 scroll.setCombat(true)
 scroll.fire("PLAYER_REGEN_DISABLED")
@@ -645,19 +645,66 @@ for _, section in ipairs(sections) do
 end
 cramped.check(rowTotal <= 166, "row floors keep the column bounded")
 
+local function AddObjectiveRows(ctx, section, titleHeight, rowHeights)
+	local updateHeight = section.baseUpdateHeight
+	section.baseUpdateHeight = function(self)
+		local block = self.firstBlock
+		while block do
+			local title = ctx.env.CreateFrame("Frame")
+			title:SetHeight(titleHeight)
+			block.HeaderText = title
+			block.usedLines = {}
+			local anchor = title
+			for index, height in ipairs(rowHeights) do
+				local line = ctx.env.CreateFrame("Frame")
+				line:SetHeight(height)
+				line:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -self.lineSpacing)
+				block.usedLines[index] = line
+				anchor = line
+			end
+			block = block.nextBlock
+		end
+		updateHeight(self)
+	end
+end
+
+local scaledRows = harness.new({ hostSettings = { scale = 1.5 } })
+scaledRows.first.contentHeight, scaledRows.second.contentHeight = 0, 0
+local upperRows = scaledRows.scrollModule(3, 2, 84)
+local lowerRows = scaledRows.scrollModule(4, 2, 84)
+AddObjectiveRows(scaledRows, upperRows, 16, { 16, 24, 16 })
+AddObjectiveRows(scaledRows, lowerRows, 16, { 16, 24, 16 })
+scaledRows.room(252)
+scaledRows.drain()
+scaledRows.check(upperRows.available == 77, "the scaled column leaves a 77-unit cap for the upper section")
+scaledRows.check(
+	upperRows.trackerViewport == 46,
+	("the viewport should end at row 1 (46), before row 2 (50 to 74); got %g"):format(upperRows.trackerViewport)
+)
+scaledRows.check(lowerRows.trackerViewport == 46, "the lower section also retains its first complete row")
+scaledRows.check(upperRows.scrollBar:IsShown() and lowerRows.scrollBar:IsShown(), "both readable sections scroll")
+scaledRows.check(scaledRows.host:GetHeight() <= 168, "both sections fit in the scaled column")
+scaledRows.room(234)
+scaledRows.drain()
+scaledRows.check(upperRows.trackerViewport == 74, "the upper section fits the second wrapped objective")
+scaledRows.check(
+	lowerRows.trackerViewport == 0 and lowerRows:GetContentsHeight() == 25 and not lowerRows.scrollBar:IsShown(),
+	"the lower section keeps only its header when its first objective cannot fit"
+)
+scaledRows.room(510)
+scaledRows.drain()
+scaledRows.check(upperRows.trackerViewport == 168, "the cutoff includes the offset of the second block")
+scaledRows.check(lowerRows.trackerViewport == 94, "the lower section keeps its complete first block when it fits")
+
 -- A constrained column can clip even its first block: content wheels must traverse that block in both directions.
 local paging = harness.new()
 paging.first.contentHeight, paging.second.contentHeight = 0, 0
 local oversized = paging.scrollModule(3, 1, 500)
--- Model the real block's first objective independently of its many later rows.
-local baseHeight = oversized.baseUpdateHeight
-oversized.baseUpdateHeight = function(self)
-	local line = paging.env.CreateFrame("Frame")
-	line:SetHeight(20)
-	line:SetPoint("TOPLEFT", self.firstBlock, "TOPLEFT", 0, 0)
-	self.firstBlock.usedLines = { line }
-	baseHeight(self)
+local tallRows = {}
+for index = 1, 22 do
+	tallRows[index] = 18
 end
+AddObjectiveRows(paging, oversized, 16, tallRows)
 local objective = paging.env.CreateFrame("Button")
 local clicks = 0
 objective:SetScript("OnClick", function()
@@ -743,6 +790,7 @@ local runs = {
 	scroll,
 	floors,
 	cramped,
+	scaledRows,
 	paging,
 }
 for _, run in ipairs(runs) do
