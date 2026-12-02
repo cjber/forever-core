@@ -569,15 +569,12 @@ class ReleaseGateCheckTest(unittest.TestCase):
             stream.write("          WAGO_API_TOKEN: token\n")
         self.assertTrue(any("retired WAGO_API_TOKEN" in failure for failure in self.check()))
 
-    def test_unadopted_release_warns_without_failing(self):
+    def test_a_release_without_packaged_validation_fails(self):
         self.write()
-        with self.workflow.open("a") as stream:
-            stream.write(f"      # run: {check_consumers.ARCHIVE_COMMAND}\n")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(self.check(), [])
-        self.assertIn("::warning::legacy-forever: .github/workflows/release.yml", out.getvalue())
-        self.assertIn("docs/dependency-transition.md#check-the-built-consumer-zip", out.getvalue())
+        failures = self.check()
+        self.assertEqual(len(failures), 1)
+        self.assertIn("upload must use the validated ZIP", failures[0])
+        self.assertIn("docs/dependency-transition.md#check-the-built-consumer-zip", failures[0])
 
     def test_documented_release_sequence_passes_and_each_bypass_fails(self):
         example = (check_consumers.CORE_ROOT / "docs/dependency-transition.md").read_text().split("```yaml\n")[-1]

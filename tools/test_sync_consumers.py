@@ -723,7 +723,9 @@ class VersionStepTest(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertIn(sync.version_step() + sync.release_gate_step() + packager, text)
         self.assertEqual(self.check(), [])
-        self.assertEqual(check_consumers.check_release_gate("legacy-forever", "main", self.checkouts), [])
+        # The fixture's single packager step still lacks the validated ZIP upload; the pin gate itself passes.
+        failures = check_consumers.check_release_gate("legacy-forever", "main", self.checkouts)
+        self.assertEqual([failure for failure in failures if "validated ZIP" not in failure], [])
 
     def test_a_workflow_without_a_packager_is_left_alone(self):
         (self.root / sync.RELEASE_WORKFLOW).write_text(KILN_RELEASE_WORKFLOW, encoding="utf-8")
