@@ -93,6 +93,9 @@ local BACKGROUND_X, BACKGROUND_Y, BACKGROUND_ALPHA = 10, 3, 0.925
 local CHILD_PAD, ROW_HEIGHT, DIVIDER_HEIGHT, BODY_MAX = 20, 20, 13, 600
 -- A level scrolls past its SetScrollMode extent, or past this one; its scroll bar takes this much room on the right.
 local SCROLL_EXTENT, SCROLL_BAR = 406, 20
+-- The root opens with its top-left corner on the cursor, so its hit area starts this far inside: a second click that
+-- has not moved reaches the button under it and closes the menu, rather than landing on the menu's corner.
+local CURSOR_EDGE = 1
 -- Blizzard_Menu's selection art at its native size: a tick square and a radio, each with its label gap, and the
 -- client's 16-unit submenu arrow (MenuVariants.CreateSubmenuArrow).
 local CHECK_SIZE, RADIO_SIZE, ARROW_SIZE = 12, 18, 16
@@ -212,7 +215,8 @@ end
 ---@return boolean
 local function OverMenu()
 	for _, level in ipairs(levels) do
-		if level:IsShown() and level:IsMouseOver() then
+		local edge = level.depth == 1 and CURSOR_EDGE or 0
+		if level:IsShown() and level:IsMouseOver(-edge, 0, edge, 0) then
 			return true
 		end
 	end
@@ -253,6 +257,7 @@ local function Ensure(depth)
 	scroll:SetScrollChild(body)
 	popup.body, popup.scroll = body, scroll
 	if depth == 1 then
+		popup:SetHitRectInsets(CURSOR_EDGE, 0, CURSOR_EDGE, 0)
 		popup:SetScript("OnShow", function(self)
 			self:RegisterEvent("GLOBAL_MOUSE_DOWN")
 		end)

@@ -160,8 +160,12 @@ local function region(kind, parent)
 	function methods:IsVisible()
 		return self.shown
 	end
-	function methods:IsMouseOver()
+	function methods:IsMouseOver(top, _, left)
+		self.mouseOverInsets = { top, left }
 		return self.mouseOver
+	end
+	function methods:SetHitRectInsets(left, right, top, bottom)
+		self.hitRectInsets = { left, right, top, bottom }
 	end
 	function methods:GetParent()
 		return rawget(self, "parent")
@@ -633,6 +637,11 @@ equal(popup:IsShown(), false, "and it stays closed")
 check(ns.ContextMenu(owner, toggleMenu) ~= nil, "the consumed press does not leak into the next call")
 equal(popup:IsShown(), true, "which opens the menu again")
 owner.mouseOver = false
+-- The menu opens with its corner on the cursor; its hit area and its pointer test both start a unit inside, so a click
+-- that has not moved still reaches the button under that corner.
+equal(table.concat(popup.hitRectInsets, ","), "1,0,1,0", "the root's hit area leaves the cursor's corner to the owner")
+popup.scripts.OnEvent(popup, "GLOBAL_MOUSE_DOWN", "LeftButton")
+equal(table.concat(popup.mouseOverInsets, ","), "-1,1", "and its pointer test matches that hit area")
 
 -- A long entry widens the whole menu rather than being cut.
 local aside = "Overlook Standing - For levels 36-44: the overlook on the ridge"
