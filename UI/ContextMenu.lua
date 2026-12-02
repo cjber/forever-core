@@ -93,6 +93,9 @@ local BACKGROUND_X, BACKGROUND_Y, BACKGROUND_ALPHA = 10, 3, 0.925
 local CHILD_PAD, ROW_HEIGHT, DIVIDER_HEIGHT, BODY_MAX = 20, 20, 13, 600
 -- A level scrolls past its SetScrollMode extent, or past this one; its scroll bar takes this much room on the right.
 local SCROLL_EXTENT, SCROLL_BAR = 406, 20
+-- The root opens with its top-left corner on the cursor, so its hit area starts this far inside: a second click that
+-- has not moved reaches the button under it and closes the menu, rather than landing on the menu's corner.
+local CURSOR_EDGE = 1
 -- Blizzard_Menu's selection art at its native size: a tick square and a radio, each with its label gap, and the
 -- client's 16-unit submenu arrow (MenuVariants.CreateSubmenuArrow).
 local CHECK_SIZE, RADIO_SIZE, ARROW_SIZE = 12, 18, 16
@@ -121,6 +124,7 @@ local HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
 ---@field depth integer
 ---@field description? ForeverMenuDescription
 ---@field opener? ForeverContextMenuRow
+---@field ownerPress? string
 
 -- One frame per open level: levels[1] is the root, each deeper level a submenu cascading beside its parent's row.
 ---@type ForeverContextPopup[]
@@ -211,7 +215,8 @@ end
 ---@return boolean
 local function OverMenu()
 	for _, level in ipairs(levels) do
-		if level:IsShown() and level:IsMouseOver() then
+		local edge = level.depth == 1 and CURSOR_EDGE or 0
+		if level:IsShown() and level:IsMouseOver(-edge, 0, edge, 0) then
 			return true
 		end
 	end
@@ -252,11 +257,17 @@ local function Ensure(depth)
 	scroll:SetScrollChild(body)
 	popup.body, popup.scroll = body, scroll
 	if depth == 1 then
+		popup:SetHitRectInsets(CURSOR_EDGE, 0, CURSOR_EDGE, 0)
 		popup:SetScript("OnShow", function(self)
 			self:RegisterEvent("GLOBAL_MOUSE_DOWN")
 		end)
-		popup:SetScript("OnEvent", function(self)
-			if not OverMenu() and not (self.owner and self.owner:IsMouseOver()) then
+		-- The button that pressed on the owner is remembered so a second left press closes instead of reopening.
+		popup:SetScript("OnEvent", function(self, _, button)
+			if OverMenu() then
+				self.ownerPress = nil
+			elseif self.owner and self.owner:IsMouseOver() then
+				self.ownerPress = button
+			else
 				self:Hide()
 			end
 		end)
@@ -276,7 +287,7 @@ local function Ensure(depth)
 		if depth == 1 then
 			pointer.token, pointer.enter, pointer.leave, pointer.retain = pointer.token + 1, nil, nil, 1
 			self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
-			self.owner = nil
+			self.owner, self.ownerPress = nil, nil
 			GameTooltip_Hide()
 		end
 	end)
@@ -515,14 +526,21 @@ function Draw(frame, root)
 end
 
 -- The suite's one context menu: `generator` fills the root just as it would for MenuUtil.CreateContextMenu. It is
--- drawn in our own frames, so unlike Blizzard's menu it does not taint the gamepad interface's focus.
+-- drawn in our own frames, so unlike Blizzard's menu it does not taint the gamepad interface's focus. A second left
+-- press on the owner closes it, as the game's dropdown buttons do; a right press reopens it at the cursor.
 ---@param owner Region
 ---@param generator fun(owner: Region, root: ForeverMenuDescription)
----@return ForeverMenuDescription
+---@return ForeverMenuDescription?
 function ns.ContextMenu(owner, generator)
+	local frame = levels[1]
+	if frame and frame:IsShown() and frame.owner == owner and frame.ownerPress == "LeftButton" then
+		frame.ownerPress = nil
+		frame:Hide()
+		return nil
+	end
 	local root = New("root")
 	generator(owner, root)
-	local frame = Ensure(1)
+	frame = Ensure(1)
 	frame:Hide()
 	frame.owner = owner
 	WatchPanels()

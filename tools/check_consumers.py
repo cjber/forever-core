@@ -449,19 +449,6 @@ def check_release_gate(repo, branch, local):
             " the packager"
         ]
     jobs = workflow_steps(text)
-    # Archive validation is being adopted one release workflow at a time. Require it for the whole
-    # fleet once every published consumer has it. An attempted adoption already has to validate the upload.
-    if not any(
-        re.search(r"\bpython3\s+-m\s+tools\.forever_tools\.core_archive\b", shell_code(line))
-        for steps in jobs
-        for step in steps
-        for line in step.get("run", "").splitlines()
-    ):
-        print(
-            f"::warning::{repo}: {path}: add packaged ForeverCore validation; "
-            "see docs/dependency-transition.md#check-the-built-consumer-zip"
-        )
-        return []
     return [f"{repo}: {path}: {problem}" for problem in archive_release_problems(jobs)]
 
 
@@ -515,7 +502,7 @@ def archive_release_problems(jobs):
                 failures.append(
                     f"upload must use the validated ZIP: build with args: -d, run `{ARCHIVE_COMMAND}`"
                     " in the same job, verify its SHA-256, then upload with args: -c -z and the"
-                    " validator's archive outputs"
+                    " validator's archive outputs; see docs/dependency-transition.md#check-the-built-consumer-zip"
                 )
     if not uploads:
         failures.append("release workflow has no BigWigs upload of the validated ZIP")
