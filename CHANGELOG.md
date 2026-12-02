@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.17.9] - 2026-12-02
+
+### Fixed
+
+- **A second click on a menu button closes its menu.** The suite's menu now closes when the button that opened it is pressed again, as the game's own dropdowns do, instead of opening again in place. A right click on a row or tracker section still reopens the menu at the cursor. (#1131)
+- **Tracker sections open on a whole objective row.** A section with more rows than room now sizes its scroll area to end on a row, so the first view no longer cuts off the last visible objective, and a section too short to show its title and first objective shows only its header. (#615)
+
+### For addon authors
+
+- **Every release workflow uploads a checked ZIP.** `tools/check_consumers.py` now fails a consumer whose release workflow does not build the ZIP, check its packaged ForeverCore and upload that exact file, where it only warned before. (#1132)
+
 ## [1.17.8] - 2026-11-29
 
 ### Fixed
