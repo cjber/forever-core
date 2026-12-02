@@ -595,6 +595,45 @@ owner.mouseOver = false
 popup.scripts.OnEvent(popup)
 equal(popup:IsShown(), false, "outside click closes menu")
 
+-- A second left press on the owner closes the menu, as the game's own dropdown buttons do, while a right press
+-- reopens it at the cursor.
+local toggles = 0
+local function toggleMenu(_, root)
+	toggles = toggles + 1
+	root:CreateButton("Toggle", function() end)
+end
+ns.ContextMenu(owner, toggleMenu)
+equal(toggles, 1, "the toggle menu opens")
+owner.mouseOver = true
+popup.scripts.OnEvent(popup, "GLOBAL_MOUSE_DOWN", "LeftButton")
+equal(popup:IsShown(), true, "a left press on the owner leaves the menu up until the click is handled")
+equal(ns.ContextMenu(owner, toggleMenu), nil, "a second left press on the owner returns no menu")
+equal(popup:IsShown(), false, "and closes it")
+equal(toggles, 1, "without running the generator again")
+
+ns.ContextMenu(owner, toggleMenu)
+equal(toggles, 2, "the next open builds a fresh menu")
+popup.scripts.OnEvent(popup, "GLOBAL_MOUSE_DOWN", "RightButton")
+check(ns.ContextMenu(owner, toggleMenu) ~= nil, "a second right press returns the new root")
+equal(popup:IsShown(), true, "and reopens the menu at the cursor")
+equal(toggles, 3, "the generator runs again")
+
+owner.mouseOver = false
+popup.mouseOver = false
+popup.scripts.OnEvent(popup, "GLOBAL_MOUSE_DOWN", "LeftButton")
+equal(popup:IsShown(), false, "a left press over another frame closes the menu as before")
+ns.ContextMenu(owner, toggleMenu)
+equal(popup:IsShown(), true, "and the next call opens it")
+
+ns.ContextMenu(owner, toggleMenu)
+owner.mouseOver = true
+popup.scripts.OnEvent(popup, "GLOBAL_MOUSE_DOWN", "LeftButton")
+equal(ns.ContextMenu(owner, toggleMenu), nil, "a recorded left press closes the menu")
+equal(popup:IsShown(), false, "and it stays closed")
+check(ns.ContextMenu(owner, toggleMenu) ~= nil, "the consumed press does not leak into the next call")
+equal(popup:IsShown(), true, "which opens the menu again")
+owner.mouseOver = false
+
 -- A long entry widens the whole menu rather than being cut.
 local aside = "Overlook Standing - For levels 36-44: the overlook on the ridge"
 ns.ContextMenu(owner, function(_, root)
