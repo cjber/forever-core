@@ -135,7 +135,8 @@ scenario("actionbar1110: a long tracker column clears the action bar and its gry
 	assert(hiddenBottom < capBottom + capHeight, "the column can use the hidden gryphon's space")
 
 	caps:Show()
-	right:SetScale(1.5)
+	-- The viewport ends on a whole row, so a scale must cost more than one row to move the column.
+	right:SetScale(2.5)
 	layout()
 	local _, scaledBottom = sim:rect(column)
 	assert(scaledBottom > visibleBottom, "the scaled gryphon needs more room")
