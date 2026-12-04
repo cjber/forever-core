@@ -3,6 +3,7 @@
 ---@field L table<string, string>
 ---@field Art table
 ---@field CutText fun(text: string, limit: integer): string
+---@field Readable fun(value: any): any the value, or nil when the client holds it secret (Core/SafeCall.lua)
 ---@field ReportTitle? string
 ---@field ReportLines? fun(): string[]
 ---@field SafeCallFor? fun(name: string): ForeverSafeCallContext
