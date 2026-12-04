@@ -30,6 +30,99 @@ local MEMORY_WIDTH = 9
 ---@type string[]?
 local snapshot
 
+-- Work the client bills to ForeverCore's own frame, because core is the addon that ran it: a consumer's ready
+-- callback and each call of a tracker section's Update. Core times each call itself, per addon and kind, as a count,
+-- a total and a peak in milliseconds. Nothing is sampled in the background, so the table holds one small entry per
+-- addon and kind.
+---@type table<string, table<string, ForeverHostTiming>>
+local hostTimings = {}
+
+-- A consumer's bound SafeCall names the addon a tracker section belongs to. The function itself carries no name, so
+-- Register tags the closure it hands out, and the host attributes a section's Update through it.
+---@type table<function, string>
+local safeCallOwners = setmetatable({}, { __mode = "k" })
+
+---@param callback function
+---@param addon string
+function ns.NameSafeCall(callback, addon)
+	if type(callback) == "function" and type(addon) == "string" then
+		safeCallOwners[callback] = addon
+	end
+end
+
+---@param callback function?
+---@return string?
+function ns.SafeCallOwner(callback)
+	return type(callback) == "function" and safeCallOwners[callback] or nil
+end
+
+-- The client's high-resolution timer. A harness without it runs every callback untouched and stores nothing.
+---@return function?
+local function Clock()
+	local clock = rawget(_G, "debugprofilestop")
+	return type(clock) == "function" and clock or nil
+end
+
+---@param addon string
+---@param kind string
+---@param elapsed number
+local function AddTiming(addon, kind, elapsed)
+	local kinds = hostTimings[addon]
+	if kinds == nil then
+		kinds = {}
+		hostTimings[addon] = kinds
+	end
+	local timing = kinds[kind]
+	if timing == nil then
+		timing = { count = 0, total = 0, peak = 0 }
+		kinds[kind] = timing
+	end
+	timing.count = timing.count + 1
+	timing.total = timing.total + elapsed
+	if elapsed > timing.peak then
+		timing.peak = elapsed
+	end
+end
+
+-- Records the call that started at `started` and passes its results through, without a closure per call.
+---@param addon string
+---@param kind string
+---@param clock function
+---@param started number
+---@return any ...
+local function Finish(addon, kind, clock, started, ...)
+	AddTiming(addon, kind, clock() - started)
+	return ...
+end
+
+-- Run `fn(...)` and record how long it took against `addon` and `kind`, then return its results. The call is not
+-- caught: a failure reaches the caller's own handler with its stack intact, and only completed calls are timed.
+---@param addon string
+---@param kind string
+---@param fn function
+---@return any ...
+function ns.Timed(addon, kind, fn, ...)
+	local clock = Clock()
+	if clock == nil then
+		return fn(...)
+	end
+	return Finish(addon, kind, clock, clock(), fn(...))
+end
+
+-- A fresh copy of every host timing, so a reader can hold one without changing the accumulator.
+---@return table<string, table<string, ForeverHostTiming>>
+function ns.HostTimings()
+	local copies = {}
+	for addon, kinds in pairs(hostTimings) do
+		local byKind = {}
+		for kind, timing in pairs(kinds) do
+			byKind[kind] = { count = timing.count, total = timing.total, peak = timing.peak }
+		end
+		copies[addon] = byKind
+	end
+	return copies
+end
+
 -- A value the client holds secret cannot be read or formatted (Core/SafeCall.lua, loaded first).
 local Readable = ns.Readable
 
@@ -238,10 +331,40 @@ local function Row(label, values, memory)
 	return table.concat(parts, " ")
 end
 
--- The whole section: the heading, the overall rows and one row per dependent addon. Missing client APIs are said in
--- one line rather than raised, so a report always opens.
+-- The time core spent running each addon's own work, as its own block under the profiler rows. It is core's own
+-- measurement, so it reads the same with the client's profiler off or missing.
+---@return string[]
+local function HostWorkLines()
+	local timings = ns.HostTimings()
+	local names = {}
+	for name in pairs(timings) do
+		names[#names + 1] = name
+	end
+	if #names == 0 then
+		return {}
+	end
+	table.sort(names)
+	local lines = { L["Performance: work ForeverCore ran for each addon:"] }
+	for _, name in ipairs(names) do
+		local startup = timings[name].startup
+		local tracker = timings[name].tracker
+		lines[#lines + 1] = L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s updates"]:format(
+			name,
+			startup and ("%.3f"):format(startup.total) or "-",
+			startup and startup.count or 0,
+			tracker and ("%.3f"):format(tracker.total) or "-",
+			tracker and ("%.3f"):format(tracker.peak) or "-",
+			tracker and tracker.count or 0
+		)
+	end
+	return lines
+end
+
+-- The whole section: the heading, the overall rows and one row per dependent addon, then the work core ran for them.
+-- Missing client APIs are said in one line rather than raised, so a report always opens.
 ---@return string[]
 local function Read()
+	local lines = { L["Performance (read when this window opened):"] }
 	local profiler = Profiler()
 	if
 		profiler == nil
@@ -250,28 +373,28 @@ local function Read()
 		or type(profiler.GetApplicationMetric) ~= "function"
 		or type(profiler.GetAddOnMetric) ~= "function"
 	then
-		return { L["Performance (read when this window opened):"], L["Performance: not available on this client."] }
+		lines[#lines + 1] = L["Performance: not available on this client."]
+	elseif not ProfilerEnabled(profiler) then
+		lines[#lines + 1] = L["Performance: the client's add-on profiler is off."]
+	else
+		lines[#lines + 1] = Header()
+		lines[#lines + 1] = Row(L["All addons"], Values(profiler.GetOverallMetric), nil)
+		lines[#lines + 1] = Row(L["Application"], Values(profiler.GetApplicationMetric), nil)
+		local refresh = rawget(_G, "UpdateAddOnMemoryUsage")
+		local memory = rawget(_G, "GetAddOnMemoryUsage")
+		if type(refresh) == "function" then
+			pcall(refresh)
+		end
+		for _, name in ipairs(Dependents()) do
+			local kb = AddonMemory(name)
+			lines[#lines + 1] = Row(name, Values(profiler.GetAddOnMetric, name), kb)
+		end
+		if type(memory) ~= "function" then
+			lines[#lines + 1] = L["Memory: not available on this client."]
+		end
 	end
-	if not ProfilerEnabled(profiler) then
-		return {
-			L["Performance (read when this window opened):"],
-			L["Performance: the client's add-on profiler is off."],
-		}
-	end
-	local lines = { L["Performance (read when this window opened):"], Header() }
-	lines[#lines + 1] = Row(L["All addons"], Values(profiler.GetOverallMetric), nil)
-	lines[#lines + 1] = Row(L["Application"], Values(profiler.GetApplicationMetric), nil)
-	local refresh = rawget(_G, "UpdateAddOnMemoryUsage")
-	local memory = rawget(_G, "GetAddOnMemoryUsage")
-	if type(refresh) == "function" then
-		pcall(refresh)
-	end
-	for _, name in ipairs(Dependents()) do
-		local kb = AddonMemory(name)
-		lines[#lines + 1] = Row(name, Values(profiler.GetAddOnMetric, name), kb)
-	end
-	if type(memory) ~= "function" then
-		lines[#lines + 1] = L["Memory: not available on this client."]
+	for _, line in ipairs(HostWorkLines()) do
+		lines[#lines + 1] = line
 	end
 	return lines
 end

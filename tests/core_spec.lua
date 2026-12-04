@@ -255,9 +255,12 @@ end
 ns.DebugCommand = function()
 	return true
 end
+ns.HostTimings = function()
+	return {}
+end
 
 env.SlashCmdList = {}
-ns.CoreAPI = { version = 2, minor = 2 }
+ns.CoreAPI = { version = 2, minor = 4 }
 local framesBeforeExpose = #coreFrames
 local expose = assert(loadfile("Expose.lua"))
 setfenv(expose, env)
@@ -283,6 +286,7 @@ for _, field in ipairs({
 	"Family",
 	"Credits",
 	"ContextMenu",
+	"HostTimings",
 }) do
 	check(ForeverCore[field] ~= nil, "the core publishes " .. field)
 end

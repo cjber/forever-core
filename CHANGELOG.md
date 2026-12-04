@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.1] - 2026-12-04
+
+### Changed
+
+- The report's **Performance** section now shows how long each addon's own startup and tracker work took when
+  ForeverCore ran it, instead of leaving that time on ForeverCore's own row.
+
 ## [1.18.0] - 2026-12-04
 
 <!-- discord-image: docs/screenshots/tracker.png -->

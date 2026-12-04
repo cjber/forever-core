@@ -168,7 +168,7 @@ def plan(
             "local template = core.TrackerLine.template\n"
             'assert(type(template) == "string", "ForeverCore template unavailable")\n'
             "resources = { template = template, mode = selected.mode, root = selected.root }\n"
-            "readyCore = core\ntryStart()\nend)\n"
+            "readyCore = core\ntryStart()\nend, addon)\n"
         ).encode()
     )
     loads = [prefix + graph[0], prefix + "Begin.lua"]
