@@ -274,6 +274,7 @@ local state = {
 	loginRan = false,
 	booting = false,
 	readyRunning = false,
+	readyFolder = nil,
 	scheduled = false,
 	candidates = {},
 	byFolder = {},
@@ -659,11 +660,26 @@ local function ServesConsumers(core)
 end
 
 -- A consumer callback is not a boot chunk: it runs after the winner owns the session. One failure is reported and
--- recorded without stopping the next callback.
-local function CallReady(callback)
-	return Protected("callbackError", function()
+-- recorded without stopping the next callback. The callback is timed against the consumer's folder, because the
+-- client's profiler bills it to core's loading frame instead.
+---@param entry { folder: string?, callback: function }
+local function CallReady(entry)
+	local callback = entry.callback
+	local folder = entry.folder
+	local previous = state.readyFolder
+	state.readyFolder = folder
+	local ok, err = Protected("callbackError", function()
+		-- The runtime's own namespace carries the one accumulator (Core/Performance.lua). A legacy table has none, so
+		-- its callbacks run untimed rather than billed to the wrong addon.
+		local runtime = state.namespace
+		local timed = runtime ~= nil and runtime.Timed or nil
+		if folder ~= nil and type(timed) == "function" then
+			return timed(folder, "startup", callback, state.facade, Loader.Selected())
+		end
 		return callback(state.facade, Loader.Selected())
 	end)
+	state.readyFolder = previous
+	return ok, err
 end
 
 -- Registration order is run order. A callback that registers another OnReady while this loop runs queues it after
@@ -915,15 +931,25 @@ end
 
 -- Ready callbacks are consumer files that cannot touch Core until activation. Registration order is run order, and
 -- a registration made after activation runs at once. A registration made from inside a ready callback queues behind
--- the callbacks already waiting. One callback's error is reported and recorded without stopping the next.
-function Loader.OnReady(callback)
+-- the callbacks already waiting. One callback's error is reported and recorded without stopping the next. The folder
+-- is optional for an older packaged consumer; when given, the callback is timed against that consumer.
+---@param folder string? the consumer's folder, or the callback when no folder is given
+---@param callback? function
+function Loader.OnReady(folder, callback)
+	if type(folder) == "function" then
+		callback, folder = folder, state.readyFolder
+	end
 	if type(callback) ~= "function" then
 		error("ForeverCoreLoader.OnReady: function expected", 2)
 	end
-	if state.activated and not state.booting and not state.readyRunning then
-		return CallReady(callback)
+	if type(folder) ~= "string" or folder == "" then
+		folder = nil
 	end
-	state.onReady[#state.onReady + 1] = callback
+	local entry = { folder = folder, callback = callback }
+	if state.activated and not state.booting and not state.readyRunning then
+		return CallReady(entry)
+	end
+	state.onReady[#state.onReady + 1] = entry
 	return true
 end
 

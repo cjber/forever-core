@@ -1095,6 +1095,27 @@ local function ReportRefusal(reason)
 	ns.ReportRefusal(reason)
 end
 
+-- The addon a section belongs to is the folder core's Register bound to its SafeCall. A section attached with its own
+-- function has no known owner, so it runs untimed rather than being billed to core.
+---@param module ForeverTrackerModule
+---@return string?
+local function SectionOwner(module)
+	local owner = ns.SafeCallOwner
+	return type(owner) == "function" and owner(module.safeCall) or nil
+end
+
+-- A section's render runs through the one accumulator, so the report can say how long each addon's own tracker work
+-- took instead of leaving it on core's frame in the client profiler.
+---@param module ForeverTrackerModule
+---@param available number
+local function TimedUpdate(module, available)
+	local addon = SectionOwner(module)
+	if addon ~= nil and type(ns.Timed) == "function" then
+		return ns.Timed(addon, "tracker", module.Update, module, available)
+	end
+	return module.Update(module, available)
+end
+
 -- The cap a section gets from the column. A scrollable section never takes more than 200 units, except the one that
 -- asks for the rest of the column, which is measured after the others have laid themselves out.
 ---@param module ForeverTrackerModule
@@ -1163,7 +1184,7 @@ local function LayoutPass(width, available)
 		end
 		local previousMinimum = type(module.GetMinimumHeight) == "function" and module:GetMinimumHeight() or 0
 		local previousUsable = module.trackerScrollable and UsableHeight(module) or 0
-		local ok = RunSafe(module.safeCall, "tracker section update", module.Update, module, cap)
+		local ok = RunSafe(module.safeCall, "tracker section update", TimedUpdate, module, cap)
 		local minimum = 0
 		if ok and type(module.GetMinimumHeight) == "function" then
 			minimum = module:GetMinimumHeight()

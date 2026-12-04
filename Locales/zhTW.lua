@@ -132,3 +132,7 @@ L["Reset tab position"] = "重設分頁位置" -- mt
 L["ForeverCore no longer has its own quest list. It never hides or moves the game's or Questie's quest tracker. Each addon's %s setting only places the Forever column."] =
 	"ForeverCore 已不再提供自己的任務列表。它從不隱藏或移動遊戲內建或 Questie 的任務追蹤器。各插件的「%s」設定只會調整 Forever 欄的位置。"
 L["Usage: /fcore report, /fcore debug, /fcore tracker"] = "用法：/fcore report, /fcore debug, /fcore tracker"
+
+L["Performance: work ForeverCore ran for each addon:"] = "效能：ForeverCore 為每個插件執行的工作："
+L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"] =
+	"%s：啟動 %s 毫秒，共 %s 次呼叫；追蹤器總計 %s 毫秒，峰值 %s 毫秒，共 %s 次轉譯"

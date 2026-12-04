@@ -6,8 +6,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
 
 - `Core.lua`: ForeverCore's own install of the host's settings (`ns.TrackerHostSettings`), the one `ADDON_LOADED`
   handler that makes `ForeverCoreDB`, and the hooks that attach core's journal and log and run the tracker migration.
-- `Expose.lua`: the public `ForeverCore` table (`API = 2`), its modules, `Register`, `/fcore` and `/forever debug`; the
-  last file the TOC loads, because it publishes what the modules built.
+- `Expose.lua`: the public `ForeverCore` table (`API = 2`), its modules, `Register`, `HostTimings`, `/fcore` and
+  `/forever debug`; the last file the TOC loads, because it publishes what the modules built.
 - `Core/SafeCall.lua`: one global error handler for every registered addon, attributing by `AddOns/<name>/`; the
   per-addon context's `SafeCall`, `RecordError`, `CaughtErrors` and journal live here.
 - `Core/Log.lua`: the structured log and its 200-line saved ring per addon, the one `/forever debug` switch and the
@@ -17,8 +17,10 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   on the way `!!DevSessionLog` does, and puts them back on `/forever debug off` or at the next login (`PLAYER_ENTERING_WORLD` with `isInitialLogin`; a reload keeps it). The originals are
   saved only on the first change, so a reload never records the capture's own values.
 - `Core/Performance.lua`: the report's performance section: every loaded addon that depends on ForeverCore gets the
-  `C_AddOnProfiler` metrics and its memory, with the all-addon and application figures above them. It is read once
-  when the report window opens, never sampled in the background.
+  `C_AddOnProfiler` metrics and its memory, with the all-addon and application figures above them. It also times the
+  work core runs for each addon itself (`ns.Timed`): the addon's ready callback and each render of its tracker
+  section, per addon and kind as a count, total and peak. It is read once when the report window opens, never sampled
+  in the background, and the host work block reads the same with the client's profiler off.
 - `Core/OpenMap.lua` and `Core/OpenSettings.lua`: core's shared openers for the client's restricted world map and
   settings panel functions, each run through `CreateSecureDelegate`, never in combat. They are runtime files, published
   as `ForeverCore.OpenMap` and `ForeverCore.OpenSettingsPanel`, not vendored into any consumer.

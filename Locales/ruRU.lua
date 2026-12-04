@@ -144,3 +144,8 @@ L["ForeverCore no longer has its own quest list. It never hides or moves the gam
 	"У ForeverCore больше нет собственного списка заданий. Он никогда не скрывает и не перемещает список отслеживаемых заданий игры или Questie. Настройка «%s» в каждом аддоне задаёт только положение колонки Forever."
 L["Usage: /fcore report, /fcore debug, /fcore tracker"] =
 	"Использование: /fcore report, /fcore debug, /fcore tracker"
+
+L["Performance: work ForeverCore ran for each addon:"] =
+	"Производительность: работа, которую ForeverCore выполнил для каждого аддона:"
+L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"] =
+	"%s: запуск %s мс за %s вызовов; трекер %s мс всего, пик %s мс за %s отрисовок"

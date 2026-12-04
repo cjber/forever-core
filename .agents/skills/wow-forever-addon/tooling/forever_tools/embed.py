@@ -154,7 +154,7 @@ local function Deliver(missed, before)
 end
 
 local inline = true
-ForeverCoreLoader.OnReady(function()
+ForeverCoreLoader.OnReady(addon, function()
 	-- The files run whether or not ForeverCore started: with no core, the addon's own require gate (Core/Require.lua)
 	-- answers its slash words and compartment entry with the line naming the fix, and every later file stops on
 	-- ns.broken, exactly as when no ForeverCore is installed at all.

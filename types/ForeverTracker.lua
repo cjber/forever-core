@@ -183,6 +183,9 @@
 ---@field L table<string, string>
 ---@field SafeCall? fun(label: string, fn: function, ...: any): boolean, ...any
 ---@field SafeCallFor? fun(name: string): ForeverSafeCallContext
+---@field SafeCallOwner? fun(callback: function?): string? the addon whose SafeCall this is, when core made it
+---@field NameSafeCall? fun(callback: function, addon: string) names a SafeCall closure so its section is timed
+---@field Timed? fun(addon: string, kind: string, fn: function, ...: any): ...any
 ---@field Readable fun(value: any): any the value, or nil when the client holds it secret (Core/SafeCall.lua)
 ---@field LogFor? fun(name: string): ForeverDebugLogContext
 ---@field ReportFor? fun(name: string, spec?: ForeverReportSpec): ForeverReportModule

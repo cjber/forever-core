@@ -135,3 +135,7 @@ L["Reset tab position"] = "Reset tab position"
 L["ForeverCore no longer has its own quest list. It never hides or moves the game's or Questie's quest tracker. Each addon's %s setting only places the Forever column."] =
 	"ForeverCore no longer has its own quest list. It never hides or moves the game's or Questie's quest tracker. Each addon's %s setting only places the Forever column."
 L["Usage: /fcore report, /fcore debug, /fcore tracker"] = "Usage: /fcore report, /fcore debug, /fcore tracker"
+
+L["Performance: work ForeverCore ran for each addon:"] = "Performance: work ForeverCore ran for each addon:"
+L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"] =
+	"%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"

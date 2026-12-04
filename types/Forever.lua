@@ -144,9 +144,14 @@
 ---@field RegisterMapMarkers fun(addonName: string, read: fun(map: table): table)
 ---@field MapMarkers fun(map: table, except?: string): ForeverCoreMapMarker[]
 
+---@class ForeverHostTiming
+---@field count integer how many calls core timed
+---@field total number the time they took, in milliseconds
+---@field peak number the slowest call, in milliseconds
+
 ---@class ForeverCoreAPI
 ---@field API integer the interface version; 2 retired leaderboards and peer stats
----@field minor integer raised with each member core adds outside a module; 1 added Registered, 3 CharacterKey
+---@field minor integer raised with each member core adds outside a module; 1 added Registered, 3 CharacterKey, 4 HostTimings
 ---@field Register fun(addonName: string, spec?: ForeverCoreSpec): ForeverCoreAddon
 ---@field Registered fun(addonName: string): boolean whether that addon reached Register, so its files started
 ---@field TrackerHost? ForeverTrackerHostAPI
@@ -165,6 +170,7 @@
 ---@field OpenMap fun(mapID?: integer): boolean
 ---@field OpenSettingsPanel fun(categoryID?: integer, element?: string): boolean
 ---@field CharacterKey fun(): string? the key per-character saved data is filed under; nil until the client knows
+---@field HostTimings fun(): table<string, table<string, ForeverHostTiming>> a fresh copy of the work core ran for each addon
 ---@field Family? ForeverFamilyAPI the retired Forever addons page's members, answering without drawing
 ---@field Credits? ForeverCreditsAPI
 ---@field ContextMenu fun(owner: Region, generator: fun(owner: Region, root: ForeverMenuDescription)): ForeverMenuDescription?
@@ -219,7 +225,7 @@
 ---@field supervised? integer
 ---@field Begin fun(folder: string, build: number, digest?: string, chunks?: integer): ForeverCoreLoaderCopy
 ---@field Activate fun(): ForeverCoreAPI?
----@field OnReady fun(callback: fun(core: ForeverCoreAPI?, selected: ForeverCoreLoaderSelection?)): boolean?
+---@field OnReady fun(folder: string?, callback: fun(core: ForeverCoreAPI?, selected: ForeverCoreLoaderSelection?)): boolean?
 ---@field OfferStore fun(folder: string, globalName: string): boolean, string?
 ---@field Offers fun(): ForeverCoreLoaderOffer[]
 ---@field Candidates fun(): ForeverCoreLoaderCandidate[]
