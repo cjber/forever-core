@@ -72,10 +72,17 @@ class EmbedTest(unittest.TestCase):
         script = (
             "local ready = {} "
             "ForeverCoreLoader = { OnReady = function(callback) ready[#ready + 1] = callback end } "
+            "local scripts = {} "
+            "CreateFrame = function() "
+            "  return { RegisterEvent = function() end, UnregisterEvent = function() end, "
+            "    SetScript = function(_, kind, f) scripts[kind] = f end } "
+            "end "
             "local ran = 0 "
             "local host = { ForeverCoreHostChunks = { function() ran = ran + 1 end } } "
             f"assert(loadfile({str(run)!r}))('DemoForever', host) "
             "ready[1](nil, nil) "
+            "assert(ran == 0 and scripts.OnUpdate, 'the files wait for the runner') "
+            "scripts.OnUpdate() "
             "assert(ran == 1, 'the files run, so the addon require gate can answer with the fix') "
         )
         subprocess.run(["luajit", "-e", script], check=True)
@@ -94,6 +101,10 @@ class EmbedTest(unittest.TestCase):
         require = CORE / "tools" / "consumer" / "ForeverRequire.lua"
         script = (
             "ForeverCoreLoader = { OnReady = function(callback) callback() end } "
+            "IsLoggedIn = function() return true end "
+            "CreateFrame = function() "
+            "  return { RegisterEvent = function() end, UnregisterEvent = function() end, SetScript = function() end } "
+            "end "
             "local function load(chunks) "
             "  local ns = { ForeverCoreHostChunks = chunks } "
             f"  assert(loadfile({str(require)!r}))('DemoForever', ns) "
