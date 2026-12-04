@@ -37,6 +37,9 @@ core.Open = ns.Open
 core.OpenMap = ns.OpenMap
 core.OpenSettingsPanel = ns.OpenSettingsPanel
 core.CharacterKey = ns.CharacterKey
+-- How long core spent running each addon's own work, per addon and kind, as a fresh copy. Core's own measurement, so
+-- it does not depend on the client's profiler; !!DevPerf reads it and nothing in core does.
+core.HostTimings = ns.HostTimings
 -- The Forever addons page is gone. An addon release from before that still calls these members while it loads, so
 -- they stay for one release as answers that draw nothing: no hint shows, no link window opens, and Register hands
 -- back the addon's own category, so an older "Forever addons" button opens the addon's own page. State still answers
@@ -131,11 +134,16 @@ function core.Register(addonName, spec)
 	end
 	local safe = ns.SafeCallFor(addonName)
 	local log = ns.LogFor(addonName)
+	-- The tracker host bills a section's Update through this closure, so its addon is tagged where core makes it.
+	local function safeCall(...)
+		return safe:SafeCall(...)
+	end
+	if type(ns.NameSafeCall) == "function" then
+		ns.NameSafeCall(safeCall, addonName)
+	end
 	context = {
 		name = addonName,
-		SafeCall = function(...)
-			return safe:SafeCall(...)
-		end,
+		SafeCall = safeCall,
 		RecordError = function(...)
 			safe:RecordError(...)
 		end,

@@ -39,7 +39,7 @@ end
 local ForeverCore = env.ForeverCore
 check(type(ForeverCore) == "table", "the TOC publishes ForeverCore")
 equal(ForeverCore.API, 2, "the interface version is 2")
-equal(ForeverCore.minor, 3, "the core table's own minor is 3")
+equal(ForeverCore.minor, 4, "the core table's own minor is 4")
 -- The fake client is a Forever realm: no realm name, so the key is the full name and the GUID's server (#999).
 equal(ForeverCore.CharacterKey(), "Tester Surname-6941", "the character key on a realm with no name")
 equal(ns.CoreAPI.CharacterKey, ForeverCore.CharacterKey, "the published API carries the same CharacterKey")
@@ -48,6 +48,10 @@ check(type(ForeverCore.Registered) == "function", "Registered says whether an ad
 check(not ForeverCore.Registered("AddonA"), "an addon that has not registered yet is false")
 check(not ForeverCore.Registered(42), "a non-string name is false")
 check(not ForeverCore.Registered(nil), "a nil name is false")
+check(type(ForeverCore.HostTimings) == "function", "HostTimings publishes the work core ran for each addon")
+local hostTimings = ForeverCore.HostTimings()
+check(type(hostTimings) == "table", "and answers a table")
+check(hostTimings ~= ForeverCore.HostTimings(), "each read is a fresh copy")
 check(type(ForeverCore.ContextMenu) == "function", "ContextMenu is the shared menu")
 check(ForeverCore.ContextMenu == ns.ContextMenu, "and it is the module UI/ContextMenu.lua built")
 check(ForeverCore.Art == ns.Art, "ForeverCore publishes the Art helper")
@@ -109,6 +113,7 @@ check(ForeverCore.Registered("ForeverCore"), "and for core itself")
 check(not ForeverCore.Registered("NoSuchAddon"), "and false for a name that never did")
 check(A.Report ~= B.Report, "each addon has its own report window")
 check(A.MapCanvas ~= B.MapCanvas, "and its own map markers")
+equal(ns.SafeCallOwner(A.SafeCall), "AddonA", "the bound SafeCall names its addon for the host timing")
 
 -- An error is attributed by the exact folder its stack names.
 local ok = A.SafeCall("A borrowed error", function()

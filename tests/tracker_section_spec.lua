@@ -405,4 +405,47 @@ for _, case in ipairs({
 	end
 end
 
+-- A section's Update is timed against the addon whose SafeCall attached it, not ForeverCore.
+do
+	local clockStep, clockNow = 0, 1000
+	_G.debugprofilestop = function()
+		clockNow = clockNow + clockStep
+		return clockNow
+	end
+	local ns = {
+		L = setmetatable({}, {
+			__index = function(_, key)
+				return key
+			end,
+		}),
+		Readable = function(value)
+			return value
+		end,
+	}
+	ns.AtStart = function(work)
+		work()
+	end
+	assert(loadfile("Core/Performance.lua"))("Test", ns)
+	local t = harness.new({ deferReady = true, ns = ns })
+	local check = t.check
+	t.ready()
+	t.drain()
+	local safe = function(_, fn, ...)
+		return pcall(fn, ...)
+	end
+	ns.NameSafeCall(safe, "ExampleAddon")
+	local section = t.module(10)
+	section.safeCall = safe
+	clockStep = 7
+	t.host:MarkDirty()
+	t.drain()
+	local tracker = ns.HostTimings().ExampleAddon.tracker
+	check(tracker ~= nil, "the section's update is timed")
+	check(tracker.count == 1, "one render is counted")
+	check(tracker.total == 7, "its total is the time it took")
+	check(tracker.peak == 7, "and its peak")
+	check(ns.HostTimings().ForeverCore == nil, "the render is not billed to ForeverCore")
+	_G.debugprofilestop = nil
+end
+
 print("tracker_section_spec: checks passed")

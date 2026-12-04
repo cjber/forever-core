@@ -29,16 +29,16 @@ end
 `ForeverCore.API` is a number and stays one: addons compare it as a number. Core's own published API table, the one
 [`docs/api-conventions.md`](api-conventions.md) describes for every addon, is the `"ForeverCore"` entry of
 `ForeverCore.APIKit.Addons()`. Its `version` and `minor` are these two numbers, and it carries `Registered(`,
-`Open(` and `CharacterKey(`.
+`Open(`, `CharacterKey(` and `HostTimings(`.
 
 `ForeverCore` itself exists only once the client has loaded ForeverCore, which `## OptionalDeps: ForeverCore` in your
 TOC makes the client load before your files when core is installed. Do not use `## Dependencies`: the client would skip
 your addon when core is missing. Show a missing core with the vendored `Core/ForeverRequire.lua` instead.
 
-`minor` is the core table's own version and rises with each member this page adds outside a module. It is `3` today,
+`minor` is the core table's own version and rises with each member this page adds outside a module. It is `4` today,
 and `Registered` arrived in minor 1. Minor 2 adds `Open` and the registration fields `open` and `openSecure`. Minor 3
-adds `CharacterKey`. A member added here keeps `API` and raises `minor`, so check it before you use
-such a member: `if (ForeverCore.minor or 0) >= 1 and ForeverCore.Registered then ... end`.
+adds `CharacterKey`, and minor 4 adds `HostTimings`. A member added here keeps `API` and raises `minor`, so check it
+before you use such a member: `if (ForeverCore.minor or 0) >= 1 and ForeverCore.Registered then ... end`.
 
 ## `ForeverCore.Registered`
 
@@ -52,6 +52,21 @@ name that never got there, including a loaded addon whose `Require` refused to s
 one UIErrorsFrame line and a stopped file list rather than a Lua error, so an error count cannot see it; call this to
 tell an addon that started from one that did not. It publishes nothing and changes nothing, and anything that is not a
 string answers false. (minor 1)
+
+## `ForeverCore.HostTimings`
+
+```lua
+ForeverCore.HostTimings() --> table<string, table<string, ForeverHostTiming>>
+```
+
+The time ForeverCore spent running each addon's own work, per addon folder and kind, as a fresh copy:
+`{ [folder] = { [kind] = { count, total, peak } } }`. `kind` is `"startup"` for the addon's
+`ForeverCoreLoader.OnReady` callback and `"tracker"` for each call of its tracker section's `Update`; one layout can
+call it more than once. A section is attributed through the `SafeCall` its addon's `Register` context hands out, passed
+as the section's `safeCall`; a section without it runs untimed. `total` and `peak` are milliseconds from the client's
+`debugprofilestop`, for calls that completed; a client without it answers an empty table. These are core's own
+numbers, so they read the same when the client's add-on profiler is off, and the report's performance section prints
+them under the profiler rows. (minor 4)
 
 ## `ForeverCore.APIKit`
 
