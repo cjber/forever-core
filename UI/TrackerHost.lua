@@ -229,6 +229,7 @@ local MIN_SCALE, MAX_SCALE = 0.5, 2
 local fallbackSettings = { attached = false, scale = 1, backdropOpacity = 0, stayUnder = false }
 local ready = false
 local function Coordinate(value)
+	value = ns.Readable(value)
 	if type(value) == "number" and value == value and math.abs(value) ~= math.huge then
 		return value
 	end
@@ -1239,94 +1240,142 @@ end
 ---@return Frame?
 local function QuestieList()
 	local list = rawget(_G, "Questie_BaseFrame")
-	if type(list) == "table" and list.IsShown and list:IsShown() then
+	if type(list) == "table" and list.IsShown and ns.Readable(list:IsShown()) then
 		return list
 	end
 	return nil
 end
--- EllesmereUI's Custom Quest Tracker, when that is the slot the player chose. With it on, EllesmereUI keeps the game's
--- tracker shown at alpha 0 and click-through, holding every watched quest, and draws the filtered list the player reads
--- in EUI_CustomQuestTracker (#332). No client API names a replacement tracker, so the column knows this one by its
--- frame's name, as it does Questie's. The frame exists only while that option is on (EllesmereUIQuestTracker builds it
--- from InitCustom), so its presence is the choice, and the choice is latched until a reload. Reads only.
+-- Custom quest trackers that replace Blizzard's ObjectiveTrackerFrame on screen while keeping the native tracker alive
+-- behind them:
+--   - EllesmereUI (`EUI_CustomQuestTracker`, #332): keeps the game's tracker shown at alpha 0 and click-through, and
+--     builds EUI_CustomQuestTracker only while its Custom Quest Tracker option is on.
+--   - FlareUI (`FlareUI_ObjectiveTracker`): parks the game's tracker at scale 0.001 and alpha 0 without hiding it,
+--     and draws its own list in FlareUI_ObjectiveTracker.
+-- No client API names a replacement tracker, so the column knows each one by its frame's name, as it does Questie's.
+-- Reads only: nothing here writes to or hooks another addon's frame.
 --
--- Where that list is, in the host's units, remembered while EllesmereUI's own rules hide it: arenas, raids and an empty
--- log take the frame off screen. The muted native tracker behind it is still shown and still holds the game's raw
--- quests, so following that would put the column under quests the player cannot see. A frame that is gone is not hiding
--- but turned off, and the column reads the game's tracker as it always did. Reads only.
+-- Where that list is, in the host's units, remembered while the addon's own rules hide it: arenas, raids, an empty log
+-- or a button-minimized tracker take the frame off screen while Blizzard's parked tracker behind it stays shown.
+-- Falling back to a parked tracker would put the column under quests the player cannot see. When a frame is gone (or
+-- for FlareUI, hidden while Blizzard's tracker is back at normal scale), the column reads the game's tracker again.
 --
--- Mouseover mode is not covered: EllesmereUI keeps the frame shown and sets its alpha to 0, so IsShown() still answers
--- true and the column follows a list the player cannot see. Left as it is here rather than guessed at with an alpha
--- test, which would also catch a frame fading in.
+-- Mouseover mode is not covered: a tracker that keeps the frame shown at alpha 0 still answers IsShown() == true. Left
+-- as it is here rather than guessed at with an alpha test, which would also catch a frame fading in.
 --
--- EllesmereUI renders its list on its own zero-delay timer, so a quest arriving, a filter changing and the list folding
--- all resize or hide the frame after QUEST_LOG_UPDATE has already returned: there is no client event for any of it.
--- This column never listens to another addon's frame, so it samples the rect itself, from a frame of its own, and lays
--- out only when the sample differs -- the same shape as reading a tracker nobody hands events for.
+-- Both addons render on their own timers, so a quest arriving, a filter changing and the list folding all resize or
+-- hide the frame after QUEST_LOG_UPDATE has already returned: there is no client event for any of it. This column
+-- never listens to another addon's frame, so it samples the rect itself, from a frame of its own, and lays out only
+-- when the sample differs -- the same shape as reading a tracker nobody hands events for.
 local SAMPLE_INTERVAL = 0.25
+-- FlareUI parks ObjectiveTrackerFrame at scale 0.001 instead of hiding it; a native tracker above this scale is live.
+local PARKED_TRACKER_SCALE = 0.05
+---@class CustomTrackerSpec
+---@field kind "ellesmere"|"flareui"
+---@field global string
+---@field yieldToVisibleBlizzard? boolean
+---@type CustomTrackerSpec[]
+local CUSTOM_TRACKERS = {
+	{ kind = "ellesmere", global = "EUI_CustomQuestTracker" },
+	{ kind = "flareui", global = "FlareUI_ObjectiveTracker", yieldToVisibleBlizzard = true },
+}
 ---@type number?
-local ellesmereSince
+local customSince
 ---@type number?
-local ellesmereRectScale
+local customRectScale
 ---@type number?
-local ellesmereRectHostScale
--- The last sample: left, top, right, bottom, scale and shown, in that order, or nil before the first one.
----@type (number|boolean|nil)[]?
-local ellesmereLast
+local customRectHostScale
+---@type ("ellesmere"|"flareui")?
+local customKind
+-- The last sample: left, top, right, bottom, scale, shown, kind and blizzardVisible, or nil before the first one.
+---@type (number|boolean|string|nil)[]?
+local customLast
 ---@type table?
-local ellesmereRect
+local customRect
 ---@type Frame?
-local ellesmereWatcher
--- What that list is, when it exists at all: another addon's frame, read by name.
----@return Frame?
-local function EllesmereFrame()
-	local list = rawget(_G, "EUI_CustomQuestTracker")
-	if type(list) == "table" and type(list.GetLeft) == "function" then
-		return list
+local customWatcher
+
+---@return boolean
+local function BlizzardTrackerVisible()
+	if not ns.Readable(ObjectiveTrackerFrame:IsShown()) then
+		return false
 	end
+	local scale = Coordinate(ObjectiveTrackerFrame:GetEffectiveScale())
+	return scale ~= nil and scale >= PARKED_TRACKER_SCALE
 end
+
+-- What custom list is present, when one exists at all: another addon's frame, read by name. Prefers a shown list when
+-- more than one exists, otherwise the first known frame in priority order.
+---@return Frame? list, CustomTrackerSpec? spec
+local function CustomFrame()
+	local hidden, hiddenSpec
+	for _, spec in ipairs(CUSTOM_TRACKERS) do
+		local list = rawget(_G, spec.global)
+		if type(list) == "table" and type(list.GetLeft) == "function" and type(list.IsShown) == "function" then
+			if ns.Readable(list:IsShown()) then
+				return list, spec
+			end
+			if not hidden then
+				hidden, hiddenSpec = list, spec
+			end
+		end
+	end
+	return hidden, hiddenSpec
+end
+
 -- Its rect in the host's units, and the scale pair it was taken at. The rect is divided by the host's scale, so both
 -- the list's scale and the host's are part of what it means: a change to either makes the cached numbers wrong, and it
 -- is dropped rather than converted. A list hidden before then says nothing about the room, and the game's tracker is
--- read again, which is what the column did before EllesmereUI was a list source.
+-- read again, which is what the column did before custom trackers were a list source.
 ---@param list Frame
+---@param spec CustomTrackerSpec
 ---@return number? left, number? top, number? right, number? bottom
-local function EllesmereRect(list)
-	local scale = list:GetEffectiveScale()
+local function CustomRect(list, spec)
+	local scale = Coordinate(list:GetEffectiveScale())
 	local hostScale = host:GetEffectiveScale()
-	if not list:IsShown() then
-		if not ellesmereRect or scale ~= ellesmereRectScale or hostScale ~= ellesmereRectHostScale then
-			ellesmereRect, ellesmereRectScale, ellesmereRectHostScale = nil, nil, nil
+	if customKind ~= spec.kind then
+		customRect, customRectScale, customRectHostScale = nil, nil, nil
+		customKind = spec.kind
+	end
+	if not ns.Readable(list:IsShown()) then
+		if
+			(spec.yieldToVisibleBlizzard and BlizzardTrackerVisible())
+			or not customRect
+			or scale ~= customRectScale
+			or hostScale ~= customRectHostScale
+		then
+			customRect, customRectScale, customRectHostScale = nil, nil, nil
 			return nil
 		end
-		return ellesmereRect[1], ellesmereRect[2], ellesmereRect[3], ellesmereRect[4]
+		return customRect[1], customRect[2], customRect[3], customRect[4]
 	end
 	local left, top = Coordinate(list:GetLeft()), Coordinate(list:GetTop())
 	local right, bottom = Coordinate(list:GetRight()), Coordinate(list:GetBottom())
-	if not (left and top and bottom) then
+	if not (left and top and bottom and scale) then
 		return nil
 	end
 	local toHost = scale / hostScale
-	ellesmereRect = { left * toHost, top * toHost, right and right * toHost, bottom * toHost }
-	ellesmereRectScale, ellesmereRectHostScale = scale, hostScale
-	return ellesmereRect[1], ellesmereRect[2], ellesmereRect[3], ellesmereRect[4]
+	customRect = { left * toHost, top * toHost, right and right * toHost, bottom * toHost }
+	customRectScale, customRectHostScale = scale, hostScale
+	return customRect[1], customRect[2], customRect[3], customRect[4]
 end
--- One sample: the six reads the placement itself uses, compared with the last one, so a layout runs only when the list
--- the column follows has actually moved, resized, shown, hidden or been rescaled.
-local function SampleEllesmere()
-	local list = EllesmereFrame()
-	if not list then
-		if ellesmereWatcher then
-			ellesmereWatcher:SetScript("OnUpdate", nil)
-			ellesmereWatcher = nil
+
+-- One sample: the reads the placement itself uses, compared with the last one, so a layout runs only when the list the
+-- column follows has actually moved, resized, shown, hidden, been rescaled or yielded to Blizzard's tracker.
+local function SampleCustom()
+	local list, spec = CustomFrame()
+	if not list or not spec then
+		if customWatcher then
+			customWatcher:SetScript("OnUpdate", nil)
+			customWatcher = nil
 		end
-		ellesmereLast = nil
+		customLast = nil
 		return
 	end
-	local left, top = list:GetLeft(), list:GetTop()
-	local right, bottom = list:GetRight(), list:GetBottom()
-	local scale, shown = list:GetEffectiveScale(), list:IsShown()
-	local last = ellesmereLast
+	local left, top = Coordinate(list:GetLeft()), Coordinate(list:GetTop())
+	local right, bottom = Coordinate(list:GetRight()), Coordinate(list:GetBottom())
+	local scale, shown = Coordinate(list:GetEffectiveScale()), ns.Readable(list:IsShown())
+	local blizzVisible = spec.yieldToVisibleBlizzard and BlizzardTrackerVisible() or false
+	local last = customLast
 	if
 		last
 		and last[1] == left
@@ -1335,74 +1384,77 @@ local function SampleEllesmere()
 		and last[4] == bottom
 		and last[5] == scale
 		and last[6] == shown
+		and last[7] == spec.kind
+		and last[8] == blizzVisible
 	then
 		return
 	end
-	ellesmereLast = { left, top, right, bottom, scale, shown }
+	customLast = { left, top, right, bottom, scale, shown, spec.kind, blizzVisible }
 	host:MarkDirty()
 end
 
-local function WatchEllesmere()
-	if ellesmereWatcher or not EllesmereFrame() then
+local function WatchCustom()
+	if customWatcher or not CustomFrame() then
 		return
 	end
-	ellesmereSince = 0
-	ellesmereWatcher = CreateFrame("Frame")
-	ellesmereWatcher:SetScript("OnUpdate", function(_, elapsed)
-		ellesmereSince = ellesmereSince + (elapsed or 0)
-		if ellesmereSince < SAMPLE_INTERVAL then
+	customSince = 0
+	customWatcher = CreateFrame("Frame")
+	customWatcher:SetScript("OnUpdate", function(_, elapsed)
+		customSince = customSince + (elapsed or 0)
+		if customSince < SAMPLE_INTERVAL then
 			return
 		end
-		ellesmereSince = 0
-		SampleEllesmere()
+		customSince = 0
+		SampleCustom()
 	end)
 end
 
 -- Samples run only while the column is actually following a list. A column the player dragged holds a free position
 -- (settings.x and settings.y), and one that fell back to the left pin is not following the list's line either, so
--- nothing can move it: six geometry reads four times a second for the rest of the session is pure cost, and the column
--- has a report of stutter in busy windows against it (#1019). FollowTracker restarts the sampler from the layout that
--- puts the column back under the list.
-local function StopWatchEllesmere()
-	if not ellesmereWatcher then
+-- nothing can move it: geometry reads four times a second for the rest of the session is pure cost, and the column has
+-- a report of stutter in busy windows against it (#1019). FollowTracker restarts the sampler from the layout that puts
+-- the column back under the list.
+local function StopWatchCustom()
+	if not customWatcher then
 		return
 	end
-	ellesmereWatcher:SetScript("OnUpdate", nil)
-	ellesmereWatcher = nil
-	ellesmereSince, ellesmereLast = 0, nil
+	customWatcher:SetScript("OnUpdate", nil)
+	customWatcher = nil
+	customSince, customLast = 0, nil
 end
--- EllesmereUI's custom list while it is placed. The frame exists only while that option is on (EllesmereUIQuestTracker
--- builds it from InitCustom), so its presence is the choice, and the choice is latched until a reload; with it off, or
--- EllesmereUI absent, every caller below falls straight through to the game's tracker as it always did.
----@return Frame? list, number? left, number? top, number? right, number? bottom
-local function EllesmereList()
-	local list = EllesmereFrame()
-	if not list then
-		ellesmereRect, ellesmereRectScale, ellesmereLast = nil, nil, nil
-		StopWatchEllesmere()
+
+-- Active custom tracker list while it is placed. With no custom tracker active, every caller below falls straight
+-- through to Questie or the game's tracker as it always did.
+---@return Frame? list, number? left, number? top, number? right, number? bottom, ("ellesmere"|"flareui")? kind
+local function CustomList()
+	local list, spec = CustomFrame()
+	if not list or not spec then
+		customRect, customRectScale, customRectHostScale, customKind, customLast = nil, nil, nil, nil, nil
+		StopWatchCustom()
 		return nil
 	end
-	local left, top, right, bottom = EllesmereRect(list)
+	local left, top, right, bottom = CustomRect(list, spec)
 	if not left then
 		return nil
 	end
-	return list, left, top, right, bottom
+	return list, left, top, right, bottom, spec.kind
 end
--- What the quest tracker on screen shows, which decides its last visible line: "ellesmere" or "questie" for a list
--- another addon draws in the game tracker's place, or for the game's tracker "hidden" with nothing to list,
--- "collapsed" to its header, or "list". EllesmereUI is read before Questie, as it was when the column followed it
--- (#332). Reads only.
----@return "ellesmere"|"questie"|"hidden"|"collapsed"|"list"
+
+-- What the quest tracker on screen shows, which decides its last visible line: "ellesmere", "flareui" or "questie" for
+-- a list another addon draws in the game tracker's place, or for the game's tracker "hidden" with nothing to list,
+-- "collapsed" to its header, or "list". Custom trackers are read before Questie (#332). Reads only.
+---@return "ellesmere"|"flareui"|"questie"|"hidden"|"collapsed"|"list"
 local function TrackerShows()
 	-- The list itself, not just its frame: a custom tracker this session never saw placed cannot say where its last
 	-- line is, so the game's tracker is still the one the column goes by.
-	if EllesmereList() then
-		return "ellesmere"
+	local _, _, _, _, _, custom = CustomList()
+	if custom then
+		return custom
 	end
 	if QuestieList() then
 		return "questie"
 	end
-	if not ObjectiveTrackerFrame:IsShown() then
+	if not ns.Readable(ObjectiveTrackerFrame:IsShown()) then
 		return "hidden"
 	end
 	if ObjectiveTrackerFrame:IsCollapsed() then
@@ -1416,13 +1468,13 @@ end
 -- last showed, which is where an empty tracker would sit, and reads the frame only for a tracker it never saw show.
 -- Reads only.
 local shownCorner
----@return number? left, number? top, number scale, number? right
+---@return number? left, number? top, number? scale, number? right
 local function TrackerRect()
 	local left, top = Coordinate(ObjectiveTrackerFrame:GetLeft()), Coordinate(ObjectiveTrackerFrame:GetTop())
 	local right = Coordinate(ObjectiveTrackerFrame:GetRight())
-	local scale = ObjectiveTrackerFrame:GetEffectiveScale()
-	if ObjectiveTrackerFrame:IsShown() then
-		if left and top then
+	local scale = Coordinate(ObjectiveTrackerFrame:GetEffectiveScale())
+	if ns.Readable(ObjectiveTrackerFrame:IsShown()) then
+		if left and top and scale then
 			shownCorner = { left, top, scale, right }
 		end
 	elseif shownCorner then
@@ -1435,13 +1487,13 @@ end
 -- while the player has it collapsed, since its sections hide then but the NineSlice keeps their old anchor; or the
 -- tracker's top while it is hidden with nothing to show. Returns that x and y in the host's own units, nil before the
 -- client has placed the tracker. These are reads only; nothing here writes to the tracker or hooks it.
----@param shows "ellesmere"|"questie"|"hidden"|"collapsed"|"list"
+---@param shows "ellesmere"|"flareui"|"questie"|"hidden"|"collapsed"|"list"
 ---@return number? x, number? top, number? right
 local function TrackerEdge(shows)
-	if shows == "ellesmere" then
+	if shows == "ellesmere" or shows == "flareui" then
 		-- The custom frame's height is the filtered content's height, capped and then scrolled, so its bottom edge is
 		-- where the list the player reads ends in either Grow Direction: a frame growing up keeps that edge still.
-		local _, left, _, right, bottom = EllesmereList()
+		local _, left, _, right, bottom = CustomList()
 		if not (left and bottom) then
 			return nil
 		end
@@ -1451,10 +1503,10 @@ local function TrackerEdge(shows)
 	local list = shows == "questie" and QuestieList()
 	if list then
 		local listLeft, listBottom = Coordinate(list:GetLeft()), Coordinate(list:GetBottom())
-		if not (listLeft and listBottom) then
+		local listScale = Coordinate(list:GetEffectiveScale())
+		if not (listLeft and listBottom and listScale) then
 			return nil
 		end
-		local listScale = list:GetEffectiveScale()
 		local right = Coordinate(list:GetRight())
 		return listLeft * listScale / hostScale,
 			listBottom * listScale / hostScale,
@@ -1466,12 +1518,11 @@ local function TrackerEdge(shows)
 		or nil
 	local bottom, scale
 	if edge then
-		bottom, scale = edge:GetBottom(), edge:GetEffectiveScale()
+		bottom, scale = Coordinate(edge:GetBottom()), Coordinate(edge:GetEffectiveScale())
 	else
 		bottom, scale = top, trackerScale
 	end
-	bottom = Coordinate(bottom)
-	if not (left and bottom) then
+	if not (left and bottom and trackerScale and scale) then
 		return nil
 	end
 	return left * trackerScale / hostScale, bottom * scale / hostScale, right and right * trackerScale / hostScale
@@ -1566,7 +1617,7 @@ local function UnderX(x, width, right)
 	return math.max(0, math.min(x, right - width))
 end
 
----@param shows "ellesmere"|"questie"|"hidden"|"collapsed"|"list"
+---@param shows "ellesmere"|"flareui"|"questie"|"hidden"|"collapsed"|"list"
 ---@param width number
 ---@param height number
 ---@return number? x, number? top, number? floor
@@ -1605,8 +1656,12 @@ local function TrackerCorner(tracker)
 	if tracker == ObjectiveTrackerFrame then
 		left, top, scale, right = TrackerRect()
 	else
-		left, top, scale = Coordinate(tracker:GetLeft()), Coordinate(tracker:GetTop()), tracker:GetEffectiveScale()
+		left, top, scale =
+			Coordinate(tracker:GetLeft()), Coordinate(tracker:GetTop()), Coordinate(tracker:GetEffectiveScale())
 		right = Coordinate(tracker:GetRight())
+	end
+	if not scale then
+		return nil
 	end
 	scale = scale / host:GetEffectiveScale()
 	return left and left * scale, top and top * scale, right and right * scale
@@ -1616,7 +1671,7 @@ end
 -- otherwise the game's tracker.
 ---@return number? left, number? top, number? right
 local function ForeignCorner()
-	local _, left, top, right = EllesmereList()
+	local _, left, top, right = CustomList()
 	if left then
 		return left, top, right
 	end
@@ -1677,24 +1732,25 @@ local function CoversList(list)
 	if not list then
 		return false
 	end
-	local scale = list:GetEffectiveScale() / host:GetEffectiveScale()
+	local scale = Coordinate(list:GetEffectiveScale())
 	local listLeft, listRight = Coordinate(list:GetLeft()), Coordinate(list:GetRight())
 	local listTop, listBottom = Coordinate(list:GetTop()), Coordinate(list:GetBottom())
 	local left, right = Coordinate(host:GetLeft()), Coordinate(host:GetRight())
 	local top, bottom = Coordinate(host:GetTop()), Coordinate(host:GetBottom())
-	if not (listLeft and listRight and listTop and listBottom and left and right and top and bottom) then
+	if not (scale and listLeft and listRight and listTop and listBottom and left and right and top and bottom) then
 		return false
 	end
+	scale = scale / host:GetEffectiveScale()
 	listLeft, listRight, listTop, listBottom = listLeft * scale, listRight * scale, listTop * scale, listBottom * scale
 	return left < listRight and listLeft < right and bottom < listTop and listBottom < top
 end
 -- A locked column keeps its position until a growing list or the minimap takes that space.
 --
--- One exception, and only for EllesmereUI's list: its custom tracker resizes in place on its own timer, so folding a
--- quest or a zone moves the last line the column is under with nothing else on screen changing. A locked column that
--- refused to rise would hang below where the folded list ends, and the player would have to unlock and re-place it.
--- The game's tracker and Questie keep the one-way rule below -- never up -- so a list that shrinks under them cannot
--- drag the column around.
+-- One exception, for EllesmereUI's and FlareUI's lists: their custom trackers resize in place on their own timers, so
+-- folding a quest or a zone moves the last line the column is under with nothing else on screen changing. A locked
+-- column that refused to rise would hang below where the folded list ends, and the player would have to unlock and
+-- re-place it. The game's tracker and Questie keep the one-way rule below -- never up -- so a list that shrinks under
+-- them cannot drag the column around.
 --
 -- Only the rise is handled here. Unfolding pushes the line back down past the held top, and the column takes Under's
 -- no-room fallback to the side instead of following it down; a locked column has no way back from the pin, which is a
@@ -1702,14 +1758,14 @@ end
 local function LockedUnderPosition(shows, width, height)
 	local x = host:GetLeft() or 0
 	local heldTop = host:GetTop() or 0
-	if CoversList(EllesmereList() or QuestieList()) then
+	if CoversList(CustomList() or QuestieList()) then
 		local underX, underTop, underFloor = UnderPosition(shows, width, height)
 		if underX and underTop and underFloor then
 			return underX, underTop, underFloor
 		end
 	end
 	local _, line = TrackerEdge(shows)
-	local following = shows == "ellesmere" and line
+	local following = (shows == "ellesmere" or shows == "flareui") and line
 	local top = MinimapTop(x, width, following or (line and math.min(heldTop, line)) or heldTop)
 	local floor = BarRoom(x, width, top, height)
 	return x, top, floor
@@ -1760,13 +1816,13 @@ local function FollowTracker(settings, allowLayout)
 	-- it back under or beside a list. This is the only place it starts: every pass that follows a list comes through
 	-- here, including the one PLAYER_REGEN_ENABLED and the settle burst run.
 	if settings.x and settings.y then
-		StopWatchEllesmere()
+		StopWatchCustom()
 		return
 	end
 	if Drag.Dragging() or InCombatLockdown() then
 		return
 	end
-	WatchEllesmere()
+	WatchCustom()
 	if settings.placement == "left" then
 		PinLeft()
 		return
@@ -1794,15 +1850,16 @@ local function FollowTracker(settings, allowLayout)
 			local _, line = TrackerEdge(shows)
 			local x = host:GetLeft() or 0
 			local heldTop = host:GetTop() or 0
-			-- EllesmereUI resizes its list in place on its own timer, so a fold and an unfold both move the last line
-			-- the column is under. Here it follows that line both ways. The rise is what a locked column needs on a
-			-- fold, or it hangs below where the folded list ends; the fall matters just as much, because taking the
-			-- side fallback on the way down strands the column beside the list with no way home. The game's tracker
-			-- and Questie keep the one-way rule: a list shrinking under them never drags the column up.
-			local follows = shows == "ellesmere"
+			-- EllesmereUI and FlareUI resize their lists in place on their own timers, so a fold and an unfold both
+			-- move the last line the column is under. Here it follows that line both ways. The rise is what a locked
+			-- column needs on a fold, or it hangs below where the folded list ends; the fall matters just as much,
+			-- because taking the side fallback on the way down strands the column beside the list with no way home.
+			-- The game's tracker and Questie keep the one-way rule: a list shrinking under them never drags the column
+			-- up.
+			local follows = shows == "ellesmere" or shows == "flareui"
 			local top = MinimapTop(x, width, follows and (line or heldTop) or heldTop)
 			local floor = BarRoom(x, width, top, height)
-			local covered = CoversList(EllesmereList() or QuestieList())
+			local covered = CoversList(CustomList() or QuestieList())
 			-- Following the line down lands the column where the taller list now is. It belongs under that line, not
 			-- beside it, and it fits there, so this is not Under's no-room fallback.
 			if covered and follows and height <= top - floor then
@@ -2565,9 +2622,9 @@ local function Listen()
 		Recheck(true)
 	end, host)
 
-	-- Questie and EllesmereUI can build their lists asynchronously after login: Questie a few seconds in, EllesmereUI
-	-- on PLAYER_LOGIN through a zero-delay timer. Stop sampling once the list has geometry or the discovery window
-	-- ends. Subsequent movement and visibility changes are handled by events.
+	-- Questie, EllesmereUI and FlareUI can build their lists asynchronously after login: Questie a few seconds in,
+	-- EllesmereUI and FlareUI on PLAYER_LOGIN. Stop sampling once the list has geometry or the discovery window ends.
+	-- Subsequent movement and visibility changes are handled by events and the custom-tracker sampler.
 	local discovering, remaining = false, 0
 	local function DiscoverQuestie()
 		remaining = 8
@@ -2576,8 +2633,8 @@ local function Listen()
 		end
 		discovering = true
 		local function Discover()
-			local list = EllesmereList() or QuestieList()
-			if list and list:GetLeft() and list:GetTop() and list:GetBottom() then
+			local list = CustomList() or QuestieList()
+			if list and Coordinate(list:GetLeft()) and Coordinate(list:GetTop()) and Coordinate(list:GetBottom()) then
 				discovering = false
 				if not queued then
 					Recheck(true)
@@ -2609,7 +2666,7 @@ local function Listen()
 	host:RegisterEvent("ADDON_LOADED")
 	host:SetScript("OnEvent", function(_, event, addon)
 		if event == "ADDON_LOADED" then
-			if (addon == "Questie" or addon == "EllesmereUIQuestTracker") and ready then
+			if (addon == "Questie" or addon == "EllesmereUIQuestTracker" or addon == "FlareUI") and ready then
 				DiscoverQuestie()
 			end
 			return

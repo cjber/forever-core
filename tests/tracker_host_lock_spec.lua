@@ -219,6 +219,10 @@ setfenv(assert(loadfile("UI/TrackerOrder.lua")), env)("Test", ns) -- the section
 ns.AtStart = ns.AtStart or function(work)
 	work()
 end
+-- Load the shared readable check without installing an error handler in the geometry fixture.
+local diagnostics = { AtStart = function() end }
+setfenv(assert(loadfile("Core/SafeCall.lua")), env)("Test", diagnostics)
+ns.Readable = diagnostics.Readable
 setfenv(assert(loadfile("UI/TrackerHost.lua")), env)("Test", ns)
 local host = frames[6]
 -- One section, so there is a header to drag. It draws nothing: the lock cases need no layout.

@@ -157,7 +157,7 @@ def load_backdrop(rows: dict[str, str], refresh: bool) -> str:
         timeout=900,
         validate=validate_backdrop,
     )
-    return data.decode("utf-8")
+    return lua.decode_source(data)
 
 
 def _symbol(token, text: str) -> bool:

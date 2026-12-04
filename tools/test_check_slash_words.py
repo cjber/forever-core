@@ -50,6 +50,13 @@ class CheckTest(unittest.TestCase):
         failed, _ = self.check('SLASH_MACROASSIST1 = "/ma" .. suffix\n')
         self.assertFalse(failed)
 
+    def test_a_runtime_lua_file_that_is_not_utf8_is_still_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Addon.lua"
+            path.write_bytes(b'SLASH_MACROASSIST1 = "/macroassist"\nlocal pad = "\xda"\n')
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertFalse(gate.check([path], MAIN_ASSIST, Path(tmp)))
+
     def test_the_pin_lists_the_client_main_assist_command(self):
         words = gate.client_words()
         self.assertIn("/ma", words)

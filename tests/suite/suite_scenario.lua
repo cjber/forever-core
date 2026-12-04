@@ -1,6 +1,8 @@
 -- luacheck: read globals scenario
 -- Every published Forever addon and ForeverCore in one client, exercised together. tools/suite_load.py names the
--- checkouts in FOREVER_SUITE as `dir=Folder` pairs in load order, ForeverCore first.
+-- checkouts in FOREVER_SUITE as `dir=Folder` pairs in load order, ForeverCore first. A release can also ship a child
+-- addon, such as a LoadOnDemand data folder that depends only on its parent; it loads as the client loads it and is
+-- not expected to register with ForeverCore.
 local suite = assert(os.getenv("FOREVER_SUITE"), "run this through python3 tools/suite_load.py")
 local addons = {}
 for pair in suite:gmatch("[^;]+") do
@@ -12,8 +14,17 @@ scenario(
 	"every Forever addon loaded together, in and out of combat and across a reload",
 	{ addon = false },
 	function(sim)
+		-- An addon registers with ForeverCore when its TOC names ForeverCore as a dependency, as every Forever addon does.
+		local consumers = {}
 		for _, entry in ipairs(addons) do
-			sim:addon(entry[1], entry[2])
+			local metadata = sim:addon(entry[1], entry[2]).toc.metadata
+			for _, key in ipairs({ "OptionalDeps", "Dependencies", "RequiredDeps" }) do
+				for dependency in (metadata[key] or ""):gmatch("[^,%s]+") do
+					if dependency == "ForeverCore" then
+						consumers[#consumers + 1] = entry[2]
+					end
+				end
+			end
 		end
 		-- The exercise itself can stop on an error in one addon, and that must not hide a consumer that never started:
 		-- a Core/Require.lua refusal is one UIErrorsFrame line and no Lua error, so only Register can show it (#666).
@@ -25,9 +36,8 @@ scenario(
 		assert(type(core) == "table", "ForeverCore did not publish itself in the reloaded client")
 		assert(type(core.Registered) == "function", "ForeverCore does not publish Registered")
 		local missing = {}
-		for _, entry in ipairs(addons) do
-			local folder = entry[2]
-			if folder ~= "ForeverCore" and not core.Registered(folder) then
+		for _, folder in ipairs(consumers) do
+			if not core.Registered(folder) then
 				missing[#missing + 1] = ("%s did not register with ForeverCore (it refused to start on this core)"):format(
 					folder
 				)

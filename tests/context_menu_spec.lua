@@ -12,6 +12,7 @@ local function equal(actual, expected, label)
 	end
 end
 
+local inCombat = false
 local function region(kind, parent)
 	local widget = {
 		kind = kind,
@@ -68,6 +69,13 @@ local function region(kind, parent)
 	end
 	function methods:EnableMouse(setting)
 		self.mouse = setting
+	end
+	function methods:EnableKeyboard(setting)
+		self.keyboard = setting
+	end
+	function methods:SetPropagateKeyboardInput(setting)
+		assert(not inCombat, "keyboard propagation is protected in combat")
+		self.propagateKeyboard = setting
 	end
 	function methods:SetScript(name, fn)
 		self.scripts[name] = fn
@@ -240,6 +248,9 @@ local env = {
 	},
 	UIParent = region("Frame"),
 	UISpecialFrames = {},
+	InCombatLockdown = function()
+		return inCombat
+	end,
 	menu = {},
 	cursor = { 0, 0 },
 }
@@ -776,5 +787,90 @@ equal(reused.indicator.shown, false, "a plain row in that slot has no checkbox")
 equal(reused.tick.shown, false, "nor a tick")
 equal(reused.arrow.shown, false, "nor an arrow")
 equal(reused.divider.shown, false, "nor a divider")
+
+local window = env.CreateFrame("Frame", "OtherSpecialWindow", env.UIParent)
+local windowButton = env.CreateFrame("Button", nil, window)
+table.insert(env.UISpecialFrames, window.name)
+local function openWindowMenu()
+	ns.ContextMenu(windowButton, function(_, root)
+		root:CreateButton("Parent"):CreateButton("Child")
+	end)
+end
+local function pressKey(key)
+	if popup:IsShown() and popup.keyboard then
+		popup.scripts.OnKeyDown(popup, key)
+		if not popup.propagateKeyboard then
+			return false
+		end
+	end
+	if key == "ESCAPE" then
+		for _, name in pairs(env.UISpecialFrames) do
+			if env[name]:IsShown() then
+				env[name]:Hide()
+			end
+		end
+	end
+	return true
+end
+
+openWindowMenu()
+popup.rows[1].scripts.OnClick(popup.rows[1])
+pressKey("ESCAPE")
+equal(popup:IsShown(), false, "first Escape closes the menu")
+equal(second:IsShown(), false, "first Escape closes the submenu")
+equal(window:IsShown(), true, "first Escape leaves the owning UISpecialFrames window open")
+equal(pressKey("ESCAPE"), true, "second Escape reaches the client")
+equal(window:IsShown(), false, "second Escape closes the owning window")
+
+local function specialFrameCount()
+	local count = 0
+	for _, name in pairs(env.UISpecialFrames) do
+		if name == popup.name then
+			count = count + 1
+		end
+	end
+	return count
+end
+
+local function changeCombat(active)
+	inCombat = active
+	local event = active and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED"
+	if popup.events[event] then
+		popup.scripts.OnEvent(popup, event)
+	end
+end
+
+changeCombat(true)
+window:Show()
+openWindowMenu()
+openWindowMenu()
+equal(popup.keyboard, false, "opening in combat leaves keyboard capture off")
+equal(pressKey("ESCAPE"), true, "Escape reaches the client when the menu opens in combat")
+equal(popup:IsShown(), false, "the special-frames path closes a menu opened in combat")
+equal(window:IsShown(), false, "the special-frames path also closes the owning window")
+equal(specialFrameCount(), 1, "reopening in combat keeps a single registration")
+changeCombat(false)
+equal(specialFrameCount(), 1, "the hidden menu keeps its registration when combat ends")
+
+window:Show()
+openWindowMenu()
+equal(pressKey("W"), true, "a non-Escape key reaches its binding after the menu reopens")
+equal(popup:IsShown(), true, "a non-Escape key leaves the menu open")
+changeCombat(true)
+equal(popup.keyboard, false, "entering combat releases keyboard capture")
+equal(pressKey("W"), true, "keys still reach their bindings in combat")
+equal(pressKey("ESCAPE"), true, "Escape reaches the client after combat starts")
+equal(popup:IsShown(), false, "the special-frames path closes the menu after combat starts")
+equal(window:IsShown(), false, "Escape also closes the owning window after combat starts")
+
+window:Show()
+openWindowMenu()
+equal(specialFrameCount(), 1, "the open menu is a special frame before combat ends")
+changeCombat(false)
+equal(specialFrameCount(), 1, "the open menu stays registered when combat ends")
+equal(env.UISpecialFrames[1], popup.name, "combat transitions preserve the menu's original registration order")
+equal(pressKey("ESCAPE"), false, "Escape closes the menu alone again after combat")
+equal(popup:IsShown(), false, "the menu closes after combat")
+equal(window:IsShown(), true, "the owning window stays open after combat")
 
 print(("context_menu_spec: %d checks passed"):format(checks))

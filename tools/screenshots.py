@@ -38,11 +38,11 @@ if not (WOWMOCK / "wowmock.py").is_file():
 sys.path.insert(0, str(WOWMOCK))
 sys.path.insert(0, str(ROOT / ".agents" / "skills" / "wow-forever-addon" / "tooling"))
 import wowmock  # noqa: E402
-from forever_tools import credits  # noqa: E402
+from forever_tools import credits, lua  # noqa: E402
 
 UI_ART_BUILD = "1.60.1.70124"
-SOURCE = (ROOT / "UI" / "Credits.lua").read_text(encoding="utf-8")
-LOCALE = (ROOT / "Locales" / "enUS.lua").read_text(encoding="utf-8")
+SOURCE = lua.read_source(ROOT / "UI" / "Credits.lua")
+LOCALE = lua.read_source(ROOT / "Locales" / "enUS.lua")
 
 
 NUMERIC_CONSTANT = re.compile(r"^local ([A-Z][A-Z0-9_]*) = ([0-9A-Z_ +\-]+)$", re.MULTILINE)
@@ -87,7 +87,7 @@ def phrase(key):
 
 def registered_title():
     """The addon title core hands its own credits to, as Expose.lua writes it."""
-    match = re.search(r'CreditsPage\.Register\("([^"]+)"', (ROOT / "Expose.lua").read_text(encoding="utf-8"))
+    match = re.search(r'CreditsPage\.Register\("([^"]+)"', lua.read_source(ROOT / "Expose.lua"))
     if not match:
         raise SystemExit("Expose.lua no longer registers core's credits; the Thanks mock cannot name the addon")
     return match[1]
