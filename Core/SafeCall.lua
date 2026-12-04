@@ -72,9 +72,17 @@ end
 ---@param value any
 ---@return string
 local function ToString(value)
-	local ok, text = pcall(tostring, value)
-	return ok and text or "?"
+	local readable = ns.Readable(value)
+	if readable == nil then
+		return type(value) == "nil" and "nil" or "?"
+	end
+	if type(readable) == "string" then
+		return readable
+	end
+	local ok, text = pcall(tostring, readable)
+	return ok and ns.Readable(text) or "?"
 end
+ns.DiagnosticText = ToString
 
 -- Numbers and addresses move between sessions, so the signature keeps only their shape.
 ---@param text string
@@ -394,13 +402,12 @@ end
 
 ---@param kind string
 ---@param label string
----@param message any
+---@param message string
 ---@param stack? string
 function Context:Record(kind, label, message, stack)
-	local text = ToString(message)
-	local signature = self:Signature(text, stack)
-	self:Journal(signature, kind, text, stack)
-	self:Session(signature, label, kind, text, stack)
+	local signature = self:Signature(message, stack)
+	self:Journal(signature, kind, message, stack)
+	self:Session(signature, label, kind, message, stack)
 end
 
 -- Keep `message` from `label`, with `stack` (a traceback) cut to its first lines that name a file.
@@ -408,7 +415,7 @@ end
 ---@param message any
 ---@param stack? string
 function Context:RecordError(label, message, stack)
-	self:Record("error", label, message, stack)
+	self:Record("error", ToString(label), ToString(message), ns.Readable(stack))
 end
 
 -- This session's errors first, then earlier sessions' from the journal, each marked with whether it is from this
@@ -525,7 +532,7 @@ local function FromBugGrabber(_, tableID)
 	if not ok or type(errorObject) ~= "table" then
 		return
 	end
-	RecordMatching("error", "Lua error", ToString(errorObject.message), errorObject.stack)
+	RecordMatching("error", "Lua error", ToString(errorObject.message), ns.Readable(errorObject.stack))
 end
 
 -- Attach once BugGrabber and the client's EventRegistry exist. It may load before us, or after us, so the event
@@ -551,10 +558,14 @@ end
 ---@param message any
 ---@return any
 local function Handler(message)
-	local text = ToString(message)
-	local stack = debugstack and debugstack(2) or debug.traceback("", 2)
 	if not delivering then
-		RecordMatching("error", "Lua error", text, stack)
+		local stack
+		if debugstack then
+			stack = ns.Readable(debugstack(2))
+		else
+			stack = debug.traceback("", 2)
+		end
+		RecordMatching("error", "Lua error", ToString(message), stack)
 	end
 	if not previousHandler then
 		return nil
@@ -574,9 +585,14 @@ local function Trace(message)
 	-- The addon that wrapped the call owns its failure. The stack always passes through this file, so matching
 	-- folders would also file every wrapped error under ForeverCore.
 	local entry = labels[#labels]
-	local stack = debugstack and debugstack(2) or debug.traceback()
 	if entry then
-		entry.ctx:Record("error", entry.label, ToString(message), stack)
+		local stack
+		if debugstack then
+			stack = debugstack(2)
+		else
+			stack = debug.traceback()
+		end
+		entry.ctx:RecordError(entry.label, message, stack)
 	end
 	local wasDelivering = delivering
 	delivering = true
@@ -600,13 +616,6 @@ end
 function Context:SafeCall(label, fn, ...)
 	labels[#labels + 1] = { ctx = self, label = label }
 	return Finish(xpcall(fn, Trace, ...))
-end
-
--- The markers on a name the client may hold secret cannot be read; that is not this addon's error.
----@param name string
----@return boolean
-local function IsRegisteredName(name)
-	return registered[name] ~= nil
 end
 
 -- Install the handler and event frame once for the whole client. Every registered addon shares it.
@@ -635,7 +644,7 @@ ns.AtStart(function()
 				AttachBugGrabber()
 			elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
 				local blockedAddon, functionName = ...
-				local context = IsRegisteredName(blockedAddon) and registered[blockedAddon] or nil
+				local context = registered[ns.Readable(blockedAddon)]
 				if context then
 					local blocked = event == "ADDON_ACTION_BLOCKED"
 					local kind = blocked and "blocked" or "forbidden"

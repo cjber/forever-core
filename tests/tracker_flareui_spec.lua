@@ -219,3 +219,57 @@ polled.check(
 		and polled.host.point[5] == polled.nativeRect.line,
 	"customWatcher detects Blizzard tracker unparking via blizzVisible diff with no events"
 )
+
+-- A restricted replacement can regain readable geometry without a quest event. Each sample must be safe,
+-- including consecutive samples that return distinct secret values for the same edge.
+local restricted = harness.new({ hostSettings = { attached = true, placement = "under" } })
+local veil = dofile(".agents/skills/wow-forever-addon/tooling/forever_sim/veil.lua")
+veil.install(restricted.env)
+veil.taintedBy = function()
+	return "ForeverCore"
+end
+local restrictedList = restricted.env.CreateFrame("Frame", "FlareUI_ObjectiveTracker", restricted.parent)
+restrictedList.left, restrictedList.top, restrictedList.height = 900, 860, 200
+restricted.env.FlareUI_ObjectiveTracker = restrictedList
+restricted.tickDelayed()
+restricted.check(UnderList(restricted, restrictedList), "the column follows readable FlareUI geometry")
+local getRight = restrictedList.GetRight
+local right = getRight(restrictedList)
+restrictedList.GetRight = function()
+	return veil.wrap(right)
+end
+Sample(restricted)
+Sample(restricted)
+restricted.check(UnderList(restricted, restrictedList), "a secret optional edge leaves placement usable")
+
+restrictedList.GetRight = function()
+	return right
+end
+local getLeft, getScale = restrictedList.GetLeft, restrictedList.GetEffectiveScale
+local function UnderNative()
+	return restricted.host.point[4] == restricted.nativeRect.left
+		and restricted.host.point[5] == restricted.nativeRect.line
+end
+restrictedList.GetLeft = function()
+	return veil.wrap(900)
+end
+Sample(restricted)
+restricted.check(UnderNative(), "a secret required edge falls back to Blizzard")
+restrictedList.GetLeft = getLeft
+restrictedList.GetEffectiveScale = function()
+	return veil.wrap(1)
+end
+Sample(restricted)
+restricted.check(UnderNative(), "a secret scale falls back to Blizzard")
+restrictedList.GetEffectiveScale = getScale
+restrictedList.GetRight = getRight
+Sample(restricted)
+restricted.check(UnderList(restricted, restrictedList), "readable geometry resumes following FlareUI")
+
+restrictedList.shown = false
+restricted.nativeRect.scale = veil.wrap(1)
+Sample(restricted)
+restricted.check(UnderList(restricted, restrictedList), "an unreadable native scale leaves the cached FlareUI corner")
+restricted.nativeRect.scale = 1
+Sample(restricted)
+restricted.check(UnderNative(), "a readable native scale resumes following Blizzard")

@@ -153,7 +153,7 @@ local function NewReport(name, spec)
 	---@field message string
 	---@field count integer
 	---@field stack string?
-	---@field rawMessage string
+	---@field rawMessage? string
 	-- Its `GetDB` API is also what BugSack displays. The built-in ScriptErrors frame has no readable history API.
 	---@return ReportExternalError[]?
 	local function BugGrabberErrors()
@@ -176,18 +176,14 @@ local function NewReport(name, spec)
 					and type(entry.message) == "string"
 					and (session == nil or session == -1 or entry.session == session)
 				then
-					local stack = {}
-					for line in (type(entry.stack) == "string" and entry.stack or ""):gmatch("[^\n]+") do
-						stack[#stack + 1] = ns.CutText(line, 100)
-						if #stack == 1 then
-							break
-						end
-					end
+					local message = ns.Readable(entry.message)
+					local stack = ns.Readable(entry.stack)
+					local firstLine = type(stack) == "string" and stack:match("[^\n]+") or nil
 					result[#result + 1] = {
-						message = ns.CutText(entry.message, 140),
-						rawMessage = entry.message,
+						message = ns.CutText(message or "?", 140),
+						rawMessage = message,
 						count = type(entry.counter) == "number" and entry.counter or 1,
-						stack = stack[1],
+						stack = firstLine and ns.CutText(firstLine, 100),
 					}
 					if #result == 2 then
 						break
@@ -214,7 +210,7 @@ local function NewReport(name, spec)
 			end
 			local added = false
 			for _, entry in ipairs(bugGrabber) do
-				if not caughtMessages[entry.rawMessage or entry.message] then
+				if not caughtMessages[entry.rawMessage] then
 					if not added then
 						lines[#lines + 1] = "Recent Lua errors (BugGrabber):"
 						added = true

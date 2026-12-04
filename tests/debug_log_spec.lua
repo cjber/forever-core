@@ -96,6 +96,19 @@ check(
 equal(#ns.LogFor("LogAddon"):LogLines(7), 7, "LogLines returns only the requested newest lines")
 check(ns.LogFor("LogAddon"):LogLines(2)[2]:find("line 250", 1, true) ~= nil, "LogLines returns them oldest first")
 
+do
+	local secretTopic, secretMessage = "restricted topic", "restricted message"
+	_G.canaccessvalue = function(value)
+		return value ~= secretTopic and value ~= secretMessage and value ~= "value: " .. secretMessage
+	end
+	local log = ns.LogFor("SecretLogAddon")
+	log:Log("info", secretTopic, secretMessage)
+	log:Log("info", "format", "value: %s", secretMessage)
+	check(Has(log:LogLines(), "info ?: ?"), "secret topic and message are replaced")
+	check(Has(log:LogLines(), "info format: ?"), "a secret formatted message is replaced")
+	_G.canaccessvalue = nil
+end
+
 -- Levels and the debug switch -------------------------------------------------------------------------------------
 ns.LogFor("LogAddon"):Log("debug", "off", "dropped while off")
 check(

@@ -209,6 +209,21 @@ equal(
 	"distinct long errors keep one external section"
 )
 
+do
+	local secretMessage, secretStack = "BugGrabber private message", "BugGrabber private stack"
+	_G.canaccessvalue = function(value)
+		return value ~= secretMessage and value ~= secretStack
+	end
+	_G.BugGrabber.GetDB = function()
+		return { { message = secretMessage, stack = secretStack, counter = 2, session = 1 } }
+	end
+	local text = reportText({})
+	equal(text:find("- x2 ?", 1, true) ~= nil, true, "a secret BugGrabber message keeps its count")
+	equal(text:find(secretMessage, 1, true), nil, "the report omits a secret BugGrabber message")
+	equal(text:find(secretStack, 1, true), nil, "the report omits a secret BugGrabber stack")
+	_G.canaccessvalue = nil
+end
+
 safe:Attach({
 	{
 		signature = "earlier\n",

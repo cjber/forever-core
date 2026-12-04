@@ -229,6 +229,7 @@ local MIN_SCALE, MAX_SCALE = 0.5, 2
 local fallbackSettings = { attached = false, scale = 1, backdropOpacity = 0, stayUnder = false }
 local ready = false
 local function Coordinate(value)
+	value = ns.Readable(value)
 	if type(value) == "number" and value == value and math.abs(value) ~= math.huge then
 		return value
 	end
@@ -1239,7 +1240,7 @@ end
 ---@return Frame?
 local function QuestieList()
 	local list = rawget(_G, "Questie_BaseFrame")
-	if type(list) == "table" and list.IsShown and list:IsShown() then
+	if type(list) == "table" and list.IsShown and ns.Readable(list:IsShown()) then
 		return list
 	end
 	return nil
@@ -1295,7 +1296,11 @@ local customWatcher
 
 ---@return boolean
 local function BlizzardTrackerVisible()
-	return ObjectiveTrackerFrame:IsShown() and ObjectiveTrackerFrame:GetEffectiveScale() >= PARKED_TRACKER_SCALE
+	if not ns.Readable(ObjectiveTrackerFrame:IsShown()) then
+		return false
+	end
+	local scale = Coordinate(ObjectiveTrackerFrame:GetEffectiveScale())
+	return scale ~= nil and scale >= PARKED_TRACKER_SCALE
 end
 
 -- What custom list is present, when one exists at all: another addon's frame, read by name. Prefers a shown list when
@@ -1306,7 +1311,7 @@ local function CustomFrame()
 	for _, spec in ipairs(CUSTOM_TRACKERS) do
 		local list = rawget(_G, spec.global)
 		if type(list) == "table" and type(list.GetLeft) == "function" and type(list.IsShown) == "function" then
-			if list:IsShown() then
+			if ns.Readable(list:IsShown()) then
 				return list, spec
 			end
 			if not hidden then
@@ -1325,13 +1330,13 @@ end
 ---@param spec CustomTrackerSpec
 ---@return number? left, number? top, number? right, number? bottom
 local function CustomRect(list, spec)
-	local scale = list:GetEffectiveScale()
+	local scale = Coordinate(list:GetEffectiveScale())
 	local hostScale = host:GetEffectiveScale()
 	if customKind ~= spec.kind then
 		customRect, customRectScale, customRectHostScale = nil, nil, nil
 		customKind = spec.kind
 	end
-	if not list:IsShown() then
+	if not ns.Readable(list:IsShown()) then
 		if
 			(spec.yieldToVisibleBlizzard and BlizzardTrackerVisible())
 			or not customRect
@@ -1345,7 +1350,7 @@ local function CustomRect(list, spec)
 	end
 	local left, top = Coordinate(list:GetLeft()), Coordinate(list:GetTop())
 	local right, bottom = Coordinate(list:GetRight()), Coordinate(list:GetBottom())
-	if not (left and top and bottom) then
+	if not (left and top and bottom and scale) then
 		return nil
 	end
 	local toHost = scale / hostScale
@@ -1366,9 +1371,9 @@ local function SampleCustom()
 		customLast = nil
 		return
 	end
-	local left, top = list:GetLeft(), list:GetTop()
-	local right, bottom = list:GetRight(), list:GetBottom()
-	local scale, shown = list:GetEffectiveScale(), list:IsShown()
+	local left, top = Coordinate(list:GetLeft()), Coordinate(list:GetTop())
+	local right, bottom = Coordinate(list:GetRight()), Coordinate(list:GetBottom())
+	local scale, shown = Coordinate(list:GetEffectiveScale()), ns.Readable(list:IsShown())
 	local blizzVisible = spec.yieldToVisibleBlizzard and BlizzardTrackerVisible() or false
 	local last = customLast
 	if
@@ -1449,7 +1454,7 @@ local function TrackerShows()
 	if QuestieList() then
 		return "questie"
 	end
-	if not ObjectiveTrackerFrame:IsShown() then
+	if not ns.Readable(ObjectiveTrackerFrame:IsShown()) then
 		return "hidden"
 	end
 	if ObjectiveTrackerFrame:IsCollapsed() then
@@ -1463,13 +1468,13 @@ end
 -- last showed, which is where an empty tracker would sit, and reads the frame only for a tracker it never saw show.
 -- Reads only.
 local shownCorner
----@return number? left, number? top, number scale, number? right
+---@return number? left, number? top, number? scale, number? right
 local function TrackerRect()
 	local left, top = Coordinate(ObjectiveTrackerFrame:GetLeft()), Coordinate(ObjectiveTrackerFrame:GetTop())
 	local right = Coordinate(ObjectiveTrackerFrame:GetRight())
-	local scale = ObjectiveTrackerFrame:GetEffectiveScale()
-	if ObjectiveTrackerFrame:IsShown() then
-		if left and top then
+	local scale = Coordinate(ObjectiveTrackerFrame:GetEffectiveScale())
+	if ns.Readable(ObjectiveTrackerFrame:IsShown()) then
+		if left and top and scale then
 			shownCorner = { left, top, scale, right }
 		end
 	elseif shownCorner then
@@ -1498,10 +1503,10 @@ local function TrackerEdge(shows)
 	local list = shows == "questie" and QuestieList()
 	if list then
 		local listLeft, listBottom = Coordinate(list:GetLeft()), Coordinate(list:GetBottom())
-		if not (listLeft and listBottom) then
+		local listScale = Coordinate(list:GetEffectiveScale())
+		if not (listLeft and listBottom and listScale) then
 			return nil
 		end
-		local listScale = list:GetEffectiveScale()
 		local right = Coordinate(list:GetRight())
 		return listLeft * listScale / hostScale,
 			listBottom * listScale / hostScale,
@@ -1513,12 +1518,11 @@ local function TrackerEdge(shows)
 		or nil
 	local bottom, scale
 	if edge then
-		bottom, scale = edge:GetBottom(), edge:GetEffectiveScale()
+		bottom, scale = Coordinate(edge:GetBottom()), Coordinate(edge:GetEffectiveScale())
 	else
 		bottom, scale = top, trackerScale
 	end
-	bottom = Coordinate(bottom)
-	if not (left and bottom) then
+	if not (left and bottom and trackerScale and scale) then
 		return nil
 	end
 	return left * trackerScale / hostScale, bottom * scale / hostScale, right and right * trackerScale / hostScale
@@ -1652,8 +1656,12 @@ local function TrackerCorner(tracker)
 	if tracker == ObjectiveTrackerFrame then
 		left, top, scale, right = TrackerRect()
 	else
-		left, top, scale = Coordinate(tracker:GetLeft()), Coordinate(tracker:GetTop()), tracker:GetEffectiveScale()
+		left, top, scale =
+			Coordinate(tracker:GetLeft()), Coordinate(tracker:GetTop()), Coordinate(tracker:GetEffectiveScale())
 		right = Coordinate(tracker:GetRight())
+	end
+	if not scale then
+		return nil
 	end
 	scale = scale / host:GetEffectiveScale()
 	return left and left * scale, top and top * scale, right and right * scale
@@ -1724,14 +1732,15 @@ local function CoversList(list)
 	if not list then
 		return false
 	end
-	local scale = list:GetEffectiveScale() / host:GetEffectiveScale()
+	local scale = Coordinate(list:GetEffectiveScale())
 	local listLeft, listRight = Coordinate(list:GetLeft()), Coordinate(list:GetRight())
 	local listTop, listBottom = Coordinate(list:GetTop()), Coordinate(list:GetBottom())
 	local left, right = Coordinate(host:GetLeft()), Coordinate(host:GetRight())
 	local top, bottom = Coordinate(host:GetTop()), Coordinate(host:GetBottom())
-	if not (listLeft and listRight and listTop and listBottom and left and right and top and bottom) then
+	if not (scale and listLeft and listRight and listTop and listBottom and left and right and top and bottom) then
 		return false
 	end
+	scale = scale / host:GetEffectiveScale()
 	listLeft, listRight, listTop, listBottom = listLeft * scale, listRight * scale, listTop * scale, listBottom * scale
 	return left < listRight and listLeft < right and bottom < listTop and listBottom < top
 end
@@ -2625,7 +2634,7 @@ local function Listen()
 		discovering = true
 		local function Discover()
 			local list = CustomList() or QuestieList()
-			if list and list:GetLeft() and list:GetTop() and list:GetBottom() then
+			if list and Coordinate(list:GetLeft()) and Coordinate(list:GetTop()) and Coordinate(list:GetBottom()) then
 				discovering = false
 				if not queued then
 					Recheck(true)
