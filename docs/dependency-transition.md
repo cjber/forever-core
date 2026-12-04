@@ -24,7 +24,7 @@ the source's, and orders the TOC as the copy, `ForeverCoreHost.lua`, the addon's
   for the session, since a second runtime cannot start beside it, and the addon's files run inline during its own file
   load, exactly as before. When it is older than the newest embedded copy, the player sees an on-screen notice once per
   installed standalone version, naming both versions and saying to update or disable ForeverCore.
-- Without it, the highest sealed embedded copy is elected at PLAYER_LOGIN, with no install prompt. The addon's files run then, from a frame
+- Without it, the highest sealed embedded copy is elected at PLAYER_LOGIN, with no install prompt. The addon's files run then, as a script of a frame
   `ForeverCoreRun.lua` created during the addon's own load, so the client's profiler bills their work to that addon,
   and each frame they registered receives the addon's `ADDON_LOADED` and the `PLAYER_LOGIN` it missed.
 - `ForeverCoreDB` carries over in both directions: the standalone mirrors its store into every offered consumer table,
