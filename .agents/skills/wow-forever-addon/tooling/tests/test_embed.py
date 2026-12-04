@@ -72,6 +72,12 @@ class EmbedTest(unittest.TestCase):
         script = (
             "local ready = {} "
             "ForeverCoreLoader = { OnReady = function(callback) ready[#ready + 1] = callback end } "
+            "CreateFrame = function() "
+            "  local frame = {} "
+            "  function frame:SetScript(_, f) self.script = f end "
+            "  function frame:SetAttribute(name, value) self.script(self, name, value) end "
+            "  return frame "
+            "end "
             "local ran = 0 "
             "local host = { ForeverCoreHostChunks = { function() ran = ran + 1 end } } "
             f"assert(loadfile({str(run)!r}))('DemoForever', host) "
@@ -94,6 +100,7 @@ class EmbedTest(unittest.TestCase):
         require = CORE / "tools" / "consumer" / "ForeverRequire.lua"
         script = (
             "ForeverCoreLoader = { OnReady = function(callback) callback() end } "
+            "CreateFrame = function() return { SetScript = function() end } end "
             "local function load(chunks) "
             "  local ns = { ForeverCoreHostChunks = chunks } "
             f"  assert(loadfile({str(require)!r}))('DemoForever', ns) "
