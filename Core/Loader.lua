@@ -274,7 +274,6 @@ local state = {
 	loginRan = false,
 	booting = false,
 	readyRunning = false,
-	readyFolder = nil,
 	scheduled = false,
 	candidates = {},
 	byFolder = {},
@@ -666,9 +665,7 @@ end
 local function CallReady(entry)
 	local callback = entry.callback
 	local folder = entry.folder
-	local previous = state.readyFolder
-	state.readyFolder = folder
-	local ok, err = Protected("callbackError", function()
+	return Protected("callbackError", function()
 		-- The runtime's own namespace carries the one accumulator (Core/Performance.lua). A legacy table has none, so
 		-- its callbacks run untimed rather than billed to the wrong addon.
 		local runtime = state.namespace
@@ -678,8 +675,6 @@ local function CallReady(entry)
 		end
 		return callback(state.facade, Loader.Selected())
 	end)
-	state.readyFolder = previous
-	return ok, err
 end
 
 -- Registration order is run order. A callback that registers another OnReady while this loop runs queues it after
@@ -932,13 +927,11 @@ end
 -- Ready callbacks are consumer files that cannot touch Core until activation. Registration order is run order, and
 -- a registration made after activation runs at once. A registration made from inside a ready callback queues behind
 -- the callbacks already waiting. One callback's error is reported and recorded without stopping the next. The folder
--- is optional for an older packaged consumer; when given, the callback is timed against that consumer.
----@param folder string? the consumer's folder, or the callback when no folder is given
----@param callback? function
-function Loader.OnReady(folder, callback)
-	if type(folder) == "function" then
-		callback, folder = folder, state.readyFolder
-	end
+-- comes last so a loader from an older copy, which takes only the callback, still accepts a newer consumer's call; a
+-- consumer packaged before it passes none and runs untimed.
+---@param callback function
+---@param folder? string the consumer's folder, which the callback's time is recorded against
+function Loader.OnReady(callback, folder)
 	if type(callback) ~= "function" then
 		error("ForeverCoreLoader.OnReady: function expected", 2)
 	end

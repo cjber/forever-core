@@ -113,6 +113,7 @@ check(ForeverCore.Registered("ForeverCore"), "and for core itself")
 check(not ForeverCore.Registered("NoSuchAddon"), "and false for a name that never did")
 check(A.Report ~= B.Report, "each addon has its own report window")
 check(A.MapCanvas ~= B.MapCanvas, "and its own map markers")
+equal(ns.SafeCallOwner(A.SafeCall), "AddonA", "the bound SafeCall names its addon for the host timing")
 
 -- An error is attributed by the exact folder its stack names.
 local ok = A.SafeCall("A borrowed error", function()

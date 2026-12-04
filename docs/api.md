@@ -37,8 +37,8 @@ your addon when core is missing. Show a missing core with the vendored `Core/For
 
 `minor` is the core table's own version and rises with each member this page adds outside a module. It is `4` today,
 and `Registered` arrived in minor 1. Minor 2 adds `Open` and the registration fields `open` and `openSecure`. Minor 3
-adds `CharacterKey`, and minor 4 adds `HostTimings`. A member added here keeps `API` and raises `minor`, so check it before you use
-such a member: `if (ForeverCore.minor or 0) >= 1 and ForeverCore.Registered then ... end`.
+adds `CharacterKey`, and minor 4 adds `HostTimings`. A member added here keeps `API` and raises `minor`, so check it
+before you use such a member: `if (ForeverCore.minor or 0) >= 1 and ForeverCore.Registered then ... end`.
 
 ## `ForeverCore.Registered`
 
@@ -62,7 +62,8 @@ ForeverCore.HostTimings() --> table<string, table<string, ForeverHostTiming>>
 The time ForeverCore spent running each addon's own work, per addon folder and kind, as a fresh copy:
 `{ [folder] = { [kind] = { count, total, peak } } }`. `kind` is `"startup"` for the addon's
 `ForeverCoreLoader.OnReady` callback and `"tracker"` for one render of its tracker section. `total` and `peak` are
-milliseconds from the client's `debugprofilestop`; a client without it answers an empty table. These are core's own
+milliseconds from the client's `debugprofilestop`, for calls that completed; a client without it answers an empty
+table. These are core's own
 numbers, so they read the same when the client's add-on profiler is off, and the report's performance section prints
 them under the profiler rows. (minor 4)
 

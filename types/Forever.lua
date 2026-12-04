@@ -225,7 +225,7 @@
 ---@field supervised? integer
 ---@field Begin fun(folder: string, build: number, digest?: string, chunks?: integer): ForeverCoreLoaderCopy
 ---@field Activate fun(): ForeverCoreAPI?
----@field OnReady fun(folder: string?, callback: fun(core: ForeverCoreAPI?, selected: ForeverCoreLoaderSelection?)): boolean?
+---@field OnReady fun(callback: fun(core: ForeverCoreAPI?, selected: ForeverCoreLoaderSelection?), folder?: string): boolean?
 ---@field OfferStore fun(folder: string, globalName: string): boolean, string?
 ---@field Offers fun(): ForeverCoreLoaderOffer[]
 ---@field Candidates fun(): ForeverCoreLoaderCandidate[]

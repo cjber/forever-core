@@ -83,14 +83,19 @@ local function AddTiming(addon, kind, elapsed)
 	end
 end
 
----@param ... any
----@return table
-local function Pack(...)
-	return { n = select("#", ...), ... }
+-- Records the call that started at `started` and passes its results through, without a closure per call.
+---@param addon string
+---@param kind string
+---@param clock function
+---@param started number
+---@return any ...
+local function Finish(addon, kind, clock, started, ...)
+	AddTiming(addon, kind, clock() - started)
+	return ...
 end
 
--- Run `fn(...)` and record how long it took against `addon` and `kind`, then return its results. A failure is timed
--- too and raised again, so the caller's own handler still sees it.
+-- Run `fn(...)` and record how long it took against `addon` and `kind`, then return its results. The call is not
+-- caught: a failure reaches the caller's own handler with its stack intact, and only completed calls are timed.
 ---@param addon string
 ---@param kind string
 ---@param fn function
@@ -100,15 +105,7 @@ function ns.Timed(addon, kind, fn, ...)
 	if clock == nil then
 		return fn(...)
 	end
-	local started = clock()
-	local results = Pack(xpcall(fn, function(message)
-		return message
-	end, ...))
-	AddTiming(addon, kind, clock() - started)
-	if not results[1] then
-		error(results[2], 0)
-	end
-	return unpack(results, 2, results.n)
+	return Finish(addon, kind, clock, clock(), fn(...))
 end
 
 -- A fresh copy of every host timing, so a reader can hold one without changing the accumulator.

@@ -177,7 +177,7 @@ ns.PerformanceLines(true)
 check(reads > afterFirst, "opening a report takes one fresh sample")
 
 -- Work ForeverCore runs for a consumer is timed against that consumer's folder. A timed call returns everything the
--- callback returned, and its error is raised again so the caller's handler still sees it.
+-- callback returned; a failure is not caught, so the caller's handler sees it with its stack.
 clockStep = 4
 local value, extra = ns.Timed("ExampleAddon", "startup", function()
 	return "done", 7
@@ -208,21 +208,21 @@ equal(tracker.count, 2, "both renders are counted")
 equal(tracker.total, 8, "their time adds up")
 equal(tracker.peak, 5, "and the slowest render is the peak")
 
--- An error is timed too, and raised again unchanged.
+-- An error is not caught: it reaches the caller unchanged, and the incomplete call is not timed.
 clockStep = 2
 local ok, err = pcall(ns.Timed, "ExampleAddon", "startup", function()
 	error("timed failure")
 end)
 check(not ok, "a failing callback still fails")
 check(tostring(err):find("timed failure", 1, true) ~= nil, "and its error reaches the caller")
-equal(ns.HostTimings().ExampleAddon.startup.count, 3, "the failed callback is counted as well")
-equal(ns.HostTimings().ExampleAddon.startup.total, 12, "its time is recorded")
+equal(ns.HostTimings().ExampleAddon.startup.count, 2, "the failed callback is not counted")
+equal(ns.HostTimings().ExampleAddon.startup.total, 10, "nor its time")
 
 -- The report carries the host work as its own block, after the profiler rows.
 local timedText = table.concat(ns.PerformanceLines(true), "\n")
 check(Has(timedText, "Performance: work ForeverCore ran for each addon:"), "the host work block has its heading")
 check(Has(timedText, "ExampleAddon: startup"), "each addon's startup time is there")
-check(Has(timedText, "12.000"), "with the startup total")
+check(Has(timedText, "10.000"), "with the startup total")
 check(Has(timedText, "8.000"), "the tracker total")
 check(Has(timedText, "5.000"), "and the tracker peak")
 
@@ -231,7 +231,7 @@ _G.debugprofilestop = nil
 clockStep = 0
 ns.Timed("ExampleAddon", "startup", function() end)
 ns.Timed("UntimedAddon", "startup", function() end)
-equal(ns.HostTimings().ExampleAddon.startup.count, 3, "a client without a clock records nothing")
+equal(ns.HostTimings().ExampleAddon.startup.count, 2, "a client without a clock records nothing")
 check(ns.HostTimings().UntimedAddon == nil, "and grows no table for it")
 _G.debugprofilestop = function()
 	clockNow = clockNow + clockStep
@@ -244,9 +244,9 @@ _G.ForeverCore = nil
 assert(loadfile("Core/Loader.lua"))("ForeverCore", ns)
 local loader = _G.ForeverCoreLoader
 local ran = false
-loader.OnReady("ExampleAddon", function(core)
+loader.OnReady(function(core)
 	ran = core ~= nil
-end)
+end, "ExampleAddon")
 local copy = loader.Begin("ExampleAddon", 1000000, "digest", 1)
 copy:Define(function(_, namespace)
 	namespace.Start = function() end
@@ -262,11 +262,11 @@ copy:Seal()
 clockStep = 9
 loader.Activate()
 check(ran, "the consumer's ready callback runs")
-equal(ns.HostTimings().ExampleAddon.startup.count, 4, "the loader records the callback against the consumer")
-equal(ns.HostTimings().ExampleAddon.startup.total, 21, "with its time")
+equal(ns.HostTimings().ExampleAddon.startup.count, 3, "the loader records the callback against the consumer")
+equal(ns.HostTimings().ExampleAddon.startup.total, 19, "with its time")
 equal(ns.HostTimings().ExampleAddon.startup.peak, 9, "and its peak")
 
--- A callback that errors is timed as well, and its error still reaches the client's handler.
+-- A callback that errors still reaches the client's handler, and is not timed.
 local handled
 _G.geterrorhandler = function()
 	return function(message)
@@ -274,13 +274,12 @@ _G.geterrorhandler = function()
 	end
 end
 clockStep = 2
-loader.OnReady("ExampleAddon", function()
+loader.OnReady(function()
 	error("ready failure")
-end)
+end, "ExampleAddon")
 check(handled ~= nil and handled:find("ready failure", 1, true) ~= nil, "the error reaches the handler")
 check(loader.CallbackError() ~= nil, "and is recorded as a callback error")
-equal(ns.HostTimings().ExampleAddon.startup.count, 5, "the failed callback is counted")
-equal(ns.HostTimings().ExampleAddon.startup.total, 23, "its time is recorded")
+equal(ns.HostTimings().ExampleAddon.startup.count, 3, "the failed callback is not counted")
 _G.geterrorhandler = function()
 	return function() end
 end

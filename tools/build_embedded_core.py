@@ -154,7 +154,7 @@ def plan(
             f"if {saved_variable} == nil then {saved_variable} = {{}} end\n"
             f'assert(type({saved_variable}) == "table", "account SavedVariables must be a table")\n'
             "loaded = true\ntryStart()\nend)\n"
-            "ForeverCoreLoader.OnReady(addon, function(core, selected)\n"
+            "ForeverCoreLoader.OnReady(function(core, selected)\n"
             # The loader reports a failed activation once, by name; each consumer's ready step stays quiet.
             "if core == nil then return end\n"
             f'assert(core.API == {API}, "incompatible ForeverCore API")\n'
@@ -168,7 +168,7 @@ def plan(
             "local template = core.TrackerLine.template\n"
             'assert(type(template) == "string", "ForeverCore template unavailable")\n'
             "resources = { template = template, mode = selected.mode, root = selected.root }\n"
-            "readyCore = core\ntryStart()\nend)\n"
+            "readyCore = core\ntryStart()\nend, addon)\n"
         ).encode()
     )
     loads = [prefix + graph[0], prefix + "Begin.lua"]
