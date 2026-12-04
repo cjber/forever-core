@@ -52,6 +52,8 @@ ns.Credits = {
 		{ name = "Naxorl", what = "Tracker text stays readable under EllesmereUI" },
 		{ name = "wesslan", what = "Tracker text keeps its shadow under EllesmereUI" },
 		{ name = "ZiiMs", what = "Tracker column follows EllesmereUI's custom quest tracker again" },
+		{ name = "AlexVMD", what = "Error capture survives secret values" },
+		{ name = "jonasherfort", what = "The Forever tracker follows FlareUI's custom quest tracker" },
 	},
 	inspired = {
 		{ name = "The game's own objective tracker", what = "The column's left edge, width and header spacing" },

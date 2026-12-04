@@ -86,6 +86,8 @@ One row per shipped contribution: a player with five shipped items has five rows
 | Naxorl | Tracker text stays readable under EllesmereUI | CurseForge; #1099 |
 | wesslan | Tracker text keeps its shadow under EllesmereUI | CurseForge; #1099 |
 | [ZiiMs](https://github.com/ZiiMs) | Tracker column follows EllesmereUI's custom quest tracker again | GitHub; #1092; #332 |
+| [AlexVMD](https://github.com/AlexVMD) | Error capture survives secret values | GitHub; #1153 |
+| [jonasherfort](https://github.com/jonasherfort) | The Forever tracker follows FlareUI's custom quest tracker | GitHub; #1154 |
 
 ## Inspired by
 
