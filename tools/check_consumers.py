@@ -4,7 +4,8 @@ Each consumer carries a byte-identical copy of the files tools/check_core_shared
 rules and the dead-code gate. This gate is what stops the copies drifting: it compares each repo's main branch (or a
 local checkout) with this repo's copy and names every mismatch. Consumers are compared from this repo (a private one
 needs `GH_TOKEN` to be readable, and is otherwise reported as missing rather than crashing); `--local` supports an
-offline check against local clones.
+offline check against local clones. A remote run resolves each branch to its commit once and reads every file at that
+SHA, so a just-merged sync is checked at once rather than through the raw host's five-minute branch cache.
 
 Once per consumer, deduplicated from VENDORED, a few more checks follow the copies, because a consumer's own config
 drifts the same way:
@@ -109,8 +110,9 @@ def authorized(url):
     return request
 
 
-def remote(repo, path, branch):
-    url = f"https://raw.githubusercontent.com/cjber/{repo}/{branch}/{path}"
+def remote(repo, path, revision):
+    """One consumer file at `revision`, a commit SHA the raw host cannot serve from its branch cache."""
+    url = f"https://raw.githubusercontent.com/cjber/{repo}/{revision}/{path}"
     with urllib.request.urlopen(authorized(url), timeout=60) as response:
         return response.read()
 
@@ -119,6 +121,34 @@ def remote_json(url):
     """One authenticated GitHub API response, decoded as JSON."""
     with urllib.request.urlopen(authorized(url), timeout=60) as response:
         return json.loads(response.read())
+
+
+def commit_sha(repo, branch):
+    """The commit `branch` points at in `repo`, read through the API rather than the raw host's cached branch path."""
+    url = f"https://api.github.com/repos/cjber/{repo}/commits/{quote(branch, safe='')}"
+    return str(remote_json(url)["sha"])
+
+
+def resolve_revisions(consumers, branch):
+    """Each consumer's commit SHA, resolved once, and a failure for each branch that cannot be read.
+
+    Every file read for a consumer then uses that one SHA, so a run sees a single commit even when the branch moves
+    under it. A branch that cannot be resolved is left out of the mapping; the caller skips that consumer rather than
+    falling back to a branch path the raw host may serve from its cache.
+    """
+    revisions = {}
+    failures = []
+    for repo in sorted(set(consumers)):
+        try:
+            revisions[repo] = commit_sha(repo, branch)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                failures.append(f"{repo}: cjber/{repo}@{branch}: no such branch, or a private repo without a token")
+            else:
+                failures.append(f"{repo}: cjber/{repo}@{branch}: could not resolve its commit: {error}")
+        except (OSError, urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError) as error:
+            failures.append(f"{repo}: cjber/{repo}@{branch}: could not resolve its commit: {error}")
+    return revisions, failures
 
 
 def latest_tag(local):
@@ -150,7 +180,7 @@ def local_latest_tag():
     return shown.stdout.strip() or None
 
 
-def read_consumer(repo, path, branch, local):
+def read_consumer(repo, path, revision, local):
     """One consumer file's bytes, or (None, None) when the consumer does not carry it.
 
     A read that fails for another reason is (None, reason), so each check names it in its own words.
@@ -162,7 +192,7 @@ def read_consumer(repo, path, branch, local):
         except OSError as error:
             return None, f"could not be read: {error}"
     try:
-        return remote(repo, path, branch), None
+        return remote(repo, path, revision), None
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None, None
@@ -224,14 +254,14 @@ def toc_core(toc):
     return FOREVER_CORE in toc_names(toc, "Dependencies"), FOREVER_CORE in toc_names(toc, "OptionalDeps")
 
 
-def read_pkgmeta(repo, branch, local):
+def read_pkgmeta(repo, revision, local):
     """The consumer's packager policy as `(path, text, error)`: `.pkgmeta`, else `pkgmeta.yaml`, as the packager reads.
 
     A consumer with neither is `(.pkgmeta path, None, None)`; a read that fails is that file's path and the reason.
     """
     for name in pkgmeta_reader.FILES:
         path = consumer_path(repo, name)
-        data, error = read_consumer(repo, path, branch, local)
+        data, error = read_consumer(repo, path, revision, local)
         if error:
             return path, None, error
         if data is not None:
@@ -239,17 +269,17 @@ def read_pkgmeta(repo, branch, local):
     return consumer_path(repo, PKGMETA), None, None
 
 
-def root_toc_names(repo, branch, local):
-    """The `.toc` file names in the consumer's root folder."""
+def root_toc_names(repo, revision, local):
+    """The `.toc` file names in the consumer's root folder at `revision`."""
     folder = CONSUMER_ROOT.get(repo, "")
     if local:
         return [path.name for path in (local / repo / folder).glob("*.toc")]
     suffix = f"/{folder}" if folder else ""
-    listing = remote_json(f"https://api.github.com/repos/cjber/{repo}/contents{suffix}?ref={branch}")
+    listing = remote_json(f"https://api.github.com/repos/cjber/{repo}/contents{suffix}?ref={quote(revision, safe='')}")
     return [entry["name"] for entry in listing if entry.get("type") == "file" and entry["name"].endswith(".toc")]
 
 
-def root_toc(repo, pkgmeta, branch, local, pkgmeta_path=PKGMETA):
+def root_toc(repo, pkgmeta, revision, local, pkgmeta_path=PKGMETA):
     """`(package, TOC bytes, failure)` for the consumer's root TOC, chosen as the packager chooses it.
 
     `package-as` names the TOC. Without it the packager takes the shortest visible root TOC name, ties broken by name,
@@ -264,7 +294,7 @@ def root_toc(repo, pkgmeta, branch, local, pkgmeta_path=PKGMETA):
     configured = bool(package)
     if not package:
         try:
-            names = root_toc_names(repo, branch, local)
+            names = root_toc_names(repo, revision, local)
         except (OSError, urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError) as error:
             return (
                 None,
@@ -279,7 +309,7 @@ def root_toc(repo, pkgmeta, branch, local, pkgmeta_path=PKGMETA):
             return None, None, None
         package = name[: -len(".toc")]
     path = consumer_path(repo, f"{package}.toc")
-    data, error = read_consumer(repo, path, branch, local)
+    data, error = read_consumer(repo, path, revision, local)
     if error:
         return package, None, f"{repo}: {path}: {error}"
     if data is None and configured:
@@ -287,13 +317,13 @@ def root_toc(repo, pkgmeta, branch, local, pkgmeta_path=PKGMETA):
     return package, data, None
 
 
-def read_pins(consumers, branch, local):
-    """Every consumer's `tools/forever-core.txt` tag, with a failure for each pin that cannot be read."""
+def read_pins(revisions, local):
+    """Every consumer's `tools/forever-core.txt` tag at its resolved commit, with a failure for each unreadable pin."""
     pins = {}
     failures = []
-    for repo in consumers:
+    for repo, revision in revisions.items():
         path = consumer_path(repo, PIN_PATH)
-        data, error = read_consumer(repo, path, branch, local)
+        data, error = read_consumer(repo, path, revision, local)
         if error:
             failures.append(f"{repo}: {path}: {error}")
         elif data is not None:
@@ -319,14 +349,14 @@ def check_pins(pins, local):
     return failures
 
 
-def check_packaging(repo, pin, branch, local):
+def check_packaging(repo, pin, revision, local):
     """A consumer that requires core ships it in its own zip, from the release its pin names, and owns it once."""
-    path, pkgmeta, error = read_pkgmeta(repo, branch, local)
+    path, pkgmeta, error = read_pkgmeta(repo, revision, local)
     if error:
         return [f"{repo}: {path}: {error}"]
     if pkgmeta is None:
         # No policy: the packager ships the shortest root TOC with no relations, so an opted-in TOC is a failure.
-        package, toc, failure = root_toc(repo, "", branch, local, path)
+        package, toc, failure = root_toc(repo, "", revision, local, path)
         if failure:
             return [failure]
         if toc is not None and core_pin.embeds(toc):
@@ -335,7 +365,7 @@ def check_packaging(repo, pin, branch, local):
                 f" {PKGMETA} or {pkgmeta_reader.FALLBACK}; the release would carry no embedded-libraries relation"
             ]
         return []
-    package, toc, failure = root_toc(repo, pkgmeta, branch, local, path)
+    package, toc, failure = root_toc(repo, pkgmeta, revision, local, path)
     if failure:
         return [failure]
     if toc is None:
@@ -366,7 +396,7 @@ def check_packaging(repo, pin, branch, local):
         )
     if embeds:
         try:
-            root_tocs = root_toc_names(repo, branch, local)
+            root_tocs = root_toc_names(repo, revision, local)
         except (OSError, urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError) as error:
             return failures + [f"{repo}: the root TOCs could not be listed: {error}"]
         return failures + [
@@ -415,7 +445,7 @@ def check_embedded_packaging(pin, toc, pkgmeta, package, *, path, toc_path, root
     )
 
 
-def check_release_gate(repo, branch, local):
+def check_release_gate(repo, revision, local):
     """A consumer's own release workflow runs the pin gate directly above the packager.
 
     The workflow is not vendorable: each addon keeps its own. This is the one check that the step `sync_consumers.py`
@@ -424,7 +454,7 @@ def check_release_gate(repo, branch, local):
     has no packager to gate and is left alone.
     """
     path = consumer_path(repo, RELEASE_WORKFLOW)
-    data, error = read_consumer(repo, path, branch, local)
+    data, error = read_consumer(repo, path, revision, local)
     if error:
         return [f"{repo}: {path}: {error}"]
     if data is None:
@@ -546,10 +576,10 @@ def changelog_check_step(text):
     return None
 
 
-def check_pr_pin_gate(repo, branch, local):
+def check_pr_pin_gate(repo, revision, local):
     """A consumer's CI workflow checks `core_pin --latest` on pull requests that add a CHANGELOG version."""
     path = consumer_path(repo, CI_WORKFLOW)
-    data, error = read_consumer(repo, path, branch, local)
+    data, error = read_consumer(repo, path, revision, local)
     if error:
         return [f"{repo}: {path}: {error}"]
     if data is None:
@@ -584,7 +614,7 @@ def missing_version_steps(text):
             previous = step
 
 
-def check_version_step(repo, branch, local):
+def check_version_step(repo, revision, local):
     """Every build in a consumer's release and CI workflows has the bare version step before it.
 
     The packager alone writes the tag, `v1.2.3`, into `## Version`, which no addon's version comparison matches.
@@ -593,7 +623,7 @@ def check_version_step(repo, branch, local):
     command = f"python3 -m {VERSION_COMMAND}"
     for workflow in (RELEASE_WORKFLOW, CI_WORKFLOW):
         path = consumer_path(repo, workflow)
-        data, error = read_consumer(repo, path, branch, local)
+        data, error = read_consumer(repo, path, revision, local)
         if error:
             failures.append(f"{repo}: {path}: {error}")
             continue
@@ -606,23 +636,23 @@ def check_version_step(repo, branch, local):
     return failures
 
 
-def check_embed(repo, branch, local):
+def check_embed(repo, revision, local):
     """An opted-in consumer embeds core before each packager step, in its release and in its CI package check.
 
     The embed step rewrites the checkout the packager zips. A packager step with no embed before it uploads, or checks,
     an addon that cannot run without the standalone ForeverCore, which is the case the embedded copy exists for.
     """
-    _path, pkgmeta, error = read_pkgmeta(repo, branch, local)
+    _path, pkgmeta, error = read_pkgmeta(repo, revision, local)
     if error or pkgmeta is None:
         return []
     # An unreadable or unresolvable root TOC is check_packaging's failure; it is not reported twice.
-    _package, toc, _failure = root_toc(repo, pkgmeta, branch, local)
+    _package, toc, _failure = root_toc(repo, pkgmeta, revision, local)
     if toc is None or not core_pin.embeds(toc):
         return []
     failures = []
     for workflow in (RELEASE_WORKFLOW, CI_WORKFLOW):
         path = consumer_path(repo, workflow)
-        data, error = read_consumer(repo, path, branch, local)
+        data, error = read_consumer(repo, path, revision, local)
         if error:
             failures.append(f"{repo}: {path}: {error}")
             continue
@@ -827,10 +857,10 @@ def tag_step(indent):
     return "".join(indent + line[len(own) :] if line.startswith(own) else line for line in lines)
 
 
-def check_tag_step(repo, branch, local):
+def check_tag_step(repo, revision, local):
     """A consumer's manual release tags its commit with core's own step, byte for byte once reindented."""
     path = consumer_path(repo, RELEASE_WORKFLOW)
-    data, error = read_consumer(repo, path, branch, local)
+    data, error = read_consumer(repo, path, revision, local)
     if error:
         return [f"{repo}: {path}: {error}"]
     if data is None:
@@ -859,8 +889,8 @@ def blob_sha(data):
     return hashlib.sha1(header + data).hexdigest()
 
 
-def tooling_listing(repo, branch, local):
-    """A consumer's forever_tools files as name -> Git blob SHA, from one read of the folder.
+def tooling_listing(repo, revision, local):
+    """A consumer's forever_tools files as name -> Git blob SHA, from one read of the folder at `revision`.
 
     Remote reads use the Contents API's directory listing, so 39 files cost one authenticated REST call per consumer
     instead of one per file. The listing carries each blob's object id, which is exact identity: no file body needs to
@@ -875,7 +905,7 @@ def tooling_listing(repo, branch, local):
             return {path.name: blob_sha(path.read_bytes()) for path in base.iterdir() if path.is_file()}, None
         except OSError as error:
             return None, f"could not be read: {error}"
-    url = f"https://api.github.com/repos/cjber/{repo}/contents/{quote(folder, safe='/')}?ref={quote(branch, safe='')}"
+    url = f"https://api.github.com/repos/cjber/{repo}/contents/{quote(folder, safe='/')}?ref={quote(revision, safe='')}"
     try:
         listing = remote_json(url)
     except urllib.error.HTTPError as error:
@@ -892,7 +922,7 @@ def tooling_listing(repo, branch, local):
         return None, f"could not be read: malformed directory listing ({error})"
 
 
-def tooling_sync_problems(repo, branch, local):
+def tooling_sync_problems(repo, revision, local):
     """Every file the canonical forever_tools MANIFEST lists, present and byte-identical in the consumer.
 
     The visual-proof job imports `visual_proof`, which imports `pkgmeta` and `toc`; checking the manifest the tooling
@@ -901,7 +931,7 @@ def tooling_sync_problems(repo, branch, local):
     """
     manifest = tooling_sync.read_manifest(TOOLING_PACKAGE)
     folder = consumer_path(repo, "tools/forever_tools")
-    listing, error = tooling_listing(repo, branch, local)
+    listing, error = tooling_listing(repo, revision, local)
     if error:
         return [f"{repo}: {folder}: {error}"]
     if listing is None:
@@ -932,11 +962,11 @@ def tooling_sync_problems(repo, branch, local):
     return failures
 
 
-def check_visual_workflow(repo, branch, local):
+def check_visual_workflow(repo, revision, local):
     """A consumer's standalone workflow is present, canonical, and has the checker its job imports."""
     failures = []
     target = consumer_path(repo, VISUAL_WORKFLOW)
-    data, error = read_consumer(repo, target, branch, local)
+    data, error = read_consumer(repo, target, revision, local)
     if error:
         failures.append(f"{repo}: {target}: {error}")
     elif data is None:
@@ -955,15 +985,15 @@ def check_visual_workflow(repo, branch, local):
                 f"{repo}: {target}: drifted from {source(VISUAL_WORKFLOW)}: "
                 f"consumer {digest(data)[:12]} core {digest(expected)[:12]}"
             )
-    return failures + tooling_sync_problems(repo, branch, local)
+    return failures + tooling_sync_problems(repo, revision, local)
 
 
-def check_consumer_gates(repo, branch, local):
+def check_consumer_gates(repo, revision, local):
     """Read only the consumer-owned typecheck gate, locally or remotely."""
     if repo not in VENDORED.get("tools/lint_client_calls.py", ()):
         return []
     path = consumer_path(repo, "tools/typecheck.sh")
-    data, error = read_consumer(repo, path, branch, local)
+    data, error = read_consumer(repo, path, revision, local)
     if error:
         return [f"{repo}: {path}: {error}"]
     return [
@@ -982,6 +1012,13 @@ def main(argv=None):
     comparisons = 0
     if VISUAL_WORKFLOW in VENDORED:
         failures += canonical_visual_workflow()
+    repos = sorted({repo for consumers in VENDORED.values() for repo in consumers})
+    if arguments.local:
+        # A local checkout is its own snapshot; the branch name is unused by every local read.
+        revisions = {repo: arguments.branch for repo in repos}
+    else:
+        revisions, resolution_failures = resolve_revisions(repos, arguments.branch)
+        failures += resolution_failures
     for path, consumers in VENDORED.items():
         # The visual-proof copy gets its own message and migration check below, so a missing or drifted workflow names
         # the required status instead of only a digest.
@@ -989,13 +1026,15 @@ def main(argv=None):
             continue
         mine = (CORE_ROOT / source(path)).read_bytes()
         for repo in consumers:
+            if repo not in revisions:
+                continue
             comparisons += 1
             target = consumer_path(repo, path)
             try:
                 if arguments.local:
                     theirs = (arguments.local / repo / target).read_bytes()
                 else:
-                    theirs = remote(repo, target, arguments.branch)
+                    theirs = remote(repo, target, revisions[repo])
             except FileNotFoundError:
                 failures.append(f"{repo}: {target}: missing here")
                 continue
@@ -1015,26 +1054,28 @@ def main(argv=None):
                 failures.append(f"{repo}: {target}: {digest(theirs)[:12]} here {digest(mine)[:12]}")
 
     # The copies are checked per file above; these two read the consumer's own config, once per repository.
-    repos = sorted({repo for consumers in VENDORED.values() for repo in consumers})
-    pins, pin_failures = read_pins(repos, arguments.branch, arguments.local)
+    pins, pin_failures = read_pins(revisions, arguments.local)
     failures += pin_failures
     failures += check_pins(pins, arguments.local)
-    for repo in repos:
-        failures += check_packaging(repo, pins.get(repo), arguments.branch, arguments.local)
+    for repo, revision in revisions.items():
+        failures += check_packaging(repo, pins.get(repo), revision, arguments.local)
     for repo in VENDORED.get(VISUAL_WORKFLOW, ()):
-        failures += check_visual_workflow(repo, arguments.branch, arguments.local)
+        if repo in revisions:
+            failures += check_visual_workflow(repo, revisions[repo], arguments.local)
     # The published addons are the ones with a visual-proof workflow, and every one of them packages with BigWigs.
     # Kiln Forever's own tar build has no packager to gate, so it is not in this list.
     for repo in VENDORED.get(VISUAL_WORKFLOW, ()):
-        failures += check_release_gate(repo, arguments.branch, arguments.local)
-        failures += check_pr_pin_gate(repo, arguments.branch, arguments.local)
-        failures += check_tag_step(repo, arguments.branch, arguments.local)
+        if repo not in revisions:
+            continue
+        failures += check_release_gate(repo, revisions[repo], arguments.local)
+        failures += check_pr_pin_gate(repo, revisions[repo], arguments.local)
+        failures += check_tag_step(repo, revisions[repo], arguments.local)
     # Any consumer's own CI may run the package check; each such step must be authenticated, whether or not the addon
     # publishes a visual-proof workflow.
-    for repo in repos:
-        failures += check_consumer_gates(repo, arguments.branch, arguments.local)
-        failures += check_embed(repo, arguments.branch, arguments.local)
-        failures += check_version_step(repo, arguments.branch, arguments.local)
+    for repo, revision in revisions.items():
+        failures += check_consumer_gates(repo, revision, arguments.local)
+        failures += check_embed(repo, revision, arguments.local)
+        failures += check_version_step(repo, revision, arguments.local)
 
     if failures:
         print("Consumers differ from this repo:")
