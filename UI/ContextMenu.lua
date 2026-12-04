@@ -96,6 +96,7 @@ local SCROLL_EXTENT, SCROLL_BAR = 406, 20
 -- The root opens with its top-left corner on the cursor, so its hit area starts this far inside: a second click that
 -- has not moved reaches the button under it and closes the menu, rather than landing on the menu's corner.
 local CURSOR_EDGE = 1
+local ROOT_FRAME_NAME = "ForeverCoreContextMenu"
 -- Blizzard_Menu's selection art at its native size: a tick square and a radio, each with its label gap, and the
 -- client's 16-unit submenu arrow (MenuVariants.CreateSubmenuArrow).
 local CHECK_SIZE, RADIO_SIZE, ARROW_SIZE = 12, 18, 16
@@ -229,8 +230,7 @@ local function Ensure(depth)
 	if levels[depth] then
 		return levels[depth]
 	end
-	local frame =
-		CreateFrame("Frame", depth == 1 and "ForeverCoreContextMenu" or "ForeverCoreContextMenu" .. depth, UIParent)
+	local frame = CreateFrame("Frame", depth == 1 and ROOT_FRAME_NAME or ROOT_FRAME_NAME .. depth, UIParent)
 	local popup = frame --[[@as ForeverContextPopup]]
 	popup.rows, popup.depth = {}, depth
 	popup:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -258,11 +258,32 @@ local function Ensure(depth)
 	popup.body, popup.scroll = body, scroll
 	if depth == 1 then
 		popup:SetHitRectInsets(CURSOR_EDGE, 0, CURSOR_EDGE, 0)
+		-- During combat the client closes the menu with its other special frames.
+		table.insert(UISpecialFrames, ROOT_FRAME_NAME)
 		popup:SetScript("OnShow", function(self)
 			self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+			self:RegisterEvent("PLAYER_REGEN_DISABLED")
+			self:RegisterEvent("PLAYER_REGEN_ENABLED")
+			self:EnableKeyboard(not InCombatLockdown())
+		end)
+		-- The native MenuManager claims Escape before the client closes other windows.
+		-- Only capture the keyboard outside combat, when changing propagation is allowed.
+		popup:SetScript("OnKeyDown", function(self, key)
+			if InCombatLockdown() then
+				return
+			end
+			local escape = key == "ESCAPE"
+			self:SetPropagateKeyboardInput(not escape)
+			if escape then
+				self:Hide()
+			end
 		end)
 		-- The button that pressed on the owner is remembered so a second left press closes instead of reopening.
-		popup:SetScript("OnEvent", function(self, _, button)
+		popup:SetScript("OnEvent", function(self, event, button)
+			if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+				self:EnableKeyboard(event == "PLAYER_REGEN_ENABLED")
+				return
+			end
 			if OverMenu() then
 				self.ownerPress = nil
 			elseif self.owner and self.owner:IsMouseOver() then
@@ -271,7 +292,6 @@ local function Ensure(depth)
 				self:Hide()
 			end
 		end)
-		table.insert(UISpecialFrames, "ForeverCoreContextMenu")
 	end
 	-- A level closes every level past it, and gives back its parent row's held highlight.
 	popup:SetScript("OnHide", function(self)
@@ -287,6 +307,8 @@ local function Ensure(depth)
 		if depth == 1 then
 			pointer.token, pointer.enter, pointer.leave, pointer.retain = pointer.token + 1, nil, nil, 1
 			self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+			self:UnregisterEvent("PLAYER_REGEN_DISABLED")
+			self:UnregisterEvent("PLAYER_REGEN_ENABLED")
 			self.owner, self.ownerPress = nil, nil
 			GameTooltip_Hide()
 		end

@@ -42,13 +42,6 @@ local byName = {}
 local Context = {}
 Context.__index = Context
 
----@param value any
----@return string
-local function ToString(value)
-	local ok, text = pcall(tostring, value)
-	return ok and text or "?"
-end
-
 -- The client's own date and this session's seconds. The client's sandbox has no os table, so both are the client's
 -- globals; a spec installs the same two.
 ---@return string
@@ -102,11 +95,11 @@ function Context:Log(level, topic, message, ...)
 	local text
 	if select("#", ...) > 0 then
 		local ok, formatted = pcall(string.format, message, ...)
-		text = ok and formatted or ToString(message)
+		text = ok and (ns.Readable(formatted) or "?") or ns.DiagnosticText(message)
 	else
-		text = ToString(message)
+		text = ns.DiagnosticText(message)
 	end
-	self.lines[#self.lines + 1] = Line(("%s %s %s: %s"):format(Stamp(), level, ToString(topic), text))
+	self.lines[#self.lines + 1] = Line(("%s %s %s: %s"):format(Stamp(), level, ns.DiagnosticText(topic), text))
 	Trim(self.lines, MAX_LINES)
 end
 

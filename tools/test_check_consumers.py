@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -439,6 +440,77 @@ class CheckConsumersTest(unittest.TestCase):
             self.assertEqual(check_consumers.latest_tag(None), "v1.4.0")
         latest.assert_called_once_with()
 
+    def test_a_remote_run_reads_every_file_at_the_resolved_commit(self):
+        sha = "b" * 40
+        (self.core / "tools" / "extra.py").write_bytes(SHARED)
+        vendored = {"tools/check_core_shared.py": ("legacy-forever",), "tools/extra.py": ("legacy-forever",)}
+        requested = []
+
+        def fake_remote(repo, path, revision):
+            requested.append((repo, path, revision))
+            self.assertEqual(revision, sha)
+            return SHARED if path in vendored else None
+
+        def fake_json(url):
+            self.assertIn(f"ref={sha}", url)
+            return []
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(check_consumers, "VENDORED", vendored),
+            mock.patch.object(check_consumers, "commit_sha", return_value=sha) as resolve,
+            mock.patch.object(check_consumers, "remote", side_effect=fake_remote),
+            mock.patch.object(check_consumers, "remote_json", side_effect=fake_json) as remote_json,
+            contextlib.redirect_stdout(out),
+        ):
+            code = check_consumers.main([])
+        self.assertEqual(code, 0, out.getvalue())
+        resolve.assert_called_once_with("legacy-forever", "main")
+        paths = {path for _, path, _ in requested}
+        self.assertLessEqual(set(vendored), paths)
+        for path in ("tools/forever-core.txt", ".pkgmeta", "pkgmeta.yaml"):
+            self.assertIn(path, paths)
+        self.assertIn(check_consumers.RELEASE_WORKFLOW, paths)
+        self.assertIn(check_consumers.CI_WORKFLOW, paths)
+        self.assertTrue(remote_json.called)
+
+
+class ResolvedCommitTest(unittest.TestCase):
+    SHA = "a" * 40
+
+    def test_remote_reads_the_commit_path_not_the_branch(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"body"
+        with mock.patch.object(check_consumers.urllib.request, "urlopen", return_value=response) as opened:
+            self.assertEqual(check_consumers.remote("legacy-forever", "tools/x.py", self.SHA), b"body")
+        self.assertEqual(
+            opened.call_args.args[0].full_url,
+            f"https://raw.githubusercontent.com/cjber/legacy-forever/{self.SHA}/tools/x.py",
+        )
+
+    def test_each_consumer_branch_is_resolved_once(self):
+        with mock.patch.object(check_consumers, "remote_json", return_value={"sha": self.SHA}) as api:
+            revisions, failures = check_consumers.resolve_revisions(
+                ["legacy-forever", "skillup-forever", "legacy-forever"], "main"
+            )
+        self.assertEqual(failures, [])
+        self.assertEqual(revisions, {"legacy-forever": self.SHA, "skillup-forever": self.SHA})
+        self.assertEqual(
+            [call.args[0] for call in api.call_args_list],
+            [
+                "https://api.github.com/repos/cjber/legacy-forever/commits/main",
+                "https://api.github.com/repos/cjber/skillup-forever/commits/main",
+            ],
+        )
+
+    def test_a_branch_that_cannot_be_resolved_is_reported_and_left_out(self):
+        with mock.patch.object(check_consumers, "remote_json", side_effect=urllib.error.URLError("offline")):
+            revisions, failures = check_consumers.resolve_revisions(["legacy-forever"], "main")
+        self.assertEqual(revisions, {})
+        self.assertEqual(len(failures), 1)
+        self.assertIn("legacy-forever", failures[0])
+        self.assertIn("could not resolve its commit", failures[0])
+
 
 class VisualWorkflowCheckTest(unittest.TestCase):
     """The standalone workflow and the full tooling it imports, against a throwaway consumer checkout."""
@@ -506,6 +578,7 @@ class VisualWorkflowCheckTest(unittest.TestCase):
         self.assertNotIn("tools/forever_tools/visual_proof.py:", out)
 
     def test_remote_tooling_check_reads_the_folder_once_and_compares_blob_ids(self):
+        sha = "d" * 40
         names = sorted(check_consumers.tooling_sync.read_manifest(TOOLING)["files"])
         listing = [
             {
@@ -516,9 +589,10 @@ class VisualWorkflowCheckTest(unittest.TestCase):
             for name in names
         ]
         with mock.patch.object(check_consumers, "remote_json", return_value=listing) as remote_json:
-            failures = check_consumers.tooling_sync_problems("legacy-forever", "main", None)
+            failures = check_consumers.tooling_sync_problems("legacy-forever", sha, None)
         self.assertEqual(failures, [])
         self.assertEqual(remote_json.call_count, 1)
+        self.assertIn(f"ref={sha}", remote_json.call_args.args[0])
 
     def test_remote_tooling_check_names_a_missing_import(self):
         names = sorted(check_consumers.tooling_sync.read_manifest(TOOLING)["files"])

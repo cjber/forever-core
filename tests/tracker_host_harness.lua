@@ -641,6 +641,10 @@ function harness.new(options)
 		namespace.AtStart = namespace.AtStart or function(work)
 			work()
 		end
+		-- Load the shared readable check without installing an error handler in the geometry fixture.
+		local diagnostics = { AtStart = function() end }
+		setfenv(assert(loadfile("Core/SafeCall.lua")), env)("Test", diagnostics)
+		namespace.Readable = diagnostics.Readable
 		setfenv(assert(loadfile("Core/Open.lua")), env)("Test", namespace)
 		path = path or "UI/TrackerHost.lua"
 		setfenv(assert(loadfile("UI/ContextMenu.lua")), env)("Test", namespace)

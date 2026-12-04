@@ -183,6 +183,7 @@
 ---@field L table<string, string>
 ---@field SafeCall? fun(label: string, fn: function, ...: any): boolean, ...any
 ---@field SafeCallFor? fun(name: string): ForeverSafeCallContext
+---@field Readable fun(value: any): any the value, or nil when the client holds it secret (Core/SafeCall.lua)
 ---@field LogFor? fun(name: string): ForeverDebugLogContext
 ---@field ReportFor? fun(name: string, spec?: ForeverReportSpec): ForeverReportModule
 ---@field MapCanvasFor? fun(name: string): ForeverCanvasAPI

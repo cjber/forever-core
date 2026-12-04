@@ -291,11 +291,11 @@ relog.nativeRect.left, relog.nativeRect.top, relog.nativeRect.line = 1200 - 260,
 -- No runtime file writes to the game's quest tracker, or to a replacement list the column follows: every mention of
 -- either frame in a file the TOC loads is a presence check or one of the reads that place the column by it (#850,
 -- #883, #332), never another field, a method call or an assignment. NineSlice and Header are read the same way: only
--- their bottom and scale. EllesmereUI's list is named here too, so the first write to it fails the build rather than
--- passing quietly.
+-- their bottom and scale. EllesmereUI's and FlareUI's lists are named here too, so the first write to either fails the
+-- build rather than passing quietly.
 local reads =
 	{ ".isDragging", ":GetTop()", ":GetLeft()", ":GetRight()", ":GetEffectiveScale()", ":IsShown()", ":IsCollapsed()" }
-local TRACKER_FRAMES = { "ObjectiveTrackerFrame", "EUI_CustomQuestTracker" }
+local TRACKER_FRAMES = { "ObjectiveTrackerFrame", "EUI_CustomQuestTracker", "FlareUI_ObjectiveTracker" }
 -- A hook is a write in everything but name: it stays on the frame for the session and cannot be taken off, so the scan
 -- rejects it even though it reads nothing.
 local HOOKS = { ":HookScript(", ":SetScript(" }

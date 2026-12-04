@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.18.0] - 2026-12-04
+
+<!-- discord-image: docs/screenshots/tracker.png -->
+
+### Added
+
+- **The Forever tracker follows FlareUI's custom quest tracker.** With FlareUI's Objective Tracker on, the column sits under the visible FlareUI list and moves with it as quests are added, completed, collapsed or resized, instead of under Blizzard's parked tracker. It keeps the corner it last saw while FlareUI temporarily hides its list with Blizzard's tracker still parked, and returns to Blizzard's tracker when FlareUI's tracker is turned off, thanks to jonasherfort for the contribution.
+
+### Fixed
+
+- The login notice for an outdated standalone ForeverCore also checks the version required by loaded Forever addons.
+- Outside combat, pressing Escape closes the context menu first and leaves the window behind it open.
+- Secret values no longer interrupt error capture or bug reports, thanks to AlexVMD for the report.
+- The **Report a bug or request a feature** window fits its own text in every locale: the hint pushes the buttons down instead of running into them, and the details field scrolls instead of clipping a long report, thanks to BulletProof187 for the report.
+
+### For addon authors
+
+- The asset check reads a runtime Lua file whose generated data holds raw bytes, instead of stopping on a file that is not UTF-8.
+- The consumer tooling check reads each addon's branch at its commit, so a sync merged a moment ago is checked at once instead of through a five-minute cache.
+
 ## [1.17.9] - 2026-12-02
 
 ### Fixed

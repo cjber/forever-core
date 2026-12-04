@@ -302,8 +302,8 @@ local function newBugGrabber()
 			end
 		end
 	end
-	local function grab(errorMessage)
-		local errorObject = { message = tostring(errorMessage), stack = debug.traceback("", 2) }
+	local function grab(errorMessage, stack)
+		local errorObject = { message = tostring(errorMessage), stack = stack or debug.traceback("", 2) }
 		objects[#objects + 1] = errorObject
 		registry:TriggerEvent("BugGrabber.BugGrabbed", tostring(errorObject))
 		return errorObject
@@ -386,5 +386,99 @@ chainedCurrent("Interface/AddOns/ChainedAddon/Core/Boom.lua:9: chained error")
 local chainedErrors = chainedNs.SafeCallFor("ChainedAddon"):CaughtErrors()
 equal(#chainedErrors, 1, "a chained BugGrabber error is one entry")
 equal(chainedErrors[1].count, 1, "a chained BugGrabber error is counted once")
+
+do
+	local veil = dofile(".agents/skills/wow-forever-addon/tooling/forever_sim/veil.lua")
+	local env = setmetatable({}, { __index = _G })
+	env._G = env
+	veil.install(env)
+	veil.taintedBy = function()
+		return "ForeverCore"
+	end
+	local secret = veil.wrap("restricted text")
+	local secretStack = veil.wrap("restricted stack")
+	local ownStack = "Interface/AddOns/SecretAddon/Core/Boom.lua:7: in function"
+	local stack = ownStack
+	env.debugstack = function()
+		return stack
+	end
+	env.geterrorhandler = function()
+		return currentHandler
+	end
+	env.seterrorhandler = function(handler)
+		currentHandler = handler
+	end
+	currentHandler = baseHandler
+	local secretNs = { AtStart = ns.AtStart }
+	setfenv(assert(loadfile("Core/SafeCall.lua")), env)("SecretAddon", secretNs)
+	local context = secretNs.SafeCallFor("SecretAddon")
+	local function latest()
+		local caught = context:CaughtErrors()
+		return caught[#caught]
+	end
+
+	currentHandler(secret)
+	equal(latest().message, "?", "the global handler records a secret message through its readable stack")
+	equal(latest().stack, ownStack, "the readable global stack is preserved")
+	equal(rawequal(handled[#handled], secret), true, "the original message reaches the previous handler")
+
+	stack = secretStack
+	currentHandler("Interface/AddOns/SecretAddon/Core/Boom.lua:8: readable error")
+	equal(latest().stack, "", "the global handler omits a secret stack")
+	local okTrace, traceMessage = secretNs.SafeCall("secret error", function()
+		error(secret)
+	end)
+	equal(okTrace, false, "a wrapped secret error returns failure")
+	equal(rawequal(traceMessage, secret), true, "a wrapped error returns the original message")
+	equal(latest().message, "?", "the wrapped error uses the placeholder")
+	equal(latest().stack, "", "the wrapped error omits a secret stack")
+
+	local explicit = secretNs.SafeCallFor("ExplicitAddon")
+	explicit:RecordError(secret, secret, secretStack)
+	local recorded = explicit:CaughtErrors()[1]
+	equal(recorded.label, "?", "explicit recording replaces a secret label")
+	equal(recorded.message, "?", "explicit recording replaces a secret message")
+	equal(recorded.stack, "", "explicit recording omits a secret stack")
+
+	local secretFrame = frames[#frames]
+	for _, event in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+		local prefix = event == "ADDON_ACTION_BLOCKED" and "Blocked" or "Forbidden"
+		secretFrame.OnEvent(secretFrame, event, "SecretAddon", secret)
+		equal(latest().message, prefix .. ": ?", "the action is counted with a placeholder")
+
+		-- Stock Lua accepts the simulator's userdata as a table key. Mark a real string
+		-- inaccessible so an unchecked registry lookup visibly attributes the event.
+		local canAccess = env.canaccessvalue
+		env.canaccessvalue = function(value)
+			return value ~= "SecretAddon" and canAccess(value)
+		end
+		secretFrame.OnEvent(secretFrame, event, "SecretAddon", "UnattributableAction")
+		equal(latest().message, prefix .. ": ?", "a secret addon name is not used for attribution")
+		env.canaccessvalue = canAccess
+	end
+	secretFrame.OnEvent(secretFrame, "LUA_WARNING", secret, ownStack, secret)
+	equal(latest().message, "? " .. ownStack .. " ?", "a warning keeps its readable arguments and their order")
+
+	local registry, grabber, grabSecret = newBugGrabber()
+	local getError = grabber.GetErrorByID
+	grabber.GetErrorByID = function(self, id)
+		local entry = getError(self, id)
+		entry.message = entry.message == "redacted" and secret or entry.message
+		return entry
+	end
+	env.EventRegistry = registry
+	env.BugGrabber = grabber
+	env.geterrorhandler = function()
+		return grabSecret
+	end
+	env.seterrorhandler = function() end
+	local secretGrabbedNs = { AtStart = ns.AtStart }
+	setfenv(assert(loadfile("Core/SafeCall.lua")), env)("SecretAddon", secretGrabbedNs)
+	local grabbedContext = secretGrabbedNs.SafeCallFor("SecretAddon")
+	grabSecret("redacted", ownStack)
+	equal(grabbedContext:CaughtErrors()[1].message, "?", "BugGrabber attributes a secret message by stack")
+	grabSecret(ownStack, secretStack)
+	equal(grabbedContext:CaughtErrors()[2].stack, "", "BugGrabber omits a secret stack")
+end
 
 print(("safe_call_spec: %d checks passed"):format(checks))

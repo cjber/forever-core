@@ -171,6 +171,7 @@ class MissingRemoteTest(unittest.TestCase):
         with (
             mock.patch.object(check_consumers, "VENDORED", {"UI/TrackerHost.lua": ("kiln-forever",)}),
             mock.patch.object(check_consumers, "source", lambda path: path),
+            mock.patch.object(check_consumers, "commit_sha", return_value="0" * 40),
             mock.patch.object(check_consumers, "remote", side_effect=missing),
             contextlib.redirect_stdout(out),
         ):
