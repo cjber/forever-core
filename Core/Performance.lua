@@ -31,8 +31,9 @@ local MEMORY_WIDTH = 9
 local snapshot
 
 -- Work the client bills to ForeverCore's own frame, because core is the addon that ran it: a consumer's ready
--- callback and a tracker section's render. Core times each call itself, per addon and kind, as a count, a total and a
--- peak in milliseconds. Nothing is sampled in the background, so the table holds one small entry per addon and kind.
+-- callback and each call of a tracker section's Update. Core times each call itself, per addon and kind, as a count,
+-- a total and a peak in milliseconds. Nothing is sampled in the background, so the table holds one small entry per
+-- addon and kind.
 ---@type table<string, table<string, ForeverHostTiming>>
 local hostTimings = {}
 
@@ -347,7 +348,7 @@ local function HostWorkLines()
 	for _, name in ipairs(names) do
 		local startup = timings[name].startup
 		local tracker = timings[name].tracker
-		lines[#lines + 1] = L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"]:format(
+		lines[#lines + 1] = L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s updates"]:format(
 			name,
 			startup and ("%.3f"):format(startup.total) or "-",
 			startup and startup.count or 0,

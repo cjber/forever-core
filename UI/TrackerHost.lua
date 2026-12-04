@@ -1104,7 +1104,7 @@ local function SectionOwner(module)
 	return type(owner) == "function" and owner(module.safeCall) or nil
 end
 
--- A section's render runs through the one accumulator, so the report can say how long each addon's own tracker work
+-- A section's Update runs through the one accumulator, so the report can say how long each addon's own tracker work
 -- took instead of leaving it on core's frame in the client profiler.
 ---@param module ForeverTrackerModule
 ---@param available number

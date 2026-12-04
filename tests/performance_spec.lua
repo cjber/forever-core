@@ -198,15 +198,15 @@ equal(timings.ExampleAddon.startup.peak, 6, "the peak keeps the slowest call")
 timings.ExampleAddon.startup.total = 999
 equal(ns.HostTimings().ExampleAddon.startup.total, 10, "HostTimings returns a fresh copy each time")
 
--- A tracker section's render is its own kind, with its own count, total and peak.
+-- A tracker section's Update is its own kind, with its own count, total and peak.
 clockStep = 3
 ns.Timed("ExampleAddon", "tracker", function() end)
 clockStep = 5
 ns.Timed("ExampleAddon", "tracker", function() end)
 local tracker = ns.HostTimings().ExampleAddon.tracker
-equal(tracker.count, 2, "both renders are counted")
+equal(tracker.count, 2, "both updates are counted")
 equal(tracker.total, 8, "their time adds up")
-equal(tracker.peak, 5, "and the slowest render is the peak")
+equal(tracker.peak, 5, "and the slowest update is the peak")
 
 -- An error is not caught: it reaches the caller unchanged, and the incomplete call is not timed.
 clockStep = 2

@@ -18,7 +18,7 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   saved only on the first change, so a reload never records the capture's own values.
 - `Core/Performance.lua`: the report's performance section: every loaded addon that depends on ForeverCore gets the
   `C_AddOnProfiler` metrics and its memory, with the all-addon and application figures above them. It also times the
-  work core runs for each addon itself (`ns.Timed`): the addon's ready callback and each render of its tracker
+  work core runs for each addon itself (`ns.Timed`): the addon's ready callback and each `Update` of its tracker
   section, per addon and kind as a count, total and peak. It is read once when the report window opens, never sampled
   in the background, and the host work block reads the same with the client's profiler off.
 - `Core/OpenMap.lua` and `Core/OpenSettings.lua`: core's shared openers for the client's restricted world map and

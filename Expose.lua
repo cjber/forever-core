@@ -134,7 +134,7 @@ function core.Register(addonName, spec)
 	end
 	local safe = ns.SafeCallFor(addonName)
 	local log = ns.LogFor(addonName)
-	-- The tracker host bills a section's render through this closure, so its addon is tagged where core makes it.
+	-- The tracker host bills a section's Update through this closure, so its addon is tagged where core makes it.
 	local function safeCall(...)
 		return safe:SafeCall(...)
 	end

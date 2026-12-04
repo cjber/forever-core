@@ -137,5 +137,5 @@ L["ForeverCore no longer has its own quest list. It never hides or moves the gam
 L["Usage: /fcore report, /fcore debug, /fcore tracker"] = "Usage: /fcore report, /fcore debug, /fcore tracker"
 
 L["Performance: work ForeverCore ran for each addon:"] = "Performance: work ForeverCore ran for each addon:"
-L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"] =
-	"%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"
+L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s updates"] =
+	"%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s updates"

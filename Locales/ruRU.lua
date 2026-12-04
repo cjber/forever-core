@@ -147,5 +147,5 @@ L["Usage: /fcore report, /fcore debug, /fcore tracker"] =
 
 L["Performance: work ForeverCore ran for each addon:"] =
 	"Производительность: работа, которую ForeverCore выполнил для каждого аддона:"
-L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"] =
-	"%s: запуск %s мс за %s вызовов; трекер %s мс всего, пик %s мс за %s отрисовок"
+L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s updates"] =
+	"%s: запуск %s мс за %s вызовов; трекер %s мс всего, пик %s мс за %s обновлений"

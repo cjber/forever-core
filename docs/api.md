@@ -61,9 +61,10 @@ ForeverCore.HostTimings() --> table<string, table<string, ForeverHostTiming>>
 
 The time ForeverCore spent running each addon's own work, per addon folder and kind, as a fresh copy:
 `{ [folder] = { [kind] = { count, total, peak } } }`. `kind` is `"startup"` for the addon's
-`ForeverCoreLoader.OnReady` callback and `"tracker"` for one render of its tracker section. `total` and `peak` are
-milliseconds from the client's `debugprofilestop`, for calls that completed; a client without it answers an empty
-table. These are core's own
+`ForeverCoreLoader.OnReady` callback and `"tracker"` for each call of its tracker section's `Update`; one layout can
+call it more than once. A section is attributed through the `SafeCall` its addon's `Register` context hands out, passed
+as the section's `safeCall`; a section without it runs untimed. `total` and `peak` are milliseconds from the client's
+`debugprofilestop`, for calls that completed; a client without it answers an empty table. These are core's own
 numbers, so they read the same when the client's add-on profiler is off, and the report's performance section prints
 them under the profiler rows. (minor 4)
 

@@ -134,5 +134,5 @@ L["ForeverCore no longer has its own quest list. It never hides or moves the gam
 L["Usage: /fcore report, /fcore debug, /fcore tracker"] = "用法：/fcore report, /fcore debug, /fcore tracker"
 
 L["Performance: work ForeverCore ran for each addon:"] = "效能：ForeverCore 為每個插件執行的工作："
-L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s renders"] =
-	"%s：啟動 %s 毫秒，共 %s 次呼叫；追蹤器總計 %s 毫秒，峰值 %s 毫秒，共 %s 次轉譯"
+L["%s: startup %s ms in %s calls; tracker %s ms total, %s ms peak in %s updates"] =
+	"%s：啟動 %s 毫秒，共 %s 次呼叫；追蹤器總計 %s 毫秒，峰值 %s 毫秒，共 %s 次更新"
