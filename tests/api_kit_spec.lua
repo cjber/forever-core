@@ -16,6 +16,8 @@ end
 -- A tiny client: frames remember what the modules set, and every method the shared files call exists. Methods the
 -- modules do not use are no-ops, so a new read in a shared file fails here rather than at runtime.
 local created = {}
+local pathOwner = "ForeverCore"
+local frameTime = 1
 local function texture()
 	local value = { points = {} }
 	local methods = {}
@@ -309,6 +311,7 @@ local function Client()
 		_G = nil,
 		CreateFrame = function(kind, name, parent, template)
 			local frame = widget(kind, name, parent, template)
+			frame.owner = pathOwner
 			if name then
 				named[name] = frame
 				env[name] = frame
@@ -351,7 +354,7 @@ local function Client()
 			return 0, 0
 		end,
 		GetTime = function()
-			return 1
+			return frameTime
 		end,
 		GetServerTime = function()
 			return 1700000000
@@ -433,7 +436,7 @@ local function Client()
 		},
 		C_Timer = {
 			After = function(_, fn)
-				table.insert(env.timers, fn)
+				table.insert(env.timers, { callback = fn, owner = pathOwner })
 			end,
 		},
 		C_XMLUtil = {
@@ -540,14 +543,24 @@ local function tocFiles()
 	return files
 end
 
--- C_Timer.After only queues here; `flush` runs one frame's timers by hand, so a synchronous dispatch would show up as
--- a callback that ran before the flush.
+-- Each client dispatch starts under the owner captured when its frame or timer was created.
 local function flush()
+	frameTime = frameTime + 1
 	local queued = env.timers
 	env.timers = {}
-	for _, callback in ipairs(queued) do
-		callback()
+	local previous = pathOwner
+	for _, timer in ipairs(queued) do
+		pathOwner = timer.owner
+		timer.callback()
 	end
+	for _, frame in ipairs(created) do
+		local update = frame:GetScript("OnUpdate")
+		if frame:IsShown() and update then
+			pathOwner = frame.owner
+			update(frame, 1)
+		end
+	end
+	pathOwner = previous
 end
 
 Client()
@@ -728,6 +741,41 @@ local function Hub(state, ready)
 	}, ready)
 end
 
+-- The first subscriber's frame reads a burst once and each callback runs under its own frame's owner.
+do
+	local key, reads, readinessChecks = "a", 0, 0
+	local hub = kit.Hub("Publisher", {
+		stop = function()
+			reads = reads + 1
+			return key
+		end,
+	}, function()
+		readinessChecks = readinessChecks + 1
+		return true
+	end)
+	local firstOwner, secondOwner
+	pathOwner = "FirstSubscriber"
+	hub.Subscribe(function()
+		firstOwner = pathOwner
+		key = "c"
+	end)
+	pathOwner = "SecondSubscriber"
+	hub.Subscribe(function()
+		secondOwner = pathOwner
+	end)
+	equal(reads, 1, "only the first subscriber reads the baseline")
+	pathOwner = "Publisher"
+	key = "b"
+	hub.Queue()
+	hub.Queue()
+	flush()
+	equal(firstOwner, "FirstSubscriber", "the first callback is billed to its subscriber")
+	equal(secondOwner, "SecondSubscriber", "the second callback is billed to its subscriber")
+	equal(reads, 2, "both subscribers share a single key read for the burst")
+	equal(readinessChecks, 2, "readiness is checked once for baseline and once for the burst")
+	pathOwner = "ForeverCore"
+end
+
 -- No subscriber, no timer ----------------------------------------------------------------------------------------
 do
 	local state = { stop = "a", journey = "alpha", status = "running" }
@@ -751,7 +799,7 @@ do
 	hub.Queue()
 	hub.Queue()
 	hub.Queue()
-	equal(#env.timers, 1, "three Queue calls in a frame arm one timer")
+	equal(#env.timers, 0, "Queue uses no timer even with a subscriber")
 	equal(calls, 0, "nothing is dispatched synchronously")
 	flush()
 	equal(calls, 0, "an unchanged burst calls nobody")
@@ -768,7 +816,7 @@ do
 	equal(calls, 2, "the next burst calls again")
 	check(seen.stop == true and seen.journey == true, "both changed channels are named")
 	check(seen.status == nil, "and only them")
-	equal(#env.timers, 0, "the timer is spent")
+	equal(#env.timers, 0, "dispatch uses no timers")
 end
 
 -- Each subscriber gets its own fresh table ----------------------------------------------------------------------
@@ -819,6 +867,41 @@ do
 	flush()
 	equal(lateCalls, 1, "and hears the next burst")
 	check(lateChanges.stop == true, "with that burst's change")
+end
+
+-- A callback can queue a new burst and remove a subscriber before its frame updates.
+do
+	local state = { stop = "a" }
+	local hub = Hub(state)
+	local first, removed, late = 0, 0, 0
+	local unsubscribe
+	hub.Subscribe(function()
+		first = first + 1
+		if first == 1 then
+			unsubscribe()
+			unsubscribe()
+			state.stop = "c"
+			hub.Queue()
+			hub.Subscribe(function()
+				late = late + 1
+			end)
+		end
+	end)
+	unsubscribe = hub.Subscribe(function()
+		removed = removed + 1
+	end)
+	local removedFrame = created[#created]
+	state.stop = "b"
+	hub.Queue()
+	flush()
+	equal(first, 1, "a callback's Queue waits for the next frame")
+	equal(removed, 0, "a subscriber removed during dispatch hears nothing")
+	check(not removedFrame:IsShown() and removedFrame:GetScript("OnUpdate") == nil, "unsubscribe disarms the frame")
+	equal(late, 0, "a subscriber joining the pending burst waits for the next frame")
+	flush()
+	equal(first, 2, "the reentrant Queue delivers on the next frame")
+	equal(late, 1, "the pending burst includes a subscriber who joined before dispatch")
+	equal(removed, 0, "the removed subscriber stays disarmed")
 end
 
 -- An erroring callback does not stop the others -----------------------------------------------------------------
@@ -933,6 +1016,27 @@ do
 	hub.Queue()
 	flush()
 	equal(calls, 1, "and hears only the next change")
+end
+
+-- A burst abandoned by the last subscriber expires across an idle frame.
+do
+	local state = { stop = "a" }
+	local hub = Hub(state)
+	local unsubscribe = hub.Subscribe(function() end)
+	state.stop = "b"
+	hub.Queue()
+	unsubscribe()
+	flush()
+	local calls = 0
+	hub.Subscribe(function()
+		calls = calls + 1
+	end)
+	state.stop = "c"
+	flush()
+	equal(calls, 0, "a later first subscriber starts with no pending delivery")
+	hub.Queue()
+	flush()
+	equal(calls, 1, "the new Queue compares against the new baseline")
 end
 
 -- A non-function callback is an error ---------------------------------------------------------------------------
