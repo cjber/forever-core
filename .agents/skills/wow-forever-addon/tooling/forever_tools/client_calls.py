@@ -633,7 +633,7 @@ def lua_globals(annotations: Path) -> frozenset[str]:
     names: set[str] = {"coroutine", "debug", "os"}
     for path in files:
         if path.is_file():
-            names.update(definitions(path.read_text(encoding="utf-8")))
+            names.update(definitions(read_source(path)))
     return frozenset(names)
 
 

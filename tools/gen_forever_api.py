@@ -41,7 +41,7 @@ TOOLING = ROOT / ".agents" / "skills" / "wow-forever-addon" / "tooling"
 sys.path.insert(0, str(TOOLING))
 
 from forever_sim.fetch import BUILD, UI_REVISION, cache_dir, fetch_ui  # noqa: E402
-from forever_tools import client_calls, luadata  # noqa: E402
+from forever_tools import client_calls, lua, luadata  # noqa: E402
 
 OUTPUT = TOOLING / "forever_tools" / "client_names.txt"
 # The ForeverProbeDB.api table of the last probe run, committed as data: `--check` merges it with no dump on disk.
@@ -103,7 +103,7 @@ def blizzard(ui: Path) -> set[str]:
 
 def probe(path: Path) -> tuple[str, set[str]]:
     """The build and names in a ForeverProbe SavedVariables dump."""
-    tables, _ = luadata.parse_tables(path.read_text(encoding="utf-8"))
+    tables, _ = luadata.parse_tables(lua.read_source(path))
     db = tables.get("ForeverProbeDB")
     if db is None or not isinstance(db.keyed.get("api"), luadata.Table):
         raise SystemExit(f"{path}: no ForeverProbeDB.api table")
