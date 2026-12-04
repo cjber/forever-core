@@ -350,6 +350,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("UI/Broken.lua", errors.getvalue())
 
+    def test_run_scans_a_runtime_lua_file_that_is_not_utf8(self):
+        path = self.root / "UI" / "Tiles.lua"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'local pad = "\xda"\n')
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(check_menu_scroll.run(self.root, [path]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

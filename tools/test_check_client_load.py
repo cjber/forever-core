@@ -137,6 +137,15 @@ class RunTest(unittest.TestCase):
         self.assertIn("GameFontHighlightHuge", fonts)
         self.assertNotIn("GameFontLarge", fonts)
 
+    def test_a_runtime_lua_file_that_is_not_utf8_is_still_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "Core.lua"
+            path.write_bytes(b'local pad = "\xda"\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                self.assertFalse(gate.check([path], KNOWN, root), out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
