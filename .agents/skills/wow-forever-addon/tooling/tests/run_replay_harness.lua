@@ -1,5 +1,6 @@
 -- Drives a generated ForeverCoreRun.lua (arg[1]) through each way an addon's files can start, with a fake client
--- frame registry, and checks that each frame the files registered gets every loading event it missed exactly once.
+-- frame registry, and checks that each frame the files registered gets every loading event it missed exactly once,
+-- and that files run at activation run from a script of the addon's own frame, not the loader's.
 local runPath = assert(arg[1], "usage: luajit run_replay_harness.lua <ForeverCoreRun.lua>")
 
 local function Session(opts)
@@ -18,6 +19,16 @@ local function Session(opts)
 		end
 		function frame:GetScript(name)
 			return self.scripts[name]
+		end
+		-- As in the client, OnAttributeChanged runs at once, as this frame's script.
+		function frame:SetAttribute(name, value)
+			local script = self.scripts.OnAttributeChanged
+			if script then
+				local caller = env.dispatching
+				env.dispatching = self
+				script(self, name, value)
+				env.dispatching = caller
+			end
 		end
 		frames[#frames + 1] = frame
 		return frame
@@ -60,6 +71,7 @@ local function Session(opts)
 	}
 	local got = {}
 	local order = {}
+	local ranUnder
 	local host = {
 		ForeverCoreHostChunks = {
 			-- A file waiting for its own addon's load, as ns.OnFilesLoaded does: on the runner's queue when there is
@@ -77,6 +89,7 @@ local function Session(opts)
 			end,
 			function(addon)
 				order[#order + 1] = "last file"
+				ranUnder = env.dispatching
 				local listener = env.CreateFrame()
 				for _, event in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }) do
 					listener:RegisterEvent(event)
@@ -90,9 +103,16 @@ local function Session(opts)
 	}
 	local chunk = assert(loadfile(runPath))
 	setfenv(chunk, env)("Demo", host)
+	local runner = frames[1]
 	local session = { got = got, order = order, host = host }
+	-- Activation calls back from the loader's own frame.
 	function session.Activate()
+		env.dispatching = "loader"
 		ready({}, {})
+		env.dispatching = nil
+	end
+	function session.RanUnderRunner()
+		return runner ~= nil and ranUnder == runner
 	end
 	function session.Fire(event, ...)
 		local listeners = { env.GetFramesRegisteredForEvent(event) }
@@ -119,6 +139,7 @@ end
 local login = Session({})
 login.Activate()
 expect(login, "ADDON_LOADED:Demo:nil PLAYER_LOGIN:nil:nil", "activated at login")
+assert(login.RanUnderRunner(), "the files run from the frame the addon created at its own load, not the loader's")
 -- The client already counts the addon as loaded, so a file waiting for its own load is called by the runner, after
 -- the last file and not inside the file that asked.
 assert(
@@ -137,6 +158,7 @@ expect(
 	"ADDON_LOADED:Demo:nil PLAYER_LOGIN:nil:nil PLAYER_ENTERING_WORLD:true:false",
 	"activated after the world entry"
 )
+assert(world.RanUnderRunner(), "after the world entry the files also run from the addon's own frame")
 
 -- The standalone already running at startup: the files run inline and the client delivers every event itself.
 local startup = Session({ inline = true })
