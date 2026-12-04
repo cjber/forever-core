@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.18.2] - 2026-12-04
+
+### Fixed
+
+- **The game's add-on profiler charges each Forever addon its own work.** ForeverCore used to show the CPU cost of every Forever addon installed with it, at login, on zone changes and when windows open, while those addons showed none. Each addon now runs its files from a frame of its own, so the profiler bills them to that addon and ForeverCore shows only its own cost. (#1161)
+
 ## [1.18.1] - 2026-12-04
 
 ### Changed
