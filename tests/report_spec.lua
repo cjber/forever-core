@@ -30,7 +30,11 @@ local function widget(widgetKind, widgetName, parent)
 		end
 		self.highlighted = self.text
 	end
-	function methods.GetStringHeight()
+	function methods:SetWidth(width)
+		self.width = width
+	end
+	function methods:GetStringHeight()
+		self.measuredWidth = rawget(self, "width") or 0
 		return 24
 	end
 	function methods.GetLineHeight()
@@ -326,8 +330,13 @@ equal(issueBox.highlighted, issueBox.text, "focus selects issue link")
 -- The issue composer's own layout: the buttons follow the wrapping hint instead of a fixed offset, and the details
 -- field scrolls instead of being clipped at a fixed height.
 equal(issueWindow.bugButton.points[1][2], issueWindow.hint, "the issue buttons are laid out from the hint's bottom")
+equal(issueWindow.hint.measuredWidth, 434, "the first hint measurement uses an explicit width")
 local detailsScroll = issueWindow.detailsBox:GetParent()
 equal(detailsScroll.kind, "ScrollFrame", "the details field sits in a scroll frame")
 equal(detailsScroll.scrollChild, issueWindow.detailsBox, "the details field is the scroll frame's child")
+
+assert(detailsScroll.scripts.OnMouseDown, "the details viewport handles clicks")
+detailsScroll.scripts.OnMouseDown(detailsScroll, "LeftButton")
+equal(issueWindow.detailsBox.focused, true, "clicking the details viewport focuses the edit box")
 
 print(("report_spec: %d checks passed"):format(checks))

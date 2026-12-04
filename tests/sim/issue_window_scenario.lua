@@ -64,26 +64,32 @@ local function Check(sim, frame, locale)
 		)
 	end
 
-	-- A multiline EditBox grows with its text, as the client's own boxes do; the scroll frame measures that grown
-	-- box. The old field was one fixed 72-high box with no scroll frame, so the rest of a 1000-character report was
-	-- clipped.
 	local details = frame.detailsBox
 	local scroll = details:GetParent()
 	assert(scroll and scroll:GetObjectType() == "ScrollFrame", locale .. ": the details field sits in a scroll frame")
 	assert(scroll:GetScrollChild() == details, locale .. ": the details field is the scroll frame's child")
 	equal(details:GetMaxLetters(), 1000, locale .. ": the details field still takes 1000 characters")
-	details:SetText(("The path from Stormwind to Ironforge is wrong at the tram. "):rep(20):sub(1, 1000))
-	details:SetHeight(400)
+	details:SetText("The path from Stormwind to Ironforge")
+	local lineHeight = details:GetHeight()
+	local longText = ("The path from Stormwind to Ironforge is wrong at the tram. "):rep(20):sub(1, 1000)
+	details:SetText(longText)
+	sim:advance(0.1)
+	equal(details:GetText(), longText, locale .. ": the details field keeps all 1000 characters")
 	assert(scroll:GetVerticalScrollRange() > 0, locale .. ": longer details have somewhere to scroll")
-	scroll:SetVerticalScroll(scroll:GetVerticalScrollRange())
-	assert(scroll:GetVerticalScroll() > 0, locale .. ": the details field scrolls to its end")
 
-	-- Typing at the bottom scrolls the caret into view, as the client's own multiline boxes do.
-	local onCursorChanged = details:GetScript("OnCursorChanged")
-	assert(onCursorChanged, locale .. ": the details field follows the caret")
+	-- Supply the cursor event for the final wrapped line.
+	local onCursorChanged =
+		assert(details:GetScript("OnCursorChanged"), locale .. ": the details field follows the caret")
+	local caretBottom = details:GetHeight()
+	local caretTop = caretBottom - lineHeight
 	scroll:SetVerticalScroll(0)
-	onCursorChanged(details, 0, -300, 0, 14)
-	assert(scroll:GetVerticalScroll() > 0, locale .. ": typing at the bottom keeps the caret in view")
+	onCursorChanged(details, 0, -caretTop, 0, lineHeight)
+	sim:advance(0.1)
+	local offset = scroll:GetVerticalScroll()
+	assert(
+		offset > 0 and offset <= caretTop and caretBottom <= offset + scroll:GetHeight(),
+		locale .. ": the last caret line is fully in view"
+	)
 	onCursorChanged(details, 0, 0, 0, 14)
 	equal(scroll:GetVerticalScroll(), 0, locale .. ": typing at the top scrolls back to it")
 end

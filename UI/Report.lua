@@ -622,7 +622,7 @@ local function NewReport(name, spec)
 
 		local hint = frame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 		hint:SetPoint("TOPLEFT", 70, -30)
-		hint:SetPoint("RIGHT", -16, 0)
+		hint:SetWidth(ISSUE_WIDTH - 70 - 16)
 		hint:SetJustifyH("LEFT")
 		-- The hint wraps at the frame's width, so its line count depends on the locale. Everything below it is
 		-- anchored to its measured bottom, and the window takes any height beyond the two base lines, so the
@@ -668,9 +668,12 @@ local function NewReport(name, spec)
 		details:SetAutoFocus(false)
 		details:SetFontObject("ChatFontNormal")
 		details:SetWidth(ISSUE_WIDTH - 72)
-		-- The visible area, so an empty field is still clickable; the multiline box grows past it with its text.
-		details:SetHeight(DETAILS_HEIGHT - 16)
 		details:SetMaxLetters(1000)
+		-- The edit box takes its height from the text. Clicks below the text still focus it.
+		detailsScroll:EnableMouse(true)
+		detailsScroll:SetScript("OnMouseDown", function()
+			details:SetFocus()
+		end)
 		-- Keep the caret in view as the text grows past the inset, as the client's own multiline edit boxes do.
 		local caretTop, caretHeight = 0, 0
 		local function ScrollCaretIntoView()
