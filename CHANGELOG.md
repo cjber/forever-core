@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.18.3] - 2026-12-04
+
+### Fixed
+
+- **The game's add-on profiler charges each Forever addon its own work.** ForeverCore still showed the CPU cost of every Forever addon installed with it, while those addons showed none. Each addon's files now start from that addon's own frame when you log in, so the profiler charges that addon for them and for every frame and timer they create. Callbacks one Forever addon gets from another's API are charged to the addon that receives them. (#1163)
+
 ## [1.18.2] - 2026-12-04
 
 ### Fixed
