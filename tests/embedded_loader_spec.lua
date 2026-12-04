@@ -32,7 +32,7 @@ end
 -- A fresh Lua environment is one client session: one loading frame list, one loader global and one facade. Loading
 -- the loader file twice is what two embedded copies do when they are the first and the second copy in the same
 -- session; the second must reuse the first copy's registry.
-local function newSession(older, setup)
+local function newSession(older, setup, deferCurrentLoader)
 	local frames = {}
 	local env = setmetatable({}, { __index = _G })
 	env._G = env
@@ -68,7 +68,9 @@ local function newSession(older, setup)
 	if older then
 		load(older)
 	end
-	load()
+	if not deferCurrentLoader then
+		load()
+	end
 	local session = { env = env, frames = frames, boots = {}, identities = {}, starts = {}, logins = {} }
 	function session.Tick()
 		local run = queued
@@ -1294,34 +1296,102 @@ for _, older in ipairs({ false, "tests/fixtures/loader_revision1.lua" }) do
 	check(sess.loader.Warning == nil or sess.loader.Warning() == nil, label .. ": and no warning")
 end
 
--- The released 1.15.0 standalone: its revision 1 loader loads first and its pre-loader table is published at file load,
--- so revision 1 adopts it as legacy at the first Begin. The newer embedded copy's supervisor shows the outdated
--- notice once at the world entry.
+-- The v1.15.1 TOC loads the revision-1 loader (the fixture matches the tag's Core/Loader.lua)
+-- before Expose.lua publishes the unwrapped standalone facade. The consumer uses whichever registry loaded first.
+for _, standaloneFirst in ipairs({ true, false }) do
+	for _, bundled in ipairs({ true, false }) do
+		local label = (standaloneFirst and "standalone first" or "embedded loader first")
+			.. (bundled and ", sealed newer bundle" or ", TOC requirement only")
+		local revision1 = "tests/fixtures/loader_revision1.lua"
+		local sess = newSession(standaloneFirst and revision1 or nil, function(env)
+			env.C_AddOns = {
+				GetAddOnMetadata = function(folder, key)
+					if folder == "ForeverCore" and key == "Version" then
+						return "v1.15.1"
+					elseif not bundled and folder == "ShortestPathForever" and key == "X-Forever-Core" then
+						return "v1.16.0"
+					end
+				end,
+				GetNumAddOns = function()
+					return 2
+				end,
+				GetAddOnInfo = function(index)
+					return ({ "ForeverCore", "ShortestPathForever" })[index]
+				end,
+				IsAddOnLoaded = function(folder)
+					return folder == "ShortestPathForever"
+				end,
+			}
+		end, standaloneFirst)
+		local shown = recordNotices(sess.env)
+		local store = { outdatedNoticeVersion = "v1.15.0" }
+		sess.env.ForeverCoreDB = store
+		local function registerConsumer()
+			if bundled then
+				sess:Candidate("ShortestPathForever", build(1, 16, 0))
+			else
+				-- The loader is present, but this consumer registered no usable newer copy.
+				sess.loader.Begin("ShortestPathForever", build(1, 16, 0))
+			end
+		end
+		if standaloneFirst then
+			sess.env.ForeverCore = legacy
+			sess.ReloadLoader()
+			registerConsumer()
+		else
+			registerConsumer()
+			setfenv(assert(loadfile(revision1)), sess.env)("ForeverCore", {})
+			sess.env.ForeverCore = legacy
+		end
+		local consumerCore
+		sess.loader.OnReady(function(core)
+			consumerCore = core
+		end)
+		sess.Fire("PLAYER_LOGIN")
+		equal(sess.loader.Selected() and sess.loader.Selected().mode, "legacy", label .. ": adopts standalone")
+		equal(consumerCore, legacy, label .. ": consumer sees standalone")
+		equal(#sess.boots, 0, label .. ": no second runtime")
+		sess.Fire("PLAYER_ENTERING_WORLD", true, false)
+		sess.Tick()
+		equal(#shown, 1, label .. ": outdated notice shows once")
+		check(shown[1]:find("v1.15.1", 1, true) and shown[1]:find("1.16.0", 1, true), label .. ": both versions")
+		check(
+			(sess.loader.Warning() or ""):find("delete the ForeverCore folder in Interface/AddOns", 1, true),
+			label .. ": Warning names the folder"
+		)
+		equal(store.outdatedNoticeVersion, "v1.15.1", label .. ": remembers installed version")
+	end
+end
+
+-- A standalone can also win the election itself. Only the requirements of loaded consumers count.
 do
-	local sess = newSession("tests/fixtures/loader_revision1.lua")
+	local sess = newSession()
 	local shown = recordNotices(sess.env)
+	sess.env.ForeverCoreDB = {}
+	local folders = { "DisabledConsumer", "RunningConsumer" }
 	sess.env.C_AddOns = {
-		GetAddOnMetadata = function()
-			return "v1.15.0"
+		GetNumAddOns = function()
+			return #folders
+		end,
+		GetAddOnInfo = function(index)
+			return folders[index]
+		end,
+		IsAddOnLoaded = function(folder)
+			return true, folder == "RunningConsumer"
+		end,
+		GetAddOnMetadata = function(folder, key)
+			if key == "X-Forever-Core" then
+				return folder == "RunningConsumer" and "v1.16.0" or "v1.20.0"
+			end
 		end,
 	}
-	local supervisedStore = { outdatedNoticeVersion = "v1.14.0" }
-	sess.env.ForeverCoreDB = supervisedStore
-	sess.env.ForeverCore = legacy
-	sess:Candidate("Embedded", build(1, 16, 0))
-	equal(sess.loader.Selected() and sess.loader.Selected().mode, "legacy", "revision 1 adopts the standalone")
-	equal(#sess.boots, 0, "and runs no embedded copy beside it")
+	sess:Candidate("ForeverCore", build(1, 15, 1))
 	sess.Fire("PLAYER_LOGIN")
+	equal(sess.loader.Selected().mode, "standalone", "standalone is the only elected copy")
 	sess.Fire("PLAYER_ENTERING_WORLD", true, false)
 	sess.Tick()
-	equal(#shown, 1, "the outdated notice shows once")
-	check(shown[1]:find("v1.15.0", 1, true) and shown[1]:find("1.16.0", 1, true), "naming both versions")
-	check(
-		(sess.loader.Warning() or ""):find("delete the ForeverCore folder in Interface/AddOns", 1, true),
-		"and Warning reports it"
-	)
-	equal(supervisedStore.outdatedNoticeVersion, "v1.15.0", "the version it was shown for is remembered")
-	equal(#sess.boots, 0, "still no second runtime")
+	equal(#shown, 1, "the elected standalone warns based on the running consumer's requirement")
+	equal(sess.loader.Selected().newest, build(1, 16, 0), "the unloaded consumer's requirement is ignored")
 end
 
 -- A host first loaded after login with an older standalone already adopted gets the notice without waiting for a

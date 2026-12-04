@@ -36,6 +36,38 @@ local function InstalledVersion()
 	end
 end
 
+-- Sealed bundles and loaded consumers' TOCs both tell us which build the running standalone needs to match.
+-- Read TOCs at world entry or later, once the client can tell us which consumers actually loaded.
+local function NewestBuild(candidates, includeRequirements)
+	local newest = 0
+	for _, copy in ipairs(candidates) do
+		if copy.sealed and copy.rejected == nil then
+			newest = math.max(newest, copy.build)
+		end
+	end
+	local addons = rawget(_G, "C_AddOns")
+	if
+		includeRequirements
+		and type(addons) == "table"
+		and type(addons.GetNumAddOns) == "function"
+		and type(addons.GetAddOnInfo) == "function"
+		and type(addons.IsAddOnLoaded) == "function"
+		and type(addons.GetAddOnMetadata) == "function"
+	then
+		for index = 1, addons.GetNumAddOns() do
+			local folder = addons.GetAddOnInfo(index)
+			if folder ~= nil and folder ~= "ForeverCore" then
+				local loading, loaded = addons.IsAddOnLoaded(folder)
+				if loaded == true or (loaded == nil and loading == true) then
+					local required = VersionBuild(addons.GetAddOnMetadata(folder, "X-Forever-Core"))
+					newest = math.max(newest, required or 0)
+				end
+			end
+		end
+	end
+	return newest
+end
+
 -- The notice in every shipped locale (WFA-34). The loader runs before any runtime's Locales, so it carries its own
 -- line. The first %s is the installed standalone's version, the second the newest embedded one.
 local OUTDATED = {
@@ -172,7 +204,7 @@ local function Supervise(old)
 			end
 			return out
 		end
-	-- Activates a silent registry, then shows the outdated notice when revision 1 adopted an older standalone.
+	-- Activates a silent registry and checks the age of the running standalone.
 	local function Settle(reason)
 		if old.Selected() == nil and old.Error() == nil then
 			Note("activate", reason)
@@ -183,23 +215,18 @@ local function Supervise(old)
 			end
 		end
 		local selected = old.Selected()
-		if selected == nil or selected.mode ~= "legacy" then
+		if selected == nil or (selected.mode ~= "legacy" and selected.mode ~= "standalone") then
 			return
 		end
-		local newest
-		for _, copy in ipairs(old.Candidates()) do
-			if copy.sealed and copy.rejected == nil and (newest == nil or copy.build > newest) then
-				newest = copy.build
-			end
-		end
-		local installed = VersionBuild(InstalledVersion())
-		if newest ~= nil and (installed == nil or installed < newest) and old.Warning == nil then
-			local text = OutdatedText(InstalledVersion(), newest)
+		local version = InstalledVersion() or (selected.build and BuildVersion(selected.build))
+		local newest = NewestBuild(old.Candidates(), true)
+		if newest > (selected.build or VersionBuild(version) or 0) and old.Warning == nil then
+			local text = OutdatedText(version, newest)
 			old.Warning = function()
 				return text
 			end
-			Note("legacy", "older than embedded " .. BuildVersion(newest))
-			Note("notice", NoticeOnce(InstalledVersion(), text) and "shown" or "already shown for this version")
+			Note("standalone", "older than " .. BuildVersion(newest))
+			Note("notice", NoticeOnce(version, text) and "shown" or "already shown for this version")
 		end
 	end
 	local frame = CreateFrame("Frame")
@@ -365,12 +392,26 @@ local function ShowWarning()
 		return
 	end
 	if not state.seen.PLAYER_ENTERING_WORLD then
-		state.warnAtEntry = true
 		return
 	end
 	state.warningShown = true
 	local shown = NoticeOnce(state.selection and state.selection.version, state.warning)
 	Trace("notice", "ForeverCore", shown and "shown" or "already shown for this version")
+end
+
+-- An outdated standalone still serves this session. A second runtime cannot start beside it.
+local function CheckStandaloneAge()
+	local selection = state.selection
+	if selection == nil or (selection.mode ~= "legacy" and selection.mode ~= "standalone") then
+		return
+	end
+	local newest = NewestBuild(state.candidates, state.seen.PLAYER_ENTERING_WORLD)
+	if newest > (selection.build or 0) and newest > (selection.newest or 0) then
+		selection.newest = newest
+		state.warning = OutdatedText(selection.version, newest)
+		Trace("standalone", "ForeverCore", "older than " .. BuildVersion(newest))
+	end
+	ShowWarning()
 end
 
 -- Logged in means PLAYER_LOGIN has fired in this session, whether this loader saw it or the client says so. A copy
@@ -469,9 +510,8 @@ local function OnEvent(frame, event, name, ...)
 			state.worldEntry = { name, ... }
 		end
 		frame:UnregisterEvent(event)
-		if event == "PLAYER_ENTERING_WORLD" and state.warnAtEntry then
-			state.warnAtEntry = nil
-			ShowWarning()
+		if event == "PLAYER_ENTERING_WORLD" then
+			CheckStandaloneAge()
 		end
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		frame:UnregisterEvent(event)
@@ -539,9 +579,6 @@ local function EnsureLoginFrame()
 	frame:SetScript("OnEvent", OnEvent)
 end
 
--- Defined with the legacy helpers below; Seal reports a newly sealed copy to it.
-local CheckLegacyAge
-
 local methods = {}
 
 -- One wrapped file. Defining is registration only; the chunk runs at activation, in the order the TOC listed it.
@@ -580,7 +617,7 @@ function methods:Seal()
 	end
 	self.sealed = true
 	Trace("seal", self.folder, #self.chunks)
-	CheckLegacyAge()
+	CheckStandaloneAge()
 	if not state.activated and LoggedIn() then
 		ScheduleActivation("sealed after login", self.folder)
 	end
@@ -607,32 +644,6 @@ local function LegacyCore()
 	if type(core) == "table" and core.loaderSchema ~= SCHEMA then
 		return core
 	end
-end
-
--- An adopted legacy table that is older than a registered copy still serves the session, since a second runtime cannot
--- start beside it, and the player is told which install to update. Older means a lower build than the newest
--- registered copy; a standalone whose version cannot be read is treated as older, since it has no loader schema.
-function CheckLegacyAge()
-	local selection = state.selection
-	if selection == nil or selection.mode ~= "legacy" then
-		return
-	end
-	local newest
-	for _, copy in ipairs(state.candidates) do
-		if copy.sealed and copy.rejected == nil and (newest == nil or copy.build > newest) then
-			newest = copy.build
-		end
-	end
-	if newest == nil or (selection.newest ~= nil and selection.newest >= newest) then
-		return
-	end
-	if selection.build ~= nil and selection.build >= newest then
-		return
-	end
-	selection.newest = newest
-	state.warning = OutdatedText(selection.version, newest)
-	Trace("legacy", "ForeverCore", "older than embedded " .. BuildVersion(newest))
-	ShowWarning()
 end
 
 -- What every embedding consumer's ready step uses: API 2, Register and the tracker line with SetInteractive. One rule
@@ -801,7 +812,7 @@ function Loader.Activate()
 		state.facade = legacy
 		state.selection = { mode = "legacy", core = legacy, version = version, build = VersionBuild(version) }
 		Trace("legacy", "ForeverCore", version)
-		CheckLegacyAge()
+		CheckStandaloneAge()
 		RunReady()
 		return legacy
 	end
@@ -836,10 +847,14 @@ function Loader.Activate()
 		state.selection = {
 			mode = chosen.standalone and "standalone" or "elected",
 			build = chosen.build,
+			version = chosen.standalone and (InstalledVersion() or BuildVersion(chosen.build)) or nil,
 			folder = chosen.folder,
 			root = chosen.root,
 			core = state.facade,
 		}
+		if state.seen.PLAYER_ENTERING_WORLD then
+			CheckStandaloneAge()
+		end
 	else
 		state.error = tostring(err)
 		state.selection = nil
@@ -966,8 +981,7 @@ function Loader.Candidates()
 	return out
 end
 
--- The running copy. A legacy selection also carries the newest registered copy's build (`newest`) when the adopted
--- table is older than it, which is also Warning().
+-- The running copy. An outdated standalone selection also carries the newer bundled or required build (`newest`).
 function Loader.Selected()
 	if not state.activated or state.selection == nil then
 		return nil
