@@ -61,8 +61,8 @@ local function Session(opts)
 	}
 	local got = {}
 	local order = {}
-	-- The frame a file ran under, and the listener a file registers: the client bills a frame to the addon whose
-	-- execution context created it, so the files must not run under a frame another addon's code created.
+	-- The frame a file ran under: the client bills a frame to the addon whose execution context created it, so the
+	-- files must not run under a frame another addon's code created.
 	local record = {}
 	local host = {
 		ForeverCoreHostChunks = {
@@ -83,7 +83,6 @@ local function Session(opts)
 				order[#order + 1] = "last file"
 				record.ranUnder = env.dispatching
 				local listener = env.CreateFrame()
-				record.listener = listener
 				for _, event in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }) do
 					listener:RegisterEvent(event)
 				end
@@ -146,7 +145,6 @@ local function expectOwnFrame(session, label)
 		label .. ": the file creates its runner frame during the addon's own load"
 	)
 	assert(session.record.ranUnder == session.record.runner, label .. ": the files run from the runner, not the loader")
-	assert(session.record.ranUnder ~= session.record.listener, label .. ": the files run outside the listener's frame")
 end
 
 -- Activated at PLAYER_LOGIN, the normal login: activation alone runs nothing, and the runner's own PLAYER_LOGIN then

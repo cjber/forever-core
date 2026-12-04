@@ -101,7 +101,6 @@ class EmbedTest(unittest.TestCase):
         require = CORE / "tools" / "consumer" / "ForeverRequire.lua"
         script = (
             "ForeverCoreLoader = { OnReady = function(callback) callback() end } "
-            "IsLoggedIn = function() return true end "
             "CreateFrame = function() "
             "  return { RegisterEvent = function() end, UnregisterEvent = function() end, SetScript = function() end } "
             "end "
