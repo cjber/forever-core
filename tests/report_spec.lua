@@ -8,8 +8,8 @@ local function equal(actual, expected, label)
 end
 
 local widgets = {}
-local function widget(widgetKind, widgetName)
-	local value = { kind = widgetKind, name = widgetName, scripts = {}, text = "" }
+local function widget(widgetKind, widgetName, parent)
+	local value = { kind = widgetKind, name = widgetName, parent = parent, scripts = {}, points = {}, text = "" }
 	local methods = {}
 	function methods:SetScript(name, callback)
 		self.scripts[name] = callback
@@ -21,11 +21,20 @@ local function widget(widgetKind, widgetName)
 	function methods:GetText()
 		return self.text
 	end
+	function methods:GetParent()
+		return self.parent
+	end
 	function methods:HighlightText(start)
 		if start ~= nil and type(start) ~= "number" then
 			error("HighlightText start must be a number")
 		end
 		self.highlighted = self.text
+	end
+	function methods.GetStringHeight()
+		return 24
+	end
+	function methods.GetLineHeight()
+		return 12
 	end
 	function methods:SetFocus()
 		self.focused = true
@@ -48,7 +57,11 @@ local function widget(widgetKind, widgetName)
 		return widget("FontString")
 	end
 	function methods:SetScrollChild(child)
-		self.child = child
+		self.scrollChild = child
+	end
+	function methods:SetPoint(...)
+		self.points = self.points or {}
+		self.points[#self.points + 1] = { ... }
 	end
 	setmetatable(value, {
 		__index = function(_, key)
@@ -61,8 +74,8 @@ end
 
 _G.UIParent = {}
 _G.UISpecialFrames = {}
-_G.CreateFrame = function(kind, name)
-	return widget(kind, name)
+_G.CreateFrame = function(kind, name, parent)
+	return widget(kind, name, parent)
 end
 _G.GameFontNormal, _G.ChatFontNormal = {}, {}
 _G.C_AddOns = {
@@ -309,5 +322,12 @@ end
 equal(issueBox ~= nil, true, "issue output box created")
 issueBox.scripts.OnEditFocusGained(issueBox, true)
 equal(issueBox.highlighted, issueBox.text, "focus selects issue link")
+
+-- The issue composer's own layout: the buttons follow the wrapping hint instead of a fixed offset, and the details
+-- field scrolls instead of being clipped at a fixed height.
+equal(issueWindow.bugButton.points[1][2], issueWindow.hint, "the issue buttons are laid out from the hint's bottom")
+local detailsScroll = issueWindow.detailsBox:GetParent()
+equal(detailsScroll.kind, "ScrollFrame", "the details field sits in a scroll frame")
+equal(detailsScroll.scrollChild, issueWindow.detailsBox, "the details field is the scroll frame's child")
 
 print(("report_spec: %d checks passed"):format(checks))

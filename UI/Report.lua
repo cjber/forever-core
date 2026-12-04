@@ -23,6 +23,10 @@ local LIMIT = 2000
 -- section follows the errors; it adds the newest 50 lines only while they fit. The performance table has its own cap.
 local LINES_LIMIT, ERRORS_LIMIT, LOG_SHOWN, PERFORMANCE_LIMIT = 1000, 600, 50, 1100
 local WIDTH, HEIGHT = 460, 380
+-- The issue composer: the width every offset is measured from, the base height that leaves room for two hint lines,
+-- and the details field's visible height. A locale whose hint wraps past those two lines grows the window instead of
+-- covering the buttons.
+local ISSUE_WIDTH, ISSUE_HEIGHT, ISSUE_HINT_LINES, DETAILS_HEIGHT = 520, 500, 2, 96
 
 ---@class ForeverReportSpec
 ---@field title? string|fun(): string the report window's title
@@ -601,7 +605,7 @@ local function NewReport(name, spec)
 		local frameName = name .. "Issue"
 		local frame = CreateFrame("Frame", frameName, UIParent, "PortraitFrameTemplate") --[[@as ForeverIssueWindow]]
 		table.insert(UISpecialFrames, frameName)
-		frame:SetSize(520, 500)
+		frame:SetSize(ISSUE_WIDTH, ISSUE_HEIGHT)
 		frame:SetPoint("CENTER")
 		frame:SetFrameStrata("DIALOG")
 		frame:SetToplevel(true)
@@ -620,44 +624,84 @@ local function NewReport(name, spec)
 		hint:SetPoint("TOPLEFT", 70, -30)
 		hint:SetPoint("RIGHT", -16, 0)
 		hint:SetJustifyH("LEFT")
-		hint:SetText(
+		-- The hint wraps at the frame's width, so its line count depends on the locale. Everything below it is
+		-- anchored to its measured bottom, and the window takes any height beyond the two base lines, so the
+		-- buttons never cover the text and the report keeps its room.
+		local function SetHint(text)
+			hint:SetText(text)
+			local extra = math.max(0, hint:GetStringHeight() - ISSUE_HINT_LINES * hint:GetLineHeight())
+			frame:SetHeight(ISSUE_HEIGHT + extra)
+		end
+		SetHint(
 			L["The link is selected. Press Ctrl+C (Cmd+C on a Mac), then paste into a browser; GitHub opens a filled-in issue."]
 		)
 
 		local bug = CreateFrame("Button", nil, frame, "SharedButtonSmallTemplate") --[[@as Button]]
 		bug:SetSize(110, 24)
-		bug:SetPoint("TOPLEFT", 18, -66)
+		-- The frame's 18-unit left margin is 52 units left of the hint, which starts beside the portrait.
+		bug:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", -52, -8)
 		bug:SetText(L["Bug"])
 		local feature = CreateFrame("Button", nil, frame, "SharedButtonSmallTemplate") --[[@as Button]]
 		feature:SetSize(150, 24)
 		feature:SetPoint("LEFT", bug, "RIGHT", 8, 0)
 		feature:SetText(L["Feature request"])
-		Label(frame, L["Title"], "TOPLEFT", frame, "TOPLEFT", 18, -102)
+		local titleLabel = Label(frame, L["Title"], "TOPLEFT", bug, "BOTTOMLEFT", 0, -12)
 		local title = CreateFrame("EditBox", nil, frame, "InputBoxTemplate") --[[@as EditBox]]
 		title:SetAutoFocus(false)
 		title:SetSize(478, 24)
-		title:SetPoint("TOPLEFT", 20, -122)
+		title:SetPoint("TOPLEFT", titleLabel, "BOTTOMLEFT", 2, -8)
 		title:SetMaxLetters(300)
 		title:SetText(L["Bug: "])
-		Label(frame, L["What happened, or what you would like"], "TOPLEFT", frame, "TOPLEFT", 18, -158)
-		local details = CreateFrame("EditBox", nil, frame, "InputBoxTemplate") --[[@as EditBox]]
+		local detailsLabel =
+			Label(frame, L["What happened, or what you would like"], "TOPLEFT", title, "BOTTOMLEFT", -2, -12)
+		-- The details field is a scrolling multiline edit box in an inset, as the client's own multiline boxes are:
+		-- 1000 characters never fit the visible height, so the rest scrolls into view rather than being clipped.
+		local detailsInset = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
+		detailsInset:SetPoint("TOPLEFT", detailsLabel, "BOTTOMLEFT", 0, -8)
+		detailsInset:SetPoint("RIGHT", frame, "RIGHT", -18, 0)
+		detailsInset:SetHeight(DETAILS_HEIGHT)
+		local detailsScroll = CreateFrame("ScrollFrame", nil, detailsInset, "ScrollFrameTemplate")
+		detailsScroll:SetPoint("TOPLEFT", 8, -8)
+		detailsScroll:SetPoint("BOTTOMRIGHT", -28, 8)
+		local details = CreateFrame("EditBox", nil, detailsScroll) --[[@as EditBox]]
 		details:SetMultiLine(true)
 		details:SetAutoFocus(false)
 		details:SetFontObject("ChatFontNormal")
-		details:SetSize(470, 72)
-		details:SetPoint("TOPLEFT", 22, -178)
+		details:SetWidth(ISSUE_WIDTH - 72)
+		-- The visible area, so an empty field is still clickable; the multiline box grows past it with its text.
+		details:SetHeight(DETAILS_HEIGHT - 16)
 		details:SetMaxLetters(1000)
+		-- Keep the caret in view as the text grows past the inset, as the client's own multiline edit boxes do.
+		local caretTop, caretHeight = 0, 0
+		local function ScrollCaretIntoView()
+			local view = detailsScroll:GetHeight()
+			local range = detailsScroll:GetVerticalScrollRange()
+			if view <= 0 then
+				return
+			end
+			local scroll = detailsScroll:GetVerticalScroll()
+			if caretTop < scroll then
+				detailsScroll:SetVerticalScroll(math.max(0, caretTop))
+			elseif caretTop + caretHeight > scroll + view then
+				detailsScroll:SetVerticalScroll(math.min(range, caretTop + caretHeight - view))
+			end
+		end
+		details:SetScript("OnCursorChanged", function(_, _, y, _, height)
+			caretTop, caretHeight = -y, height or 0
+			ScrollCaretIntoView()
+		end)
+		detailsScroll:SetScrollChild(details)
 
 		local copyLink = CreateFrame("Button", nil, frame, "SharedButtonSmallTemplate") --[[@as Button]]
 		copyLink:SetSize(150, 24)
-		copyLink:SetPoint("TOPLEFT", 18, -260)
+		copyLink:SetPoint("TOPLEFT", detailsInset, "BOTTOMLEFT", 0, -10)
 		copyLink:SetText(L["Copy issue link"])
 		local copyReport = CreateFrame("Button", nil, frame, "SharedButtonSmallTemplate") --[[@as Button]]
 		copyReport:SetSize(140, 24)
 		copyReport:SetPoint("LEFT", copyLink, "RIGHT", 8, 0)
 		copyReport:SetText(L["Copy report"])
 		local inset = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
-		inset:SetPoint("TOPLEFT", 10, -294)
+		inset:SetPoint("TOPLEFT", copyLink, "BOTTOMLEFT", -8, -10)
 		inset:SetPoint("BOTTOMRIGHT", -10, 10)
 		local scroll = CreateFrame("ScrollFrame", nil, inset, "ScrollFrameTemplate")
 		scroll:SetPoint("TOPLEFT", 8, -8)
@@ -666,7 +710,7 @@ local function NewReport(name, spec)
 		output:SetMultiLine(true)
 		output:SetAutoFocus(false)
 		output:SetFontObject("ChatFontNormal")
-		output:SetWidth(520 - 66)
+		output:SetWidth(ISSUE_WIDTH - 66)
 		output:SetMaxLetters(0)
 		output:SetScript("OnTextChanged", function(self, userInput)
 			if userInput then
@@ -687,14 +731,14 @@ local function NewReport(name, spec)
 			SetIssueKind("feature")
 		end)
 		copyLink:SetScript("OnClick", function()
-			hint:SetText(
+			SetHint(
 				L["The link is selected. Press Ctrl+C (Cmd+C on a Mac), then paste into a browser; GitHub opens a filled-in issue."]
 			)
 			RefreshIssue(issueKind, IssueLines())
 			Select(output)
 		end)
 		copyReport:SetScript("OnClick", function()
-			hint:SetText(
+			SetHint(
 				L["The text is selected. Press Ctrl+C (Cmd+C on a Mac) to copy it, then paste it into your bug report."]
 			)
 			SetSelected(output, Report.Body(issueKind, title:GetText() or "", details:GetText() or "", IssueLines()))
@@ -703,6 +747,8 @@ local function NewReport(name, spec)
 			RefreshIssue(issueKind, IssueLines())
 		end)
 		details:SetScript("OnTextChanged", function()
+			-- A wrapped line that appears on this keystroke changes the scroll range after the caret moved.
+			ScrollCaretIntoView()
 			RefreshIssue(issueKind, IssueLines())
 		end)
 		scroll:SetScrollChild(output)
