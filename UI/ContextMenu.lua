@@ -224,22 +224,6 @@ local function OverMenu()
 	return false
 end
 
--- The client closes special frames during combat, when we cannot control key propagation.
--- Leave the entry in place on hide because the client may still be iterating the list.
----@param popup Frame
----@param inCombat boolean
-local function UpdateEscapeHandling(popup, inCombat)
-	popup:EnableKeyboard(not inCombat)
-	for index = #UISpecialFrames, 1, -1 do
-		if UISpecialFrames[index] == ROOT_FRAME_NAME then
-			table.remove(UISpecialFrames, index)
-		end
-	end
-	if inCombat then
-		table.insert(UISpecialFrames, ROOT_FRAME_NAME)
-	end
-end
-
 ---@param depth integer
 ---@return ForeverContextPopup
 local function Ensure(depth)
@@ -274,11 +258,13 @@ local function Ensure(depth)
 	popup.body, popup.scroll = body, scroll
 	if depth == 1 then
 		popup:SetHitRectInsets(CURSOR_EDGE, 0, CURSOR_EDGE, 0)
-		popup:RegisterEvent("PLAYER_REGEN_DISABLED")
-		popup:RegisterEvent("PLAYER_REGEN_ENABLED")
+		-- During combat the client closes the menu with its other special frames.
+		table.insert(UISpecialFrames, ROOT_FRAME_NAME)
 		popup:SetScript("OnShow", function(self)
 			self:RegisterEvent("GLOBAL_MOUSE_DOWN")
-			UpdateEscapeHandling(self, InCombatLockdown() and true or false)
+			self:RegisterEvent("PLAYER_REGEN_DISABLED")
+			self:RegisterEvent("PLAYER_REGEN_ENABLED")
+			self:EnableKeyboard(not InCombatLockdown())
 		end)
 		-- The native MenuManager claims Escape before the client closes other windows.
 		-- Only capture the keyboard outside combat, when changing propagation is allowed.
@@ -295,7 +281,7 @@ local function Ensure(depth)
 		-- The button that pressed on the owner is remembered so a second left press closes instead of reopening.
 		popup:SetScript("OnEvent", function(self, event, button)
 			if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
-				UpdateEscapeHandling(self, event == "PLAYER_REGEN_DISABLED")
+				self:EnableKeyboard(event == "PLAYER_REGEN_ENABLED")
 				return
 			end
 			if OverMenu() then
@@ -321,6 +307,8 @@ local function Ensure(depth)
 		if depth == 1 then
 			pointer.token, pointer.enter, pointer.leave, pointer.retain = pointer.token + 1, nil, nil, 1
 			self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+			self:UnregisterEvent("PLAYER_REGEN_DISABLED")
+			self:UnregisterEvent("PLAYER_REGEN_ENABLED")
 			self.owner, self.ownerPress = nil, nil
 			GameTooltip_Hide()
 		end
