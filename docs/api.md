@@ -219,16 +219,17 @@ listed (WFA-33).
 ## `ForeverCore.ContextMenu`
 
 ```lua
-ForeverCore.ContextMenu(owner, generator) --> ForeverMenuDescription
+ForeverCore.ContextMenu(owner, generator, key) --> ForeverMenuDescription
 ```
 
 Opens the suite's one context menu beside `owner`. `generator` fills the menu the way `MenuUtil.CreateContextMenu`
 takes it, `generator(owner, root)`, with `root:CreateButton(text, action)`, `CreateTitle(text)`, `CreateDivider()`,
 `CreateCheckbox(text, selected, action)`, `CreateRadio(text, selected, action, data)`, `SetEnabled(enabled)` and
 `SetTooltip(tooltip)`. An entry that calls `CreateButton` on itself makes a submenu, and `SetScrollMode(extent)` makes
-a long menu scroll past that many pixels. Returns the root description, a `ForeverMenuDescription`. The menu is drawn
-in ForeverCore's own frames because the client's menu can assert on this build and taints the gamepad interface's
-focus; use this rather than `MenuUtil.CreateContextMenu`.
+a long menu scroll past that many pixels. Returns the root description, a `ForeverMenuDescription`. `key` identifies
+what the menu is for and defaults to `owner`, so callers that share one owner pass the block or module the menu belongs
+to. The menu is drawn in ForeverCore's own frames because the client's menu can assert on this build and taints the
+gamepad interface's focus; use this rather than `MenuUtil.CreateContextMenu`.
 
 ## `ForeverCore.ProfessionTabs`
 
