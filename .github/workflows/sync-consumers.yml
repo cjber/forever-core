@@ -32,4 +32,5 @@ jobs:
           # it is unset the script prints a notice and the job stays green; a token without access to kiln-forever
           # reports that consumer as failed in the run summary rather than skipping it silently.
           GH_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
+          SYNC_SIGNING_KEY: ${{ secrets.CONSUMER_SYNC_SIGNING_KEY }}
         run: python3 tools/sync_consumer_prs.py

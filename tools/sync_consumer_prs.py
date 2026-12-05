@@ -10,8 +10,9 @@ For each consumer this clones `main`, runs the same three syncs a maintainer wou
 repository, then the consumer's own `forever_tools/sync.py update` and `forever_sim/sync.py update`, each preceded by a
 copy of this checkout's own `sync.py` so the updater that runs is the one being installed), regenerates the consumer's
 `Locales/phrases.txt` when it has `tools/phrases.py` and its README.md and docs/curseforge.md family block when it has
-`tools/check_family.py`, and, if anything changed, commits the result through the GraphQL `createCommitOnBranch`
-mutation and opens or refreshes the PR with squash auto-merge enabled.
+`tools/check_family.py`, and, if anything changed, stages the result, signs a local SSH commit as
+`cjber <cjberragan@gmail.com>`, and pushes it to `forever-core-sync` before opening or refreshing the PR with
+squash auto-merge enabled.
 
 An open sync PR that holds a commit the sync did not make (a fix, a merge, a recorded proof) is held: the person who
 pushed it owns the PR, so the run neither commits to it nor comments, and the newer core lands with the next sync after
@@ -19,11 +20,9 @@ it merges. A PR of sync commits only whose branch contains `main` is updated in 
 moved past such a branch, it is rebuilt from `main` like a new one: the changelog and pin decisions are made against
 `main`'s own CHANGELOG and tags rather than the stale branch's, which would otherwise read the branch's marked entry as
 released by `main`'s tag of the same number and stack another entry on top. A PR the sync cannot update in place is left
-exactly as it is, with a comment that says why, and the branch is never forced anywhere else. A consumer with no open PR
-has its sync commit built on a scratch branch from `main` and moves `forever-core-sync` to it in one ref update; the
-scratch branch keeps `forever-core-sync` away from a commit that equals `main`, which would make the PR empty and have
-GitHub close it. GitHub signs commits made through the API, so the consumer's `required_signatures` ruleset accepts the
-sync. The consumer's own checks remain the gate: a sync that breaks one stays open as a red PR and is named in the run
+exactly as it is, with a comment that says why. A consumer with no open PR gets a commit built from `main`. Each push
+uses a lease on the observed branch head, or requires the branch to be absent, so a concurrent update is preserved.
+The consumer's own checks remain the gate: a sync that breaks one stays open as a red PR and is named in the run
 summary.
 
 The run also moves every consumer's ForeverCore pin, `tools/forever-core.txt`, to core's latest published release, so
@@ -69,10 +68,10 @@ Actions write on the consumer repositories (Workflows because `.github/workflows
 Actions because `tools/release_consumers.py` dispatches each consumer's `release.yml`). The token must also reach the
 private `kiln-forever` repository, which is in the vendoring map; without access its sync is reported as failed in the
 run summary rather than silently leaving that consumer behind. Without a token at all the script prints a notice and
-exits 0, so the workflow stays green until the owner adds the secret.
+exits 0, so the workflow stays green until the owner adds the secret. When a token is set, set `SYNC_SIGNING_KEY`
+to the `CONSUMER_SYNC_SIGNING_KEY` secret, an OpenSSH private key whose public key is registered for signing on GitHub.
 """
 
-import base64
 import json
 import os
 import re
@@ -85,6 +84,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import signed_commit
 from check_consumers import (
     CORE_EXTERNAL,
     EXTERNAL_TAG,
@@ -100,7 +100,6 @@ from forever_tools.visual_proof import input_digest, requires_proof
 OWNER = "cjber"
 CORE_REPO = "forever-core"
 BRANCH = "forever-core-sync"
-SCRATCH_BRANCH = f"{BRANCH}-commit"
 TITLE = "chore: sync shared files from forever-core"
 # The release each consumer's specs and CI check ForeverCore out at: one line, a tag such as `v1.3.2`.
 PIN_PATH = "tools/forever-core.txt"
@@ -153,7 +152,10 @@ class Result:
 def run(
     command: list[str], cwd: Path | None = None, check: bool = True, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
-    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False, env=env)
+    # Consumer generators and Git's credential helper do not need the signing key.
+    child_env = dict(os.environ if env is None else env)
+    child_env.pop("SYNC_SIGNING_KEY", None)
+    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False, env=child_env)
     if check and result.returncode:
         detail = (result.stderr or result.stdout).strip()
         raise SyncError(f"{' '.join(command)} failed: {detail}")
@@ -886,98 +888,6 @@ def sync_checkout(root: Path, core_root: Path, latest: str | None = None) -> str
     return bump_pin(root, latest)
 
 
-def staged_changes(root: Path) -> tuple[list[dict], list[dict]]:
-    """The staged additions (path and base64 contents) and deletions, with a rename as delete plus add."""
-    git(root, "add", "-A")
-    additions = []
-    deletions = []
-    for line in git(root, "diff", "--cached", "--name-status").stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        status, path = parts[0], parts[1]
-        if status.startswith(("R", "C")) and len(parts) >= 3:
-            if status.startswith("R"):
-                deletions.append({"path": path})
-            path = parts[2]
-        elif status.startswith("D"):
-            deletions.append({"path": path})
-            continue
-        contents = base64.b64encode((root / path).read_bytes()).decode("ascii")
-        additions.append({"path": path, "contents": contents})
-    return additions, deletions
-
-
-CREATE_COMMIT_MUTATION = """
-mutation($input: CreateCommitOnBranchInput!) {
-  createCommitOnBranch(input: $input) {
-    commit { oid }
-  }
-}
-"""
-
-
-def create_commit_input(
-    repo: str, branch: str, oid: str, sha: str, additions: list[dict], deletions: list[dict]
-) -> dict:
-    """The createCommitOnBranch input: the branch, the head it must still be at, the message and the file changes."""
-    return {
-        "branch": {"repositoryNameWithOwner": f"{OWNER}/{repo}", "branchName": branch},
-        "expectedHeadOid": oid,
-        "message": {"headline": TITLE, "body": f"Core commit: {sha}"},
-        "fileChanges": {"additions": additions, "deletions": deletions},
-    }
-
-
-def branch_ref(repo: str, branch: str) -> str:
-    return f"repos/{OWNER}/{repo}/git/refs/heads/{branch}"
-
-
-def point_branch(repo: str, branch: str, oid: str) -> None:
-    """Point `branch` at `oid`, force-moving an existing ref and creating it when it does not exist yet."""
-    patched = api(branch_ref(repo, branch), "--method", "PATCH", "-f", f"sha={oid}", "-F", "force=true", check=False)
-    if patched.returncode == 0:
-        return
-    api(
-        f"repos/{OWNER}/{repo}/git/refs",
-        "--method",
-        "POST",
-        "-f",
-        f"ref=refs/heads/{branch}",
-        "-f",
-        f"sha={oid}",
-    )
-
-
-def delete_branch(repo: str, branch: str) -> None:
-    api(branch_ref(repo, branch), "--method", "DELETE", check=False)
-
-
-def created_oid(result: subprocess.CompletedProcess) -> str:
-    """The commit `createCommitOnBranch` made, or a SyncError when the response carries none."""
-    try:
-        return json.loads(result.stdout)["data"]["createCommitOnBranch"]["commit"]["oid"]
-    except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise SyncError(f"createCommitOnBranch returned no commit: {error}") from error
-
-
-def create_commit(
-    repo: str, branch: str, oid: str, sha: str, additions: list[dict], deletions: list[dict], workspace: Path
-) -> str:
-    """Create the sync commit through GraphQL, so GitHub signs it and required_signatures accepts it.
-
-    The request goes in a file through `--input`: the base64 file contents can pass the kernel's 128 KiB limit on one
-    command-line argument.
-    """
-    body = workspace / f"{repo}-commit.json"
-    request = {
-        "query": CREATE_COMMIT_MUTATION,
-        "variables": {"input": create_commit_input(repo, branch, oid, sha, additions, deletions)},
-    }
-    body.write_text(json.dumps(request), encoding="utf-8")
-    return created_oid(api("graphql", "--input", str(body)))
-
-
 VISUAL_PROOF = ".visual-proof.json"
 
 
@@ -1037,9 +947,8 @@ def open_sync_prs(repo: str) -> list[dict]:
 def fetch_branch(root: Path, branch: str) -> str | None:
     """Fetch `branch` from `origin` at one commit deep and return its tip, or None when the remote has no such branch.
 
-    The clone is `--depth=1`, so the branch's own commits are not in it; this brings the head the open sync PR points
-    at. A failed read fails closed: a sync that cannot read the branch must never fall back to rebuilding it from
-    `main`, because that would drop whatever commits the open PR carries.
+    The fetched head supplies the push lease and the parent for an in-place update. The shallow clone only
+    contains main's tip, so fetch the sync branch separately. A failed read aborts the sync.
     """
     result = git(root, "fetch", "--depth=1", "origin", f"refs/heads/{branch}", check=False)
     if result.returncode:
@@ -1083,7 +992,7 @@ def close_stale_prs(repo: str, sha: str) -> list[int]:
         api(f"repos/{OWNER}/{repo}/pulls/{number}", "--method", "PATCH", "-f", "state=closed")
         closed.append(number)
     if closed:
-        delete_branch(repo, BRANCH)
+        api(f"repos/{OWNER}/{repo}/git/refs/heads/{BRANCH}", "--method", "DELETE", check=False)
     return closed
 
 
@@ -1159,49 +1068,41 @@ def auto_merge_warning(node_id: str) -> str | None:
 
 
 def sync_consumer(
-    repo: str, core_root: Path, workspace: Path, sha: str, latest: str | None = None, retry: bool = True
+    repo: str,
+    core_root: Path,
+    workspace: Path,
+    sha: str,
+    latest: str | None = None,
+    *,
+    key_path: Path,
+    retry: bool = True,
 ) -> Result:
-    """Sync one consumer; `latest` is core's newest release tag, whose pin bump rides in the same commit.
-
-    An open sync PR holding a commit the sync did not make is held and not touched. One of sync commits only whose
-    branch contains `main` is updated in place: the commit is made straight on `forever-core-sync` with its head as
-    the expected one, which GitHub refuses if the branch moved meanwhile: then the branch is left untouched and a
-    comment on the PR says why. Once `main` has moved past a sync-only branch, it is rebuilt from `main`.
-    A consumer with no open PR has its branch rebuilt from `main` on a scratch branch, which is safe because there is
-    no PR whose commits could be lost. A PR that merges or closes while the sync runs takes its branch with it; then
-    the sync starts over once from the new `main`, as if no PR were open.
-    """
+    """Sync one consumer using a lease on the branch head read before building the commit."""
     try:
         root = clone(repo, workspace)
         main = git(root, "rev-parse", "HEAD").stdout.strip()
+        head = fetch_branch(root, BRANCH)
         listed = open_sync_prs(repo)
-        pull = listed[0] if listed else None
+        pull = listed[0] if listed and head is not None else None
         base = main
         in_place = False
-        if pull is not None:
-            head = fetch_branch(root, BRANCH)
-            if head is None:
-                # The PR's branch is gone: it merged or closed after the listing, so it has no commits left to keep.
-                pull = None
-            else:
-                behind, foreign = sync_branch_state(repo, main, head)
-                if foreign:
-                    # Someone pushed to the PR (a fix, a merge, a recorded proof) and owns it now: a sync commit would
-                    # move the head they are testing or proving. The core lands with the next sync after it merges.
-                    detail = "the PR holds commits the sync did not make: " + "; ".join(foreign)
-                    return Result(repo, "held", url=pull.get("html_url"), detail=detail)
-                if not behind:
-                    base, in_place = head, True
-                # Otherwise the branch holds only sync commits made against an older main: rebuild it from main.
+        if pull is not None and head is not None:
+            behind, foreign = sync_branch_state(repo, main, head)
+            if foreign:
+                detail = "the PR holds commits the sync did not make: " + "; ".join(foreign)
+                return Result(repo, "held", url=pull.get("html_url"), detail=detail)
+            if not behind:
+                base, in_place = head, True
         git(root, "checkout", "-B", BRANCH, base)
         bumped = sync_checkout(root, core_root, latest)
-        additions, deletions = staged_changes(root)
-        if not additions and not deletions:
+        git(root, "add", "-A")
+        diff = git(root, "diff", "--cached", "--name-only", "--no-renames", "-z").stdout
+        files = tuple(sorted(filter(None, diff.split("\0"))))
+        if not files:
             if in_place and base != main:
                 return Result(repo, "up to date", detail="the open PR already carries the newest shared files")
             closed = close_stale_prs(repo, sha)
             return Result(repo, "up to date", detail=", ".join(f"closed #{n}" for n in closed) or None)
-        files = tuple(sorted([item["path"] for item in additions] + [item["path"] for item in deletions]))
         pin_bump = (bumped, latest) if bumped and latest else None
         pr_files = files
         if in_place:
@@ -1214,32 +1115,22 @@ def sync_consumer(
                 if old_pin.returncode == 0 and release_version(old_pin.stdout.strip()) and release_version(new_pin):
                     pin_bump = (old_pin.stdout.strip(), new_pin)
         body = pr_body(sha, pr_files, pin_bump)
-        if in_place:
-            try:
-                oid = create_commit(repo, BRANCH, base, sha, additions, deletions, workspace)
-            except (SyncError, json.JSONDecodeError, OSError) as error:
-                if retry and not open_sync_prs(repo):
-                    # The PR merged or closed between the listing and the commit and took its branch: start over on the
-                    # new `main` in a fresh clone.
-                    return sync_consumer(repo, core_root, workspace / "retry", sha, latest, retry=False)
-                return left_alone(repo, pull, str(error))
-            status = "updated in place"
-        else:
-            # A new PR, or an open one whose sync-only branch is rebuilt from main because main moved past it.
-            point_branch(repo, SCRATCH_BRANCH, main)
-            try:
-                oid = create_commit(repo, SCRATCH_BRANCH, main, sha, additions, deletions, workspace)
-                # Move the sync branch while the scratch ref still holds the commit, so it is never unreferenced.
-                point_branch(repo, BRANCH, oid)
-            finally:
-                delete_branch(repo, SCRATCH_BRANCH)
-            status = "opened" if pull is None else "rebuilt from main"
+        oid = signed_commit.commit(root, f"{TITLE}\n\nCore commit: {sha}\n", key_path)
+        try:
+            signed_commit.push(root, f"{OWNER}/{repo}", oid, BRANCH, head or "")
+        except signed_commit.SignedCommitError as error:
+            if pull is None:
+                raise
+            if retry and not open_sync_prs(repo):
+                return sync_consumer(repo, core_root, workspace / "retry", sha, latest, key_path=key_path, retry=False)
+            return left_alone(repo, pull, str(error))
+        status = "updated in place" if in_place else "opened" if pull is None else "rebuilt from main"
         number, url, _, node_id = open_or_update_pr(repo, body, pull)
         warning = auto_merge_warning(node_id) if node_id else None
         if proof_needed(root, list(pr_files)):
             print(proof_hint(repo, oid))
         return Result(repo, status, files, url, warning)
-    except (SyncError, json.JSONDecodeError, OSError) as error:
+    except (SyncError, signed_commit.SignedCommitError, json.JSONDecodeError, OSError) as error:
         return Result(repo, "failed", detail=str(error))
 
 
@@ -1281,14 +1172,19 @@ def main() -> int:
         print("::notice::CONSUMER_SYNC_TOKEN is not set; skipping the consumer sync.")
         return 0
 
-    core_root = Path(__file__).resolve().parent.parent
     try:
-        sha = git(core_root, "rev-parse", "HEAD").stdout.strip()
-        run(["gh", "auth", "setup-git"])
-        repos = consumer_repos(discover_tooling_repos())
-    except SyncError as error:
+        with signed_commit.signing_key() as key_path:
+            return sync_all(key_path)
+    except (SyncError, signed_commit.SignedCommitError, OSError) as error:
         print(f"::error::{error}")
         return 1
+
+
+def sync_all(key_path: Path) -> int:
+    core_root = Path(__file__).resolve().parent.parent
+    sha = git(core_root, "rev-parse", "HEAD").stdout.strip()
+    run(["gh", "auth", "setup-git"])
+    repos = consumer_repos(discover_tooling_repos())
     # One read for the whole run: every consumer's pin moves to the same release, or none of them do.
     latest = latest_core_release()
 
@@ -1296,7 +1192,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="forever-core-sync-") as directory:
         workspace = Path(directory)
         for repo in repos:
-            result = sync_consumer(repo, core_root, workspace, sha, latest)
+            result = sync_consumer(repo, core_root, workspace, sha, latest, key_path=key_path)
             results.append(result)
             suffix = f" {result.url}" if result.url else ""
             if result.detail:
