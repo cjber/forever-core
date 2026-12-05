@@ -104,3 +104,7 @@ class SignedCommitTest(unittest.TestCase):
             with self.subTest(stale=stale), self.assertRaisesRegex(signed_commit.LeaseRejected, "stale info"):
                 push(initial, stale)
             self.assertEqual(head(), rebuilt)
+
+
+if __name__ == "__main__":
+    unittest.main()
