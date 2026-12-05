@@ -96,7 +96,8 @@ It is `2` today. Check a member added in minor 2 before you use it, so the same 
   working. It returns `{ Subscribe, Queue }`: `Subscribe(callback)` calls `callback(changes)` on the frame after a
   channel changes and returns an unsubscribe function that is safe to call twice, and `Queue()` asks for one dispatch
   on the next frame. Only the changed channels are set to `true` in the fresh `changes` table, and each callback runs
-  under the addon's `SafeCall`. (minor 1)
+  under the addon's `SafeCall`. Each callback runs from a frame created by its `Subscribe` call, so the client's
+  add-on profiler bills it to the subscribing addon. (minor 1)
 - `NotReady(reason)` is the not-ready answer a read gives: `nil, reason` for `"loading"` (the addon is still building
   its data), `"disabled"` (the player turned the feature off) or `"none"` (there is nothing to answer). (minor 1)
 - `Invalid()` is the error answer a read gives for a wrong argument: `nil, "invalid"`. Asking again with the same
