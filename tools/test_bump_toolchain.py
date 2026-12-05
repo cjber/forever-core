@@ -309,6 +309,7 @@ import os
 import sys
 
 args = sys.argv[1:]
+assert "SYNC_SIGNING_KEY" not in os.environ
 with open(os.environ["FAKE_GH_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps(args) + "\\n")
 if args[:1] == ["api"]:
@@ -387,7 +388,8 @@ class PublishTest(unittest.TestCase):
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         return code, out.getvalue(), calls
 
-    def test_a_token_without_a_signing_key_fails_even_when_the_tree_is_clean(self):
+    def test_a_token_without_a_signing_key_fails_when_there_are_changes(self):
+        self.write_manifest("3.20.0")
         code, out, calls = self.publish(key=False)
         self.assertEqual(code, 1)
         self.assertIn("CONSUMER_SYNC_SIGNING_KEY", out)
@@ -396,7 +398,7 @@ class PublishTest(unittest.TestCase):
     def test_publishing_a_clean_tree_touches_nothing(self):
         for token in ("test-token", ""):
             with self.subTest(token=token):
-                code, out, calls = self.publish(key=bool(token), token=token)
+                code, out, calls = self.publish(key=False, token=token)
                 self.assertEqual(code, 0)
                 self.assertIn("Nothing to publish", out)
                 self.assertEqual(calls, [])
@@ -421,6 +423,21 @@ class PublishTest(unittest.TestCase):
         self.assertTrue(
             [call for call in calls if "DELETE" in call and any(arg.endswith("/labels/major") for arg in call)]
         )
+
+    def test_publish_retries_once_with_the_new_lease(self):
+        self.write_manifest("3.20.0")
+        error = bump_toolchain.signed_commit.LeaseRejected("stale info")
+        with (
+            mock.patch.object(bump_toolchain.signed_commit, "remote_head", side_effect=["old", "new"]) as head,
+            mock.patch.object(bump_toolchain.signed_commit, "push", side_effect=[error, None]) as push,
+        ):
+            code, out, calls = self.publish()
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(head.call_count, 2)
+        self.assertEqual([call.args[-1] for call in push.call_args_list], ["old", "new"])
+        self.assertEqual(push.call_args_list[0].args[2], push.call_args_list[1].args[2])
+        self.assertTrue(any(call[:2] == ["pr", "merge"] for call in calls))
 
     def test_a_major_update_waits_for_review_and_is_labelled(self):
         self.write_manifest("4.0.0")

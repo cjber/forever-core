@@ -16,9 +16,13 @@ class SignedCommitError(RuntimeError):
     """A signing or publishing operation failed."""
 
 
+class LeaseRejected(SignedCommitError):
+    """The remote ref no longer matches the expected head."""
+
+
 @contextmanager
-def signing_key() -> Iterator[Path]:
-    key = os.environ.get("SYNC_SIGNING_KEY", "").strip()
+def signing_key(key: str) -> Iterator[Path]:
+    key = key.strip()
     if not key:
         raise SignedCommitError("CONSUMER_SYNC_SIGNING_KEY is not set (SYNC_SIGNING_KEY).")
     with tempfile.TemporaryDirectory(prefix="forever-signing-") as directory:
@@ -29,11 +33,9 @@ def signing_key() -> Iterator[Path]:
 
 
 def git(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
-    child_env = dict(os.environ if env is None else env)
-    child_env.pop("SYNC_SIGNING_KEY", None)
-    result = subprocess.run(["git", *args], cwd=root, env=child_env, capture_output=True, text=True, check=False)
+    result = subprocess.run(["git", *args], cwd=root, env=env, capture_output=True, text=True, check=False)
     if result.returncode:
-        raise SignedCommitError((result.stderr or result.stdout).strip())
+        raise SignedCommitError((result.stderr + result.stdout).strip())
     return result.stdout.strip()
 
 
@@ -68,27 +70,29 @@ def commit(root: Path, message: str, key_path: Path) -> str:
     return git(root, "rev-parse", "HEAD")
 
 
+def github_auth(token: str) -> dict[str, str]:
+    """Supply a GitHub HTTPS credential for one Git subprocess."""
+    credentials = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    count = int(os.environ.get("GIT_CONFIG_COUNT") or "0")
+    return os.environ | {
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "http.https://github.com/.extraheader",
+        f"GIT_CONFIG_VALUE_{count}": f"Authorization: Basic {credentials}",
+        "GIT_TERMINAL_PROMPT": "0",
+        "LC_ALL": "C",
+    }
+
+
 def remote_git(root: Path, repo: str, command: str, args: list[str], remote_url: str | None) -> str:
     if remote_url is not None:
-        return git(root, command, remote_url, *args)
+        return git(root, command, remote_url, *args, env=os.environ | {"LC_ALL": "C"})
     token = os.environ.get("GH_TOKEN")
     if not token:
         raise SignedCommitError("CONSUMER_SYNC_TOKEN is not set (GH_TOKEN).")
-    credentials = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    env = os.environ | {
-        "SYNC_GIT_AUTH_HEADER": f"Authorization: Basic {credentials}",
-        "GIT_TERMINAL_PROMPT": "0",
-    }
     try:
-        return git(
-            root,
-            "--config-env=http.https://github.com/.extraheader=SYNC_GIT_AUTH_HEADER",
-            command,
-            f"https://github.com/{repo}.git",
-            *args,
-            env=env,
-        )
+        return git(root, command, f"https://github.com/{repo}.git", *args, env=github_auth(token))
     except SignedCommitError as error:
+        credentials = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         detail = str(error).replace(credentials, "[redacted]").replace(token, "[redacted]")
         raise SignedCommitError(detail) from None
 
@@ -108,7 +112,17 @@ def push(
     root: Path, repo_full_name: str, sha: str, branch: str, expected: str | None, *, remote_url: str | None = None
 ) -> None:
     ref = f"refs/heads/{branch}"
-    args = [f"{sha}:{ref}"]
+    args = ["--porcelain", f"{sha}:{ref}"]
     if expected is not None:
         args.append(f"--force-with-lease={ref}:{expected}")
-    remote_git(root, repo_full_name, "push", args, remote_url)
+    try:
+        remote_git(root, repo_full_name, "push", args, remote_url)
+    except SignedCommitError as error:
+        for line in str(error).splitlines():
+            if (
+                expected is not None
+                and line.startswith("!\t")
+                and line.endswith(("\t[rejected] (stale info)", "\t[rejected] (non-fast-forward)"))
+            ):
+                raise LeaseRejected(str(error)) from None
+        raise

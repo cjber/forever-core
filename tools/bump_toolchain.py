@@ -352,7 +352,7 @@ def head_manifest() -> dict:
         return {}
 
 
-def open_pr() -> int:
+def open_pr(key: str) -> int:
     """Sign the staged updates locally, then push and open or update the bump PR.
 
     Auto-merge is armed only when no staged pin crosses a major version; a pull request that carries one gets the
@@ -360,25 +360,28 @@ def open_pr() -> int:
     """
     git("add", "-A")
     changed = git("diff", "--cached", "--name-only", "-z")
-    if os.environ.get("GH_TOKEN"):
-        with signed_commit.signing_key() as key_path:
-            if changed:
-                return publish_changes(key_path)
-    elif changed:
+    if not changed:
+        print(f"Nothing to publish: {MANIFEST_NAME} is current.")
+        return 0
+    if not os.environ.get("GH_TOKEN"):
         raise signed_commit.SignedCommitError("CONSUMER_SYNC_TOKEN is not set (GH_TOKEN).")
-    print(f"Nothing to publish: {MANIFEST_NAME} is current.")
-    return 0
+    return publish_changes(key)
 
 
-def publish_changes(key_path: Path) -> int:
+def publish_changes(key: str) -> int:
     lines, majors = changes(head_manifest(), json.loads(Path(MANIFEST_NAME).read_text(encoding="utf-8")))
     files = list(filter(None, git("diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z").split("\0")))
     root = Path.cwd()
     repo = repository()
-    expected = signed_commit.remote_head(root, repo, BRANCH)
     message = "\n".join(lines) if lines else "Updates " + ", ".join(files)
-    oid = signed_commit.commit(root, f"{TITLE}\n\n{message}\n", key_path)
-    signed_commit.push(root, repo, oid, BRANCH, expected)
+    with signed_commit.signing_key(key) as key_path:
+        oid = signed_commit.commit(root, f"{TITLE}\n\n{message}\n", key_path)
+    expected = signed_commit.remote_head(root, repo, BRANCH)
+    try:
+        signed_commit.push(root, repo, oid, BRANCH, expected)
+    except signed_commit.LeaseRejected:
+        expected = signed_commit.remote_head(root, repo, BRANCH)
+        signed_commit.push(root, repo, oid, BRANCH, expected)
     decision = (
         [
             "A major version moved in this run, so it waits for review and auto-merge is not armed:",
@@ -423,6 +426,7 @@ def publish_changes(key_path: Path) -> int:
 
 
 def main(argv: list[str] | None = None, net: Net | None = None, now: datetime | None = None) -> int:
+    key = os.environ.pop("SYNC_SIGNING_KEY", "")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
     parser.add_argument("--dry-run", action="store_true", help="print the planned changes and write nothing")
@@ -438,7 +442,7 @@ def main(argv: list[str] | None = None, net: Net | None = None, now: datetime | 
 
     if arguments.publish:
         try:
-            return open_pr()
+            return open_pr(key)
         except (signed_commit.SignedCommitError, OSError) as error:
             print(f"::error::{error}")
             return 1

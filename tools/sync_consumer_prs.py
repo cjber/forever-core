@@ -68,8 +68,9 @@ Actions write on the consumer repositories (Workflows because `.github/workflows
 Actions because `tools/release_consumers.py` dispatches each consumer's `release.yml`). The token must also reach the
 private `kiln-forever` repository, which is in the vendoring map; without access its sync is reported as failed in the
 run summary rather than silently leaving that consumer behind. Without a token at all the script prints a notice and
-exits 0, so the workflow stays green until the owner adds the secret. When a token is set, set `SYNC_SIGNING_KEY`
-to the `CONSUMER_SYNC_SIGNING_KEY` secret, an OpenSSH private key whose public key is registered for signing on GitHub.
+exits 0, so the workflow stays green until the owner adds the secret. Runs that need to commit read
+`SYNC_SIGNING_KEY` from the `CONSUMER_SYNC_SIGNING_KEY` secret, an OpenSSH private key whose public key is
+registered for signing on GitHub.
 """
 
 import json
@@ -80,8 +81,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from functools import cache
 from pathlib import Path
 
 import signed_commit
@@ -152,10 +156,7 @@ class Result:
 def run(
     command: list[str], cwd: Path | None = None, check: bool = True, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
-    # Consumer generators and Git's credential helper do not need the signing key.
-    child_env = dict(os.environ if env is None else env)
-    child_env.pop("SYNC_SIGNING_KEY", None)
-    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False, env=child_env)
+    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False, env=env)
     if check and result.returncode:
         detail = (result.stderr or result.stdout).strip()
         raise SyncError(f"{' '.join(command)} failed: {detail}")
@@ -163,7 +164,9 @@ def run(
 
 
 def git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-    return run(["git", *args], cwd=root, check=check)
+    token = os.environ.get("GH_TOKEN") if args[0] in ("fetch", "ls-remote") else None
+    env = signed_commit.github_auth(token) if token else None
+    return run(["git", *args], cwd=root, check=check, env=env)
 
 
 # GraphQL's rate-limit error types: RATE_LIMIT is the primary bucket running dry, seen in Sync consumers run 44728473633
@@ -779,7 +782,8 @@ def clone(repo: str, workspace: Path) -> Path:
             "main",
             f"https://github.com/{OWNER}/{repo}.git",
             str(destination),
-        ]
+        ],
+        env=signed_commit.github_auth(os.environ["GH_TOKEN"]),
     )
     return destination
 
@@ -1017,11 +1021,8 @@ def left_alone(repo: str, pull: dict, reason: str) -> Result:
     return Result(repo, "left alone", url=pull.get("html_url"), detail=detail)
 
 
-def open_or_update_pr(repo: str, body: str, pull: dict | None = None) -> tuple[int, str, str, str | None]:
-    """Refresh the open sync PR, or open one; `pull` is a listing the caller already read, so it is not read twice."""
-    if pull is None:
-        listed = open_sync_prs(repo)
-        pull = listed[0] if listed else None
+def open_or_update_pr(repo: str, body: str, pull: dict | None) -> tuple[int, str, str, str | None]:
+    """Refresh the listed sync PR or open one if the listing was empty."""
     if pull is not None:
         number, url = pull["number"], pull["html_url"]
         api(
@@ -1074,7 +1075,7 @@ def sync_consumer(
     sha: str,
     latest: str | None = None,
     *,
-    key_path: Path,
+    get_key: Callable[[], Path],
     retry: bool = True,
 ) -> Result:
     """Sync one consumer using a lease on the branch head read before building the commit."""
@@ -1115,16 +1116,18 @@ def sync_consumer(
                 if old_pin.returncode == 0 and release_version(old_pin.stdout.strip()) and release_version(new_pin):
                     pin_bump = (old_pin.stdout.strip(), new_pin)
         body = pr_body(sha, pr_files, pin_bump)
-        oid = signed_commit.commit(root, f"{TITLE}\n\nCore commit: {sha}\n", key_path)
+        oid = signed_commit.commit(root, f"{TITLE}\n\nCore commit: {sha}\n", get_key())
         try:
             signed_commit.push(root, f"{OWNER}/{repo}", oid, BRANCH, head or "")
-        except signed_commit.SignedCommitError as error:
+        except signed_commit.LeaseRejected as error:
             if pull is None:
                 raise
             if retry and not open_sync_prs(repo):
-                return sync_consumer(repo, core_root, workspace / "retry", sha, latest, key_path=key_path, retry=False)
+                return sync_consumer(repo, core_root, workspace / "retry", sha, latest, get_key=get_key, retry=False)
             return left_alone(repo, pull, str(error))
-        status = "updated in place" if in_place else "opened" if pull is None else "rebuilt from main"
+        listed = open_sync_prs(repo)
+        pull = listed[0] if listed else None
+        status = "opened" if pull is None else "updated in place" if in_place else "rebuilt from main"
         number, url, _, node_id = open_or_update_pr(repo, body, pull)
         warning = auto_merge_warning(node_id) if node_id else None
         if proof_needed(root, list(pr_files)):
@@ -1168,22 +1171,27 @@ def write_summary(markdown: str) -> None:
 
 
 def main() -> int:
+    key = os.environ.pop("SYNC_SIGNING_KEY", "")
     if not os.environ.get("GH_TOKEN"):
         print("::notice::CONSUMER_SYNC_TOKEN is not set; skipping the consumer sync.")
         return 0
 
     try:
-        with signed_commit.signing_key() as key_path:
-            return sync_all(key_path)
+        with ExitStack() as stack:
+
+            @cache
+            def get_key() -> Path:
+                return stack.enter_context(signed_commit.signing_key(key))
+
+            return sync_all(get_key)
     except (SyncError, signed_commit.SignedCommitError, OSError) as error:
         print(f"::error::{error}")
         return 1
 
 
-def sync_all(key_path: Path) -> int:
+def sync_all(get_key: Callable[[], Path]) -> int:
     core_root = Path(__file__).resolve().parent.parent
     sha = git(core_root, "rev-parse", "HEAD").stdout.strip()
-    run(["gh", "auth", "setup-git"])
     repos = consumer_repos(discover_tooling_repos())
     # One read for the whole run: every consumer's pin moves to the same release, or none of them do.
     latest = latest_core_release()
@@ -1192,7 +1200,7 @@ def sync_all(key_path: Path) -> int:
     with tempfile.TemporaryDirectory(prefix="forever-core-sync-") as directory:
         workspace = Path(directory)
         for repo in repos:
-            result = sync_consumer(repo, core_root, workspace, sha, latest, key_path=key_path)
+            result = sync_consumer(repo, core_root, workspace, sha, latest, get_key=get_key)
             results.append(result)
             suffix = f" {result.url}" if result.url else ""
             if result.detail:

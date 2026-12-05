@@ -218,7 +218,7 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   lease on the observed branch head before opening or updating an auto-merging PR. It appends to an open sync-only PR
   that contains main and rebuilds a sync-only branch from main when it falls behind. A PR with other commits, such as
   a recorded visual proof, is held. Without `CONSUMER_SYNC_TOKEN` the job prints a notice and stays green.
-  With a token, the job requires `CONSUMER_SYNC_SIGNING_KEY`. A sync PR that changes runtime
+  Publishing a commit requires `CONSUMER_SYNC_SIGNING_KEY`. A sync PR that changes runtime
   files or moves the pin cannot record the visual proof itself, so the run prints a note naming that PR's head; the
   release session records the proof and commits `.visual-proof.json`.
   `tools/test_sync_consumer_prs.py` is its spec.

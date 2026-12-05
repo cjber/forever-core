@@ -232,7 +232,9 @@ class RestPrTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with mock.patch.object(sync, "gh", side_effect=fake_gh):
-            number, url, status, node_id = sync.open_or_update_pr("legacy-forever", "body")
+            number, url, status, node_id = sync.open_or_update_pr(
+                "legacy-forever", "body", sync.open_sync_prs("legacy-forever")[0]
+            )
 
         self.assertEqual((number, url, status, node_id), (7, "https://example.test/pull/7", "updated", "PR_7"))
         patches = [call for call in calls if "--method" in call and "PATCH" in call]
@@ -256,7 +258,7 @@ class RestPrTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with mock.patch.object(sync, "gh", side_effect=fake_gh):
-            number, url, status, node_id = sync.open_or_update_pr("legacy-forever", "body")
+            number, url, status, node_id = sync.open_or_update_pr("legacy-forever", "body", None)
 
         self.assertEqual((number, url, status, node_id), (9, "https://example.test/pull/9", "opened", "PR_9"))
         posts = [call for call in calls if "--method" in call and "POST" in call]
@@ -310,7 +312,7 @@ class RestPrTest(unittest.TestCase):
                 ),
                 mock.patch.object(sync, "enable_auto_merge", side_effect=sync.SyncError("GraphQL: no quota")),
             ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123", key_path=Path("key"))
+                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
 
         self.assertEqual(result.status, "opened")
         self.assertEqual(result.url, "https://example.test/pull/9")
@@ -328,9 +330,13 @@ class RestPrTest(unittest.TestCase):
             return fake_gh
 
         with mock.patch.object(sync, "gh", side_effect=listing({"merge_method": "squash"})):
-            self.assertIsNone(sync.open_or_update_pr("legacy-forever", "body")[3])
+            self.assertIsNone(
+                sync.open_or_update_pr("legacy-forever", "body", sync.open_sync_prs("legacy-forever")[0])[3]
+            )
         with mock.patch.object(sync, "gh", side_effect=listing(None)):
-            self.assertEqual(sync.open_or_update_pr("legacy-forever", "body")[3], "PR_7")
+            self.assertEqual(
+                sync.open_or_update_pr("legacy-forever", "body", sync.open_sync_prs("legacy-forever")[0])[3], "PR_7"
+            )
 
     def test_an_up_to_date_consumer_closes_the_stale_sync_pr(self):
         calls = []
@@ -354,7 +360,7 @@ class RestPrTest(unittest.TestCase):
                 mock.patch.object(sync, "sync_checkout"),
                 mock.patch.object(sync, "gh", side_effect=fake_gh),
             ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123", key_path=Path("key"))
+                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
 
         self.assertEqual((result.status, result.detail), ("up to date", "closed #9"))
         self.assertTrue(any("state=closed" in call and "repos/cjber/legacy-forever/pulls/9" in call for call in calls))
@@ -577,11 +583,11 @@ class InPlaceSyncTest(unittest.TestCase):
         "auto_merge": {"merge_method": "squash"},
     }
 
-    def run_sync(self, root, api, git_calls, pull=None, push_error=None):
+    def run_sync(self, root, api, git_calls, pull=None, push_error=None, *, listings=None):
         """One consumer sync with the network faked; `pull` is what the sync PR listing returns."""
         with (
             mock.patch.object(sync, "clone", return_value=root / "repo"),
-            mock.patch.object(sync, "open_sync_prs", return_value=[] if pull is None else [pull]),
+            mock.patch.object(sync, "open_sync_prs", return_value=[] if pull is None else [pull], side_effect=listings),
             mock.patch.object(sync, "sync_branch_state", return_value=(False, [])),
             mock.patch.object(sync, "git", side_effect=git_calls) as git,
             mock.patch.object(sync, "sync_checkout"),
@@ -589,7 +595,7 @@ class InPlaceSyncTest(unittest.TestCase):
             mock.patch.object(sync.signed_commit, "push", side_effect=push_error) as push,
             mock.patch.object(sync, "api", side_effect=api),
         ):
-            result = sync.sync_consumer("legacy-forever", root, root, "abc123", key_path=root / "key")
+            result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: root / "key")
         return result, git, commit, push
 
     def test_an_open_sync_pr_is_updated_on_top_of_its_own_head(self):
@@ -645,7 +651,7 @@ class InPlaceSyncTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             result, _, _, push = self.run_sync(
-                Path(directory), fake_api, fake_git, self.PULL, sync.signed_commit.SignedCommitError("stale info")
+                Path(directory), fake_api, fake_git, self.PULL, sync.signed_commit.LeaseRejected("stale info")
             )
 
         push.assert_called_once()
@@ -654,6 +660,34 @@ class InPlaceSyncTest(unittest.TestCase):
         self.assertIn("stale info", result.detail)
         self.assertEqual([path for path, _, _ in calls], ["repos/cjber/legacy-forever/issues/7/comments"])
         self.assertTrue(any(arg.startswith("body=") and "stale info" in arg for arg in calls[0][1]))
+
+    def test_a_push_failure_other_than_a_lease_rejection_fails_without_commenting(self):
+        def fake_git(root, *args, check=True):
+            responses = {("rev-parse", "HEAD"): "mainoid", ("rev-parse", "FETCH_HEAD"): "proid", STAGED_DIFF: "file\0"}
+            return subprocess.CompletedProcess(args, 0, responses.get(args, ""), "")
+
+        api = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            result, _, _, _ = self.run_sync(
+                Path(directory), api, fake_git, self.PULL, sync.signed_commit.SignedCommitError("authentication failed")
+            )
+        self.assertEqual((result.status, result.detail), ("failed", "authentication failed"))
+        api.assert_not_called()
+
+    def test_a_pr_closed_before_a_successful_push_is_replaced(self):
+        def fake_git(root, *args, check=True):
+            responses = {("rev-parse", "HEAD"): "mainoid", ("rev-parse", "FETCH_HEAD"): "proid", STAGED_DIFF: "file\0"}
+            return subprocess.CompletedProcess(args, 0, responses.get(args, ""), "")
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(sync, "open_or_update_pr", return_value=(8, "new-url", "opened", None)) as opened,
+        ):
+            result, _, _, push = self.run_sync(Path(directory), mock.Mock(), fake_git, listings=[[self.PULL], []])
+
+        push.assert_called_once()
+        self.assertEqual((result.status, result.url), ("opened", "new-url"))
+        self.assertIsNone(opened.call_args.args[2])
 
     def test_a_sync_pr_holding_other_commits_is_not_closed_when_nothing_changed(self):
         calls = []
@@ -679,7 +713,7 @@ class InPlaceSyncTest(unittest.TestCase):
                 mock.patch.object(sync, "sync_checkout"),
                 mock.patch.object(sync, "api", side_effect=fake_api),
             ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123", key_path=Path("key"))
+                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
 
         self.assertEqual(result.status, "up to date")
         self.assertIn("already carries the newest shared files", result.detail)
@@ -730,13 +764,15 @@ class InPlaceSyncTest(unittest.TestCase):
                 sync, "open_or_update_pr", return_value=(8, "https://example.test/pull/8", "opened", None)
             ) as opened,
         ):
-            result = sync.sync_consumer("legacy-forever", root, root, "abc123", key_path=root / "key")
+            result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: root / "key")
         return result, git, push, alone, opened
 
     def test_a_pr_whose_branch_is_already_gone_gets_a_fresh_branch_from_main(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result, git, push, alone, opened = self.run_fresh(root, iter(["mainoid"]), [None], [[self.PULL]], [None])
+            result, git, push, alone, opened = self.run_fresh(
+                root, iter(["mainoid"]), [None], [[self.PULL], []], [None]
+            )
 
         self.assertEqual((result.status, result.url), ("opened", "https://example.test/pull/8"))
         git.assert_any_call(root / "legacy-forever", "checkout", "-B", sync.BRANCH, "mainoid")
@@ -751,8 +787,8 @@ class InPlaceSyncTest(unittest.TestCase):
                 root,
                 iter(["mainoid", "newmainoid"]),
                 ["proid", None],
-                [[self.PULL], [], []],
-                [sync.signed_commit.SignedCommitError("stale info"), None],
+                [[self.PULL], [], [], []],
+                [sync.signed_commit.LeaseRejected("stale info"), None],
             )
 
         self.assertEqual(result.status, "opened")
@@ -812,7 +848,7 @@ class StaleBranchTest(unittest.TestCase):
                 sync, "open_or_update_pr", return_value=(7, "https://example.test/pull/7", "updated", None)
             ) as opened,
         ):
-            result = sync.sync_consumer("legacy-forever", root, root, "abc123", key_path=Path("key"))
+            result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
         return result, git_calls, create, push, alone, opened
 
     def test_a_sync_only_branch_behind_main_is_rebuilt_from_main(self):
@@ -965,7 +1001,7 @@ class ToolingTest(unittest.TestCase):
                 mock.patch.object(sync, "sync_branch_state", return_value=(False, [])),
                 mock.patch.object(sync, "api") as api,
             ):
-                result = sync.sync_consumer(consumer.name, core, root, latest, key_path=Path("key"))
+                result = sync.sync_consumer(consumer.name, core, root, latest, get_key=lambda: Path("key"))
             self.assertEqual(result.status, "up to date")
             self.assertEqual(sync.git(consumer, "rev-parse", "HEAD").stdout.strip(), pull_head)
             self.assertEqual(manifest.read_bytes(), updated)
@@ -1118,7 +1154,7 @@ class PinTest(unittest.TestCase):
                 mock.patch.object(sync.signed_commit, "commit"),
                 mock.patch.object(sync, "open_or_update_pr", side_effect=fake_open),
             ):
-                sync.sync_consumer("legacy-forever", root, root, "abc123", "v1.4.0", key_path=Path("key"))
+                sync.sync_consumer("legacy-forever", root, root, "abc123", "v1.4.0", get_key=lambda: Path("key"))
 
         self.assertEqual(len(bodies), 1)
         self.assertIn(
@@ -1729,16 +1765,44 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(sync.main(), 0)
         self.assertIn("CONSUMER_SYNC_TOKEN is not set", out.getvalue())
 
-    def test_a_token_without_a_signing_key_fails_before_syncing(self):
-        out = io.StringIO()
+    def test_the_key_is_loaded_only_when_needed_and_reused(self):
+        for needs_commit in (False, True):
+            paths = []
+
+            def sync_all(get_key, needs_commit=needs_commit, paths=paths):
+                self.assertNotIn("SYNC_SIGNING_KEY", os.environ)
+                if needs_commit:
+                    path = get_key()
+                    self.assertEqual(path.read_text(), "test key\n")
+                    self.assertEqual(get_key(), path)
+                    paths.append(path)
+                return 0
+
+            with (
+                self.subTest(needs_commit=needs_commit),
+                mock.patch.dict(
+                    os.environ, {"GH_TOKEN": "test", "SYNC_SIGNING_KEY": "test key" if needs_commit else ""}
+                ),
+                mock.patch.object(sync, "sync_all", side_effect=sync_all),
+            ):
+                self.assertEqual(sync.main(), 0)
+            if needs_commit:
+                self.assertFalse(paths[0].exists())
+
+    def test_private_clone_and_all_remote_reads_use_the_github_header(self):
         with (
-            mock.patch.dict(os.environ, {"GH_TOKEN": "test", "SYNC_SIGNING_KEY": ""}),
-            mock.patch.object(sync, "sync_all") as sync_all,
-            contextlib.redirect_stdout(out),
+            mock.patch.dict(os.environ, {"GH_TOKEN": "test"}),
+            mock.patch.object(sync, "run") as run,
         ):
-            self.assertEqual(sync.main(), 1)
-        self.assertIn("CONSUMER_SYNC_SIGNING_KEY", out.getvalue())
-        sync_all.assert_not_called()
+            root = sync.clone("kiln-forever", Path("workspace"))
+            sync.git(root, "fetch", "--depth=1", "origin", "refs/heads/forever-core-sync")
+            sync.git(root, "ls-remote", "--tags", "origin")
+        self.assertIn("https://github.com/cjber/kiln-forever.git", run.call_args_list[0].args[0])
+        for call in run.call_args_list:
+            env = call.kwargs["env"]
+            index = int(env["GIT_CONFIG_COUNT"]) - 1
+            self.assertEqual(env[f"GIT_CONFIG_KEY_{index}"], "http.https://github.com/.extraheader")
+            self.assertTrue(env[f"GIT_CONFIG_VALUE_{index}"].startswith("Authorization: Basic "))
 
 
 class VisualProofHintTest(unittest.TestCase):
@@ -1800,7 +1864,7 @@ class VisualProofHintTest(unittest.TestCase):
             ),
             contextlib.redirect_stdout(out),
         ):
-            result = sync.sync_consumer("legacy-forever", self.root, self.root, "a" * 40, key_path=Path("key"))
+            result = sync.sync_consumer("legacy-forever", self.root, self.root, "a" * 40, get_key=lambda: Path("key"))
         self.assertEqual(result.status, "opened")
         self.assertIn("f" * 40, out.getvalue())
 

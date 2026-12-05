@@ -33,14 +33,13 @@ class SignedCommitTest(unittest.TestCase):
             mock.patch.dict(
                 os.environ,
                 {
-                    "SYNC_SIGNING_KEY": key.read_text().rstrip("\n"),
                     "GIT_AUTHOR_NAME": "Runner",
                     "GIT_AUTHOR_EMAIL": "runner@example.test",
                     "GIT_COMMITTER_NAME": "Runner",
                     "GIT_COMMITTER_EMAIL": "runner@example.test",
                 },
             ),
-            signed_commit.signing_key() as loaded,
+            signed_commit.signing_key(key.read_text().rstrip("\n")) as loaded,
         ):
             self.assertEqual(stat.S_IMODE(loaded.stat().st_mode), 0o600)
             oid = signed_commit.commit(self.repo, "Signed update\n", loaded)
@@ -56,11 +55,17 @@ class SignedCommitTest(unittest.TestCase):
         self.assertEqual(self.git(*config, "log", "-1", "--format=%G?"), "G")
 
     def test_key_is_removed_if_signing_fails(self):
-        with mock.patch.dict(os.environ, {"SYNC_SIGNING_KEY": "test key"}):
-            with self.assertRaisesRegex(signed_commit.SignedCommitError, "signing failed"):
-                with signed_commit.signing_key() as loaded:
-                    raise signed_commit.SignedCommitError("signing failed")
+        with self.assertRaisesRegex(signed_commit.SignedCommitError, "signing failed"):
+            with signed_commit.signing_key("test key") as loaded:
+                raise signed_commit.SignedCommitError("signing failed")
         self.assertFalse(loaded.exists())
+
+    def test_remote_rejection_is_not_a_lease_rejection(self):
+        reason = "remote rejected a workflow update"
+        with mock.patch.object(signed_commit, "remote_git", side_effect=signed_commit.SignedCommitError(reason)):
+            with self.assertRaisesRegex(signed_commit.SignedCommitError, reason) as rejected:
+                signed_commit.push(self.repo, "cjber/test", "oid", "sync", "expected")
+        self.assertNotIsInstance(rejected.exception, signed_commit.LeaseRejected)
 
     def test_push_creates_branch_and_checks_the_observed_head(self):
         remote = self.root / "remote.git"
@@ -96,6 +101,6 @@ class SignedCommitTest(unittest.TestCase):
         push(rebuilt, first)
         self.assertEqual(head(), rebuilt)
         for stale in (first, ""):
-            with self.subTest(stale=stale), self.assertRaisesRegex(signed_commit.SignedCommitError, "stale info"):
+            with self.subTest(stale=stale), self.assertRaisesRegex(signed_commit.LeaseRejected, "stale info"):
                 push(initial, stale)
             self.assertEqual(head(), rebuilt)

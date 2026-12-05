@@ -66,7 +66,7 @@ gets squash auto-merge in core and every consumer, and a major waits for review 
 The toolchain bump and consumer sync publishers use `GH_TOKEN` (`CONSUMER_SYNC_TOKEN`) to push and
 `SYNC_SIGNING_KEY` (`CONSUMER_SYNC_SIGNING_KEY`) to sign commits locally as `cjber <cjberragan@gmail.com>`.
 Register the public key as a signing key on the cjber GitHub account and store the OpenSSH private key as the
-Actions secret. If the token is configured, a missing signing key fails the publishing step.
+Actions secret. A missing signing key fails a run that needs to publish a commit.
 
 `.github/workflows/store-core-audit.yml` checks the latest published consumer downloads hourly and on demand.
 A bridge copy behind core or any copy below v1.15.0 fails immediately. An older embedded copy at or above that floor
