@@ -26,9 +26,10 @@ function APIKit.Hub(addonName, channels, ready)
 	-- What the last dispatch saw of each channel; false is the answer of a channel still waiting for its baseline.
 	---@type table<string, string|number|boolean>
 	local last = {}
-	---@type { callback: fun(changes: ForeverCoreAPIChanges)? }[]
+	---@type { frame: Frame, callback: fun(changes: ForeverCoreAPIChanges)?, changes: ForeverCoreAPIChanges? }[]
 	local subscriptions = {}
-	local pending = false
+	---@type number?
+	local queuedAt
 
 	-- The first subscriber takes what the channels read now as the baseline, so it hears only later changes. While the
 	-- addon is still working there is no baseline yet: every channel stays false until it settles.
@@ -44,15 +45,9 @@ function APIKit.Hub(addonName, channels, ready)
 		end
 	end
 
-	-- One burst's changes, to every subscriber there when the dispatch began (one added by a callback waits for the
-	-- next burst), each with its own fresh table and each under the addon's SafeCall, so an error in one reaches the
-	-- error handler and the report without stopping the others. While the addon is still working nothing is read or
-	-- sent: the addon's own next Queue asks again.
-	local function Dispatch()
-		pending = false
-		if not subscriptions[1] then
-			return
-		end
+	-- While the addon is working, leave the baseline alone. Its next Queue asks again.
+	---@return ForeverCoreAPIChanges?
+	local function Diff()
 		if ready ~= nil and not ready() then
 			return
 		end
@@ -66,33 +61,28 @@ function APIKit.Hub(addonName, channels, ready)
 				last[name] = key
 			end
 		end
-		if not changed then
-			return
-		end
-		local current = {}
-		for index, subscription in ipairs(subscriptions) do
-			current[index] = subscription
-		end
-		for _, subscription in ipairs(current) do
-			if subscription.callback then
-				local changes = {}
-				for _, name in ipairs(names) do
-					if changed[name] then
-						changes[name] = true
-					end
-				end
-				safe:SafeCall("API subscriber", subscription.callback, changes)
+		return changed
+	end
+
+	-- A Queue from an OnUpdate may show frames that have yet to update. GetTime is cached per rendered frame,
+	-- so those frames can still deliver this burst and leave the newly queued burst for the next frame.
+	local function Queue()
+		if not queuedAt and subscriptions[1] then
+			queuedAt = GetTime()
+			for _, subscription in ipairs(subscriptions) do
+				subscription.frame:Show()
 			end
 		end
 	end
 
-	-- Nobody listening: no timer and no key read. Subscribe takes the baseline when the first one joins.
-	local function Queue()
-		if not pending and subscriptions[1] then
-			pending = true
-			C_Timer.After(0, function()
-				safe:SafeCall("API subscribers", Dispatch)
-			end)
+	local function BeginDispatch()
+		queuedAt = nil
+		local ok, changed = safe:SafeCall("API subscribers", Diff)
+		if ok and changed then
+			for _, subscription in ipairs(subscriptions) do
+				subscription.changes = changed
+				subscription.frame:Show()
+			end
 		end
 	end
 
@@ -105,13 +95,46 @@ function APIKit.Hub(addonName, channels, ready)
 			error(addonName .. ".API.Subscribe: callback must be a function", 2)
 		end
 		if not subscriptions[1] then
+			-- With no shown frames, an abandoned burst can only carry over within the frame that queued it.
+			if queuedAt and queuedAt ~= GetTime() then
+				queuedAt = nil
+			end
 			Baseline()
 		end
-		---@type { callback: fun(changes: ForeverCoreAPIChanges)? }
-		local subscription = { callback = callback }
+		-- CreateFrame takes the owner of the caller's code path, which is the subscribing addon.
+		local frame = CreateFrame("Frame")
+		frame:Hide()
+		---@type { frame: Frame, callback: fun(changes: ForeverCoreAPIChanges)?, changes: ForeverCoreAPIChanges? }
+		local subscription = { frame = frame, callback = callback }
 		subscriptions[#subscriptions + 1] = subscription
+		frame:SetScript("OnUpdate", function()
+			if not subscription.changes and queuedAt and queuedAt ~= GetTime() then
+				BeginDispatch()
+			end
+			if not queuedAt then
+				frame:Hide()
+			end
+			local changed = subscription.changes
+			subscription.changes = nil
+			if changed and subscription.callback then
+				local changes = {}
+				for name in pairs(changed) do
+					changes[name] = true
+				end
+				safe:SafeCall("API subscriber", subscription.callback, changes)
+			end
+		end)
+		if queuedAt then
+			frame:Show()
+		end
 		return function()
+			if not subscription.callback then
+				return
+			end
 			subscription.callback = nil
+			subscription.changes = nil
+			frame:Hide()
+			frame:SetScript("OnUpdate", nil)
 			for index, other in ipairs(subscriptions) do
 				if other == subscription then
 					table.remove(subscriptions, index)
