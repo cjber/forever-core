@@ -2328,7 +2328,7 @@ function api.HandleBlockHeaderClick(module, block, button)
 			local builder, finish = NewTrackerMenu(root, module, target)
 			RunSafe(module.safeCall, "tracker block menu", module.trackerMenu, target, builder)
 			finish()
-		end)
+		end, block)
 		return true
 	end
 	return false
@@ -2416,7 +2416,7 @@ local function AddHeaderMenu(module)
 					tooltip:AddLine(show.where, nil, nil, nil, true)
 				end)
 			end
-		end)
+		end, module)
 	end)
 end
 

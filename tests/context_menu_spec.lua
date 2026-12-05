@@ -533,6 +533,23 @@ equal(padToggles, 2, "with a fresh menu")
 local otherOwner = env.CreateFrame("Button", nil, env.UIParent)
 check(ns.ContextMenu(otherOwner, padToggleMenu) ~= nil, "a gamepad press on another owner returns its menu")
 equal(popup:IsShown(), true, "instead of closing the open one")
+-- The tracker passes one shared owner to every block and section menu, so the key keeps another target's menu opening
+-- instead of toggling the open one.
+local keyA, keyB = {}, {}
+check(ns.ContextMenu(owner, padToggleMenu, keyA) ~= nil, "a keyed gamepad menu opens")
+equal(padToggles, 4, "and runs the generator")
+check(ns.ContextMenu(owner, padToggleMenu, keyB) ~= nil, "another key on the same owner returns its menu")
+equal(popup:IsShown(), true, "and stays open as that key's menu")
+equal(padToggles, 5, "with a freshly generated menu")
+equal(ns.ContextMenu(owner, padToggleMenu, keyB), nil, "a second press on that key closes it")
+equal(popup:IsShown(), false, "and hides the menu")
+-- With the gamepad interface on and a mouse in use, a recorded right press still reopens the menu at the cursor.
+ns.ContextMenu(owner, padToggleMenu)
+owner.mouseOver = true
+popup.scripts.OnEvent(popup, "GLOBAL_MOUSE_DOWN", "RightButton")
+owner.mouseOver = false
+check(ns.ContextMenu(owner, padToggleMenu) ~= nil, "a recorded right press reopens the gamepad menu")
+equal(popup:IsShown(), true, "instead of closing it")
 env.gamepad, env.quadrant = nil, nil
 popup:Hide()
 

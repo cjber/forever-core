@@ -173,7 +173,7 @@
 ---@field HostTimings fun(): table<string, table<string, ForeverHostTiming>> a fresh copy of the work core ran for each addon
 ---@field Family? ForeverFamilyAPI the retired Forever addons page's members, answering without drawing
 ---@field Credits? ForeverCreditsAPI
----@field ContextMenu fun(owner: Region, generator: fun(owner: Region, root: ForeverMenuDescription)): ForeverMenuDescription?
+---@field ContextMenu fun(owner: Region, generator: fun(owner: Region, root: ForeverMenuDescription), key?: any): ForeverMenuDescription?
 ---@field Art? ForeverArt
 
 ---@class ForeverCoreLoaderNamespace
@@ -292,7 +292,7 @@ ForeverCore = nil
 ---@field MinimapButton? ForeverMinimapButtonAPI
 ---@field QuestLogTabs? ForeverQuestLogTabsAPI
 ---@field ProfessionTabs? ForeverProfessionTabsAPI
----@field ContextMenu? fun(owner: Region, generator: fun(owner: Region, root: ForeverMenuDescription)): ForeverMenuDescription?
+---@field ContextMenu? fun(owner: Region, generator: fun(owner: Region, root: ForeverMenuDescription), key?: any): ForeverMenuDescription?
 ---@field SafeCall fun(label: string, fn: function, ...: any): boolean, ...any
 
 ---@class ForeverCoreReconcileOptions
