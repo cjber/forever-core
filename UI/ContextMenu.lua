@@ -126,6 +126,7 @@ local HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
 ---@field description? ForeverMenuDescription
 ---@field opener? ForeverContextMenuRow
 ---@field ownerPress? string
+---@field key? any
 
 -- One frame per open level: levels[1] is the root, each deeper level a submenu cascading beside its parent's row.
 ---@type ForeverContextPopup[]
@@ -309,7 +310,7 @@ local function Ensure(depth)
 			self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
 			self:UnregisterEvent("PLAYER_REGEN_DISABLED")
 			self:UnregisterEvent("PLAYER_REGEN_ENABLED")
-			self.owner, self.ownerPress = nil, nil
+			self.owner, self.ownerPress, self.key = nil, nil, nil
 			GameTooltip_Hide()
 		end
 	end)
@@ -548,14 +549,25 @@ function Draw(frame, root)
 end
 
 -- The suite's one context menu: `generator` fills the root just as it would for MenuUtil.CreateContextMenu. It is
--- drawn in our own frames, so unlike Blizzard's menu it does not taint the gamepad interface's focus. A second left
--- press on the owner closes it, as the game's dropdown buttons do; a right press reopens it at the cursor.
+-- drawn in our own frames, so unlike Blizzard's menu it does not taint the gamepad interface's focus. `key` names what
+-- the menu is for, so callers sharing one owner open a menu for another key instead of toggling the open one; it
+-- defaults to `owner`. A second left press on the owner closes it, as the game's dropdown buttons do, and a recorded
+-- right press reopens it at the cursor. Under the gamepad interface the menu opens beside the owner rather than at the
+-- cursor, and a press may record no mouse button, so a second press on the same owner and key closes it instead of
+-- redrawing the same menu in the same place.
 ---@param owner Region
 ---@param generator fun(owner: Region, root: ForeverMenuDescription)
+---@param key? any the identity of what the menu is for; defaults to `owner`
 ---@return ForeverMenuDescription?
-function ns.ContextMenu(owner, generator)
+function ns.ContextMenu(owner, generator, key)
 	local frame = levels[1]
-	if frame and frame:IsShown() and frame.owner == owner and frame.ownerPress == "LeftButton" then
+	if
+		frame
+		and frame:IsShown()
+		and frame.owner == owner
+		and frame.key == (key or owner)
+		and (frame.ownerPress == "LeftButton" or (InputUtil.IsGamepadUIEnabled() and frame.ownerPress == nil))
+	then
 		frame.ownerPress = nil
 		frame:Hide()
 		return nil
@@ -565,6 +577,7 @@ function ns.ContextMenu(owner, generator)
 	frame = Ensure(1)
 	frame:Hide()
 	frame.owner = owner
+	frame.key = key or owner
 	WatchPanels()
 	-- Card owners can be inside a ScrollFrame; parenting to them clips the popup's rows. An owner under the map hears
 	-- its close through the panel manager instead, so no show or hide script sits on a frame there (#493).

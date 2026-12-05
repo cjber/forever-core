@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.18.4] - 2026-12-05
+
+### Fixed
+
+- **A controller press on a menu button closes its open menu.** With the controller interface on, pressing the button that opened a suite menu again now closes it, as a second click does with the mouse, instead of opening it again in place. A right click still reopens the menu at the cursor. (#1150)
+
 ## [1.18.3] - 2026-12-04
 
 ### Fixed
