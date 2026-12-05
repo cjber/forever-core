@@ -1201,8 +1201,8 @@ class BundleTest(unittest.TestCase):
         self.toc.write_text(self.TOC, encoding="utf-8")
         self.changelog = self.root / "CHANGELOG.md"
         self.changelog.write_text(self.CHANGELOG, encoding="utf-8")
-        # These tests run offline: the released-tag reads are faked per test, and no tag is a released sync entry.
-        for name, value in (("latest_release_tag", None), ("remote_tag_exists", False)):
+        # These tests run offline: the released-tag reads are faked per test, and every changelog entry is released.
+        for name, value in (("latest_release_tag", None), ("remote_tag_exists", True)):
             patcher = mock.patch.object(sync, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1486,7 +1486,7 @@ class BundleTest(unittest.TestCase):
         )
         self.changelog.write_text(marked, encoding="utf-8")
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch.object(sync, "remote_tag_exists", return_value=False):
             sync.bump_pin(self.root, "v1.4.0", self.DAY)
         self.assertIn("v1.4.0/ForeverCore-v1.4.0-forever.zip", self.pkgmeta.read_text(encoding="utf-8"))
         self.assertIn("## X-Forever-Core: v1.4.0\n", self.toc.read_text(encoding="utf-8"))
@@ -1520,6 +1520,22 @@ class BundleTest(unittest.TestCase):
         with mock.patch.object(sync, "remote_tag_exists", return_value=False):
             self.assertFalse(sync.add_changelog_entry(self.root, self.DAY))
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), self.MARKED_RELEASED)
+
+    def test_an_unreleased_unmarked_entry_ships_the_bump_with_no_entry_above_it(self):
+        """A consumer's pending version carries the core: an entry above it would release the sync line alone."""
+        pending = (
+            "# Changelog\n\n## [1.2.4] - 2026-11-10\n\n- **A player note.** What changed.\n\n## [1.2.3] - 2026-11-01\n"
+        )
+        self.changelog.write_text(pending, encoding="utf-8")
+        out = io.StringIO()
+        with (
+            contextlib.redirect_stdout(out),
+            mock.patch.object(sync, "remote_tag_exists", return_value=False) as exists,
+        ):
+            self.assertFalse(sync.add_changelog_entry(self.root, self.DAY))
+        exists.assert_called_once_with(self.root, "v1.2.4")
+        self.assertEqual(self.changelog.read_text(encoding="utf-8"), pending)
+        self.assertIn("unreleased entry [1.2.4]; no second entry added", out.getvalue())
 
     def test_a_pin_that_already_matches_still_gets_an_entry_when_the_release_bundles_an_older_core(self):
         self.pin.write_text("v1.4.0\n", encoding="utf-8")

@@ -55,10 +55,10 @@ section holds notes gets no release entry: the plain shared-code bullet joins th
 addon's own next release. Pending `changes/*.md` fragments instead get a `changes/forever-core-sync.md` fragment. With
 no pending fragments or Unreleased notes, the consumer gets a marked release entry above the newest release, that patch
 raised by one and carrying the `<!-- forever-core-sync -->` marker, and `tools/release_consumers.py` releases every
-consumer whose newest entry carries it. A consumer whose newest entry already carries the marker gets no second entry
-only while its own `vX.Y.Z` tag is missing from the consumer's remote; once that entry is released, a newer core gets a
-new entry above it, the patch raised by one. A consumer with no `CHANGELOG.md` or no release entry gets a notice and no
-entry.
+consumer whose newest entry carries it. A consumer whose newest `## [X.Y.Z]` entry, marked or not, has no `vX.Y.Z` tag
+on the consumer's remote gets no entry: that pending version ships the bump. Once that entry is released, a newer core
+gets a new entry above it, the patch raised by one. A consumer with no `CHANGELOG.md` or no release entry gets a notice
+and no entry.
 
     python3 tools/sync_consumer_prs.py
 
@@ -658,8 +658,11 @@ def add_changelog_entry(root: Path, today: date | None = None) -> bool:
         return False
     text = path.read_text(encoding="utf-8")
     entry = newest_entry(text)
-    if entry is not None and SYNC_MARKER in entry[1] and not remote_tag_exists(root, f"v{entry[0]}"):
-        print(f"{root.name}: {CHANGELOG} already has an unreleased ForeverCore sync entry; no second entry added.")
+    # The newest entry is still to be released: that version ships the bump, so stacking an entry above it would
+    # publish the sync line alone and leave the pending version's notes out of every release page.
+    if entry is not None and not remote_tag_exists(root, f"v{entry[0]}"):
+        kind = "ForeverCore sync entry" if SYNC_MARKER in entry[1] else f"entry [{entry[0]}]"
+        print(f"{root.name}: {CHANGELOG} already has an unreleased {kind}; no second entry added.")
         return False
     notes = unreleased_notes(text) or ""
     if notes.strip():
