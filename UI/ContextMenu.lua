@@ -549,13 +549,20 @@ end
 
 -- The suite's one context menu: `generator` fills the root just as it would for MenuUtil.CreateContextMenu. It is
 -- drawn in our own frames, so unlike Blizzard's menu it does not taint the gamepad interface's focus. A second left
--- press on the owner closes it, as the game's dropdown buttons do; a right press reopens it at the cursor.
+-- press on the owner closes it, as the game's dropdown buttons do; a right press reopens it at the cursor. Under the
+-- gamepad interface the menu opens beside the owner rather than at the cursor, and a press may record no mouse button,
+-- so a second press on the same owner closes it instead of redrawing the same menu in the same place.
 ---@param owner Region
 ---@param generator fun(owner: Region, root: ForeverMenuDescription)
 ---@return ForeverMenuDescription?
 function ns.ContextMenu(owner, generator)
 	local frame = levels[1]
-	if frame and frame:IsShown() and frame.owner == owner and frame.ownerPress == "LeftButton" then
+	if
+		frame
+		and frame:IsShown()
+		and frame.owner == owner
+		and (frame.ownerPress == "LeftButton" or InputUtil.IsGamepadUIEnabled())
+	then
 		frame.ownerPress = nil
 		frame:Hide()
 		return nil

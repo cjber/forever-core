@@ -492,6 +492,7 @@ for _, case in ipairs({
 	{ "TopLeft", "TOPLEFT", "TOPRIGHT" },
 }) do
 	env.quadrant = env.FrameUtilQuadrantEnum[case[1]]
+	popup:Hide()
 	ns.ContextMenu(owner, function(_, root)
 		root:CreateButton("Pad", function() end)
 	end)
@@ -500,6 +501,7 @@ for _, case in ipairs({
 	equal(popup.point[3], case[3], case[1] .. " owner: the owner's facing corner")
 end
 env.quadrant = env.FrameUtilQuadrantEnum.TopRight
+popup:Hide()
 ns.ContextMenu(owner, function(_, root)
 	root:CreateButton("Pad"):CreateButton("Inside", function() end)
 end)
@@ -507,6 +509,30 @@ popup.rows[1].scripts.OnClick(popup.rows[1])
 local padSub = env.ForeverCoreContextMenu2
 equal(padSub.point[1], "TOPRIGHT", "a gamepad submenu opens toward the middle")
 equal(padSub.point[3], "TOPLEFT", "from its row's facing side")
+env.gamepad, env.quadrant = nil, nil
+popup:Hide()
+
+-- Under the gamepad interface the menu opens beside its owner, never at the cursor, so a second press on the same
+-- owner has nowhere new to draw it: it closes, as a second left click does with the mouse. No GLOBAL_MOUSE_DOWN
+-- arrives to record the press.
+env.gamepad = true
+env.quadrant = env.FrameUtilQuadrantEnum.TopLeft
+local padToggles = 0
+local function padToggleMenu(_, root)
+	padToggles = padToggles + 1
+	root:CreateButton("Toggle", function() end)
+end
+ns.ContextMenu(owner, padToggleMenu)
+equal(padToggles, 1, "the gamepad menu opens")
+equal(popup:IsShown(), true, "and is shown")
+equal(ns.ContextMenu(owner, padToggleMenu), nil, "a second gamepad press on the owner returns no menu")
+equal(popup:IsShown(), false, "and closes it")
+equal(padToggles, 1, "without running the generator again")
+check(ns.ContextMenu(owner, padToggleMenu) ~= nil, "a third gamepad press reopens the menu")
+equal(padToggles, 2, "with a fresh menu")
+local otherOwner = env.CreateFrame("Button", nil, env.UIParent)
+check(ns.ContextMenu(otherOwner, padToggleMenu) ~= nil, "a gamepad press on another owner returns its menu")
+equal(popup:IsShown(), true, "instead of closing the open one")
 env.gamepad, env.quadrant = nil, nil
 popup:Hide()
 
