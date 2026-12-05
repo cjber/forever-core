@@ -18,6 +18,14 @@ keys:
       - github: CONSUMER_SYNC_TOKEN
     expires: unknown
     limit: unknown
+  - id: consumer-sync-signing-key
+    service: github
+    group: forever-core
+    owner: cjber
+    locations:
+      - github: CONSUMER_SYNC_SIGNING_KEY
+    expires: unknown
+    limit: unknown
   - id: discord-announce-webhook
     service: discord
     group: forever-core

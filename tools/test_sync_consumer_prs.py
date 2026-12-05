@@ -1,6 +1,5 @@
 """Tests for tools/sync_consumer_prs.py: consumer derivation, PR text and summaries, no network."""
 
-import base64
 import contextlib
 import io
 import json
@@ -20,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_core_shared
 import sync_consumer_prs as sync
 from check_consumers import core_pin
+
+STAGED_DIFF = ("diff", "--cached", "--name-only", "--no-renames", "-z")
 
 
 def listed(*names, archived=()):
@@ -55,7 +56,7 @@ class RateLimitTest(unittest.TestCase):
         # GraphQL reports a rate limit as status 200 (or 403) with a RATE_LIMITED error in the body, often with no
         # retry-after; GitHub's guidance is then to wait at least a minute and back off (cjber/forever-core#949).
         limited = '{"errors": [{"type": "RATE_LIMITED", "message": "API rate limit already exceeded"}]}'
-        done = '{"data": {"createCommitOnBranch": {"commit": {"oid": "abc"}}}}'
+        done = '{"data": {"enablePullRequestAutoMerge": {"pullRequest": {"id": "abc"}}}}'
         for status in (200, 403):
             with (
                 self.subTest(status=status),
@@ -71,7 +72,7 @@ class RateLimitTest(unittest.TestCase):
                 mock.patch.object(time, "sleep") as sleep,
             ):
                 result = sync.api("graphql", "--input", "body.json")
-                self.assertEqual(sync.created_oid(result), "abc")
+                self.assertEqual(result.stdout, done)
                 # One minute, then two, slept in one-minute steps.
                 self.assertEqual([call.args[0] for call in sleep.call_args_list], [60, 60, 60])
                 self.assertEqual(run.call_count, 3)
@@ -83,7 +84,7 @@ class RateLimitTest(unittest.TestCase):
             '"message":"API rate limit already exceeded for user ID 44099524."}]}'
         )
         headers = "X-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: 1300\r\nX-Ratelimit-Resource: graphql\r\n"
-        done = '{"data": {"createCommitOnBranch": {"commit": {"oid": "abc"}}}}'
+        done = '{"data": {"enablePullRequestAutoMerge": {"pullRequest": {"id": "abc"}}}}'
         with (
             mock.patch.object(
                 sync, "run", side_effect=[self.response(200, headers, limited), self.response(200, body=done)]
@@ -91,7 +92,7 @@ class RateLimitTest(unittest.TestCase):
             mock.patch.object(time, "time", return_value=1000),
             mock.patch.object(time, "sleep") as sleep,
         ):
-            self.assertEqual(sync.created_oid(sync.api("graphql", "--input", "body.json")), "abc")
+            self.assertEqual(sync.api("graphql", "--input", "body.json").stdout, done)
         self.assertEqual(sum(call.args[0] for call in sleep.call_args_list), 301)
         self.assertEqual(run.call_count, 2)
 
@@ -231,7 +232,9 @@ class RestPrTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with mock.patch.object(sync, "gh", side_effect=fake_gh):
-            number, url, status, node_id = sync.open_or_update_pr("legacy-forever", "body")
+            number, url, status, node_id = sync.open_or_update_pr(
+                "legacy-forever", "body", sync.open_sync_prs("legacy-forever")[0]
+            )
 
         self.assertEqual((number, url, status, node_id), (7, "https://example.test/pull/7", "updated", "PR_7"))
         patches = [call for call in calls if "--method" in call and "PATCH" in call]
@@ -255,7 +258,7 @@ class RestPrTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with mock.patch.object(sync, "gh", side_effect=fake_gh):
-            number, url, status, node_id = sync.open_or_update_pr("legacy-forever", "body")
+            number, url, status, node_id = sync.open_or_update_pr("legacy-forever", "body", None)
 
         self.assertEqual((number, url, status, node_id), (9, "https://example.test/pull/9", "opened", "PR_9"))
         posts = [call for call in calls if "--method" in call and "POST" in call]
@@ -295,13 +298,13 @@ class RestPrTest(unittest.TestCase):
             with (
                 mock.patch.object(sync, "clone", return_value=root / "repo"),
                 mock.patch.object(sync, "open_sync_prs", return_value=[]),
-                mock.patch.object(sync, "git"),
-                mock.patch.object(sync, "sync_checkout"),
                 mock.patch.object(
-                    sync, "staged_changes", return_value=([{"path": "UI/TrackerHost.lua", "contents": "eA=="}], [])
+                    sync, "git", return_value=subprocess.CompletedProcess([], 0, "UI/TrackerHost.lua\0", "")
                 ),
-                mock.patch.object(sync, "point_branch"),
-                mock.patch.object(sync, "create_commit"),
+                mock.patch.object(sync, "fetch_branch", return_value=None),
+                mock.patch.object(sync, "sync_checkout"),
+                mock.patch.object(sync.signed_commit, "push"),
+                mock.patch.object(sync.signed_commit, "commit"),
                 mock.patch.object(
                     sync,
                     "open_or_update_pr",
@@ -309,7 +312,7 @@ class RestPrTest(unittest.TestCase):
                 ),
                 mock.patch.object(sync, "enable_auto_merge", side_effect=sync.SyncError("GraphQL: no quota")),
             ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123")
+                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
 
         self.assertEqual(result.status, "opened")
         self.assertEqual(result.url, "https://example.test/pull/9")
@@ -327,9 +330,13 @@ class RestPrTest(unittest.TestCase):
             return fake_gh
 
         with mock.patch.object(sync, "gh", side_effect=listing({"merge_method": "squash"})):
-            self.assertIsNone(sync.open_or_update_pr("legacy-forever", "body")[3])
+            self.assertIsNone(
+                sync.open_or_update_pr("legacy-forever", "body", sync.open_sync_prs("legacy-forever")[0])[3]
+            )
         with mock.patch.object(sync, "gh", side_effect=listing(None)):
-            self.assertEqual(sync.open_or_update_pr("legacy-forever", "body")[3], "PR_7")
+            self.assertEqual(
+                sync.open_or_update_pr("legacy-forever", "body", sync.open_sync_prs("legacy-forever")[0])[3], "PR_7"
+            )
 
     def test_an_up_to_date_consumer_closes_the_stale_sync_pr(self):
         calls = []
@@ -351,10 +358,9 @@ class RestPrTest(unittest.TestCase):
                 mock.patch.object(sync, "clone", return_value=root / "repo"),
                 mock.patch.object(sync, "git", side_effect=fake_git),
                 mock.patch.object(sync, "sync_checkout"),
-                mock.patch.object(sync, "staged_changes", return_value=([], [])),
                 mock.patch.object(sync, "gh", side_effect=fake_gh),
             ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123")
+                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
 
         self.assertEqual((result.status, result.detail), ("up to date", "closed #9"))
         self.assertTrue(any("state=closed" in call and "repos/cjber/legacy-forever/pulls/9" in call for call in calls))
@@ -567,143 +573,6 @@ class CheckoutTest(unittest.TestCase):
             self.assertEqual((vendored / "sync.py").stat().st_mode & 0o777, 0o755)
 
 
-class SignedCommitTest(unittest.TestCase):
-    def test_sync_consumer_sends_one_create_commit_on_branch_and_never_pushes(self):
-        api_calls = []
-        run_calls = []
-        diff = "M\tUI/TrackerHost.lua\nD\tUI/Gone.lua\nR100\tCore/Old.lua\tCore/New.lua\n"
-
-        def fake_run(command, cwd=None, check=True):
-            run_calls.append(command)
-            if "rev-parse" in command:
-                return subprocess.CompletedProcess(command, 0, "mainoid\n", "")
-            if "diff" in command:
-                return subprocess.CompletedProcess(command, 0, diff, "")
-            return subprocess.CompletedProcess(command, 0, "", "")
-
-        requests = []
-
-        def fake_api(path, *args, check=True):
-            api_calls.append((path, args, check))
-            if path == "graphql" and "--input" in args:
-                request = json.loads(Path(args[args.index("--input") + 1]).read_text(encoding="utf-8"))
-                requests.append(request)
-                if "createCommitOnBranch" in request["query"]:
-                    made = {"data": {"createCommitOnBranch": {"commit": {"oid": "commitoid"}}}}
-                    return subprocess.CompletedProcess((path, *args), 0, json.dumps(made), "")
-            if path.startswith("repos/cjber/legacy-forever/pulls?"):
-                return subprocess.CompletedProcess((path, *args), 0, "[]", "")
-            if path == "repos/cjber/legacy-forever/pulls":
-                created = {"number": 9, "html_url": "https://example.test/pull/9", "node_id": "PR_9"}
-                return subprocess.CompletedProcess((path, *args), 0, json.dumps(created), "")
-            return subprocess.CompletedProcess((path, *args), 0, "{}", "")
-
-        with tempfile.TemporaryDirectory() as directory:
-            workspace = Path(directory)
-            root = workspace / "legacy-forever"
-            (root / "UI").mkdir(parents=True)
-            (root / "Core").mkdir()
-            (root / "UI" / "TrackerHost.lua").write_bytes(b"shared tracker\n")
-            (root / "Core" / "New.lua").write_bytes(b"new core\n")
-            with (
-                mock.patch.object(sync, "run", side_effect=fake_run),
-                mock.patch.object(sync, "api", side_effect=fake_api),
-            ):
-                result = sync.sync_consumer("legacy-forever", workspace, workspace, "abc123")
-
-        self.assertEqual(result.status, "opened")
-        commits = [request for request in requests if "createCommitOnBranch" in request["query"]]
-        self.assertEqual(len(commits), 1)
-        given = commits[0]["variables"]["input"]
-        self.assertEqual(
-            given["branch"],
-            {"repositoryNameWithOwner": "cjber/legacy-forever", "branchName": sync.SCRATCH_BRANCH},
-        )
-        self.assertEqual(given["expectedHeadOid"], "mainoid")
-        self.assertEqual(given["message"], {"headline": sync.TITLE, "body": "Core commit: abc123"})
-        tracker = base64.b64encode(b"shared tracker\n").decode()
-        new_core = base64.b64encode(b"new core\n").decode()
-        self.assertCountEqual(
-            given["fileChanges"]["additions"],
-            [{"path": "UI/TrackerHost.lua", "contents": tracker}, {"path": "Core/New.lua", "contents": new_core}],
-        )
-        self.assertEqual(given["fileChanges"]["deletions"], [{"path": "UI/Gone.lua"}, {"path": "Core/Old.lua"}])
-        self.assertFalse(any(len(arg) > 4096 for call in api_calls for arg in call[1]), "file contents stay off argv")
-        self.assertFalse(any("push" in " ".join(command) for command in run_calls))
-        self.assertFalse(any("commit" in " ".join(command) for command in run_calls))
-
-    def test_the_sync_branch_only_ever_moves_to_the_new_commit(self):
-        api_calls = []
-
-        def fake_git(root, *args, check=True):
-            if "rev-parse" in args:
-                return subprocess.CompletedProcess(args, 0, "mainoid\n", "")
-            return subprocess.CompletedProcess(args, 0, "", "")
-
-        def fake_api(path, *args, check=True):
-            api_calls.append((path, args, check))
-            if path == "graphql" and "--input" in args:
-                made = {"data": {"createCommitOnBranch": {"commit": {"oid": "commitoid"}}}}
-                return subprocess.CompletedProcess((path, *args), 0, json.dumps(made), "")
-            if path.startswith("repos/cjber/legacy-forever/pulls?"):
-                return subprocess.CompletedProcess((path, *args), 0, "[]", "")
-            if path == "repos/cjber/legacy-forever/pulls":
-                created = {"number": 9, "html_url": "https://example.test/pull/9", "node_id": "PR_9"}
-                return subprocess.CompletedProcess((path, *args), 0, json.dumps(created), "")
-            return subprocess.CompletedProcess((path, *args), 0, "{}", "")
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            with (
-                mock.patch.object(sync, "clone", return_value=root / "repo"),
-                mock.patch.object(sync, "git", side_effect=fake_git),
-                mock.patch.object(sync, "sync_checkout"),
-                mock.patch.object(
-                    sync, "staged_changes", return_value=([{"path": "UI/TrackerHost.lua", "contents": "eA=="}], [])
-                ),
-                mock.patch.object(sync, "api", side_effect=fake_api),
-            ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123")
-
-        self.assertEqual(result.status, "opened")
-        sync_path = f"repos/cjber/legacy-forever/git/refs/heads/{sync.BRANCH}"
-        moves = [call for call in api_calls if call[0] == sync_path and any(arg.startswith("sha=") for arg in call[1])]
-        self.assertEqual(len(moves), 1)
-        self.assertIn("PATCH", moves[0][1])
-        self.assertIn("sha=commitoid", moves[0][1])
-        self.assertFalse(
-            any("sha=mainoid" in call[1] for call in moves),
-            "the sync branch must never point at main",
-        )
-        scratch_path = f"repos/cjber/legacy-forever/git/refs/heads/{sync.SCRATCH_BRANCH}"
-        scratch_deletes = [call for call in api_calls if call[0] == scratch_path and "DELETE" in call[1]]
-        self.assertEqual(len(scratch_deletes), 1)
-        commit_index = next(
-            index for index, call in enumerate(api_calls) if call[0] == "graphql" and "--input" in call[1]
-        )
-        # The commit, then the sync branch moves onto it, then the scratch ref goes: the commit is never unreferenced.
-        self.assertLess(commit_index, api_calls.index(moves[0]))
-        self.assertLess(api_calls.index(moves[0]), api_calls.index(scratch_deletes[0]))
-
-    def test_a_missing_branch_ref_is_created_after_the_patch_fails(self):
-        calls = []
-
-        def fake_api(path, *args, check=True):
-            calls.append((path, args, check))
-            code = 1 if "PATCH" in args else 0
-            return subprocess.CompletedProcess((path, *args), code, "", "")
-
-        with mock.patch.object(sync, "api", side_effect=fake_api):
-            sync.point_branch("legacy-forever", sync.BRANCH, "mainoid")
-
-        self.assertIn("PATCH", calls[0][1])
-        self.assertIn("force=true", calls[0][1])
-        self.assertEqual(calls[1][0], "repos/cjber/legacy-forever/git/refs")
-        self.assertIn("POST", calls[1][1])
-        self.assertIn("ref=refs/heads/forever-core-sync", calls[1][1])
-        self.assertIn("sha=mainoid", calls[1][1])
-
-
 class InPlaceSyncTest(unittest.TestCase):
     """An open sync PR is updated by adding to its head, never by rewriting the branch from `main`."""
 
@@ -714,109 +583,111 @@ class InPlaceSyncTest(unittest.TestCase):
         "auto_merge": {"merge_method": "squash"},
     }
 
-    def run_sync(self, root, api, git_calls, pull=None):
+    def run_sync(self, root, api, git_calls, pull=None, push_error=None, *, listings=None):
         """One consumer sync with the network faked; `pull` is what the sync PR listing returns."""
         with (
             mock.patch.object(sync, "clone", return_value=root / "repo"),
-            mock.patch.object(sync, "open_sync_prs", return_value=[] if pull is None else [pull]),
+            mock.patch.object(sync, "open_sync_prs", return_value=[] if pull is None else [pull], side_effect=listings),
             mock.patch.object(sync, "sync_branch_state", return_value=(False, [])),
-            mock.patch.object(sync, "git", side_effect=git_calls),
+            mock.patch.object(sync, "git", side_effect=git_calls) as git,
             mock.patch.object(sync, "sync_checkout"),
-            mock.patch.object(
-                sync,
-                "staged_changes",
-                return_value=([{"path": "UI/TrackerHost.lua", "contents": "eA=="}], []),
-            ),
+            mock.patch.object(sync.signed_commit, "commit", return_value="commitoid") as commit,
+            mock.patch.object(sync.signed_commit, "push", side_effect=push_error) as push,
             mock.patch.object(sync, "api", side_effect=api),
         ):
-            return sync.sync_consumer("legacy-forever", root, root, "abc123")
+            result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: root / "key")
+        return result, git, commit, push
 
     def test_an_open_sync_pr_is_updated_on_top_of_its_own_head(self):
         calls = []
-        requests = []
 
         def fake_git(root, *args, check=True):
-            if args[:2] == ("rev-parse", "HEAD"):
-                return subprocess.CompletedProcess(args, 0, "mainoid\n", "")
-            if args[:2] == ("rev-parse", "FETCH_HEAD"):
-                return subprocess.CompletedProcess(args, 0, "proid\n", "")
-            if args == ("diff", "--cached", "--name-only", "--no-renames", "-z", "mainoid"):
-                return subprocess.CompletedProcess(
-                    args, 0, "tools/uv.lock\0UI/TrackerHost.lua\0tools/forever-core.txt\0", ""
-                )
-            if args == ("show", "mainoid:tools/forever-core.txt"):
-                return subprocess.CompletedProcess(args, 0, "v1.2.0\n", "")
-            return subprocess.CompletedProcess(args, 0, "", "")
+            responses = {
+                ("rev-parse", "HEAD"): "mainoid\n",
+                ("rev-parse", "FETCH_HEAD"): "proid\n",
+                STAGED_DIFF: "UI/TrackerHost.lua\0",
+                (*STAGED_DIFF, "mainoid"): "tools/uv.lock\0UI/TrackerHost.lua\0tools/forever-core.txt\0",
+                ("show", "mainoid:tools/forever-core.txt"): "v1.2.0\n",
+            }
+            return subprocess.CompletedProcess(args, 0, responses.get(args, ""), "")
 
         def fake_api(path, *args, check=True):
             calls.append((path, args, check))
-            if path == "graphql" and "--input" in args:
-                requests.append(json.loads(Path(args[args.index("--input") + 1]).read_text(encoding="utf-8")))
-                made = {"data": {"createCommitOnBranch": {"commit": {"oid": "commitoid"}}}}
-                return subprocess.CompletedProcess((path, *args), 0, json.dumps(made), "")
             return subprocess.CompletedProcess((path, *args), 0, "{}", "")
 
-        git_calls = []
-
-        def recording_git(root, *args, check=True):
-            git_calls.append(args)
-            return fake_git(root, *args, check=check)
-
         with tempfile.TemporaryDirectory() as directory:
-            pin = Path(directory) / "repo" / sync.PIN_PATH
+            root = Path(directory)
+            pin = root / "repo" / sync.PIN_PATH
             pin.parent.mkdir(parents=True)
             pin.write_text("v1.3.0\n", encoding="utf-8")
-            result = self.run_sync(Path(directory), fake_api, recording_git, self.PULL)
+            result, git, commit, push = self.run_sync(root, fake_api, fake_git, self.PULL)
 
         self.assertEqual((result.status, result.url), ("updated in place", "https://example.test/pull/7"))
-        given = requests[0]["variables"]["input"]
-        self.assertEqual(given["branch"]["branchName"], sync.BRANCH)
-        self.assertEqual(given["expectedHeadOid"], "proid")
-        self.assertEqual([item["path"] for item in given["fileChanges"]["additions"]], ["UI/TrackerHost.lua"])
+        self.assertEqual(result.files, ("UI/TrackerHost.lua",))
+        git.assert_any_call(root / "repo", "fetch", "--depth=1", "origin", f"refs/heads/{sync.BRANCH}", check=False)
+        git.assert_any_call(root / "repo", "checkout", "-B", sync.BRANCH, "proid")
+        git.assert_any_call(root / "repo", "add", "-A")
+        commit.assert_called_once_with(root / "repo", f"{sync.TITLE}\n\nCore commit: abc123\n", root / "key")
+        push.assert_called_once_with(root / "repo", "cjber/legacy-forever", "commitoid", sync.BRANCH, "proid")
         body = next(arg for _, args, _ in calls for arg in args if arg.startswith("body="))
         self.assertIn("- `tools/uv.lock`", body)
         self.assertIn("Moves the ForeverCore pin from v1.2.0 to v1.3.0", body)
         self.assertIn("- `UI/TrackerHost.lua`", body)
-        # The sync ran on the PR's head rather than on main, so the commits already pushed to it are its parents.
-        self.assertIn(("checkout", "-B", sync.BRANCH, "proid"), git_calls)
-        # The branch moves only through the signed commit, never through a ref update that could drop a commit.
-        self.assertFalse(
-            [call for call in calls if call[0].endswith(f"refs/heads/{sync.BRANCH}")],
-            "an open PR's branch is never pointed anywhere by a ref update",
-        )
 
     def test_a_sync_that_cannot_update_the_open_pr_leaves_it_alone_and_says_why(self):
         calls = []
 
         def fake_git(root, *args, check=True):
-            if args[:2] == ("rev-parse", "HEAD"):
-                return subprocess.CompletedProcess(args, 0, "mainoid\n", "")
-            if args[:2] == ("rev-parse", "FETCH_HEAD"):
-                return subprocess.CompletedProcess(args, 0, "proid\n", "")
-            return subprocess.CompletedProcess(args, 0, "", "")
+            responses = {
+                ("rev-parse", "HEAD"): "mainoid\n",
+                ("rev-parse", "FETCH_HEAD"): "proid\n",
+                STAGED_DIFF: "UI/TrackerHost.lua\0",
+            }
+            return subprocess.CompletedProcess(args, 0, responses.get(args, ""), "")
 
         def fake_api(path, *args, check=True):
             calls.append((path, args, check))
-            if path == "graphql":
-                raise sync.SyncError("graphql: Expected branch to point to proid but it did not")
             return subprocess.CompletedProcess((path, *args), 0, "", "")
 
         with tempfile.TemporaryDirectory() as directory:
-            result = self.run_sync(Path(directory), fake_api, fake_git, self.PULL)
+            result, _, _, push = self.run_sync(
+                Path(directory), fake_api, fake_git, self.PULL, sync.signed_commit.LeaseRejected("stale info")
+            )
 
+        push.assert_called_once()
         self.assertEqual(result.status, "left alone")
         self.assertEqual(result.url, "https://example.test/pull/7")
-        self.assertIn("Expected branch to point to proid", result.detail)
-        comments = [call for call in calls if call[0] == "repos/cjber/legacy-forever/issues/7/comments"]
-        self.assertEqual(len(comments), 1, "the PR is told why it was not updated")
-        self.assertTrue(
-            any(arg.startswith("body=") and "left the branch exactly as it is" in arg for arg in comments[0][1])
-        )
-        self.assertFalse(
-            [call for call in calls if call[0].endswith(f"refs/heads/{sync.BRANCH}")],
-            "a failed in-place update never force-moves the branch",
-        )
-        self.assertFalse([call for call in calls if "DELETE" in call[1]])
+        self.assertIn("stale info", result.detail)
+        self.assertEqual([path for path, _, _ in calls], ["repos/cjber/legacy-forever/issues/7/comments"])
+        self.assertTrue(any(arg.startswith("body=") and "stale info" in arg for arg in calls[0][1]))
+
+    def test_a_push_failure_other_than_a_lease_rejection_fails_without_commenting(self):
+        def fake_git(root, *args, check=True):
+            responses = {("rev-parse", "HEAD"): "mainoid", ("rev-parse", "FETCH_HEAD"): "proid", STAGED_DIFF: "file\0"}
+            return subprocess.CompletedProcess(args, 0, responses.get(args, ""), "")
+
+        api = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            result, _, _, _ = self.run_sync(
+                Path(directory), api, fake_git, self.PULL, sync.signed_commit.SignedCommitError("authentication failed")
+            )
+        self.assertEqual((result.status, result.detail), ("failed", "authentication failed"))
+        api.assert_not_called()
+
+    def test_a_pr_closed_before_a_successful_push_is_replaced(self):
+        def fake_git(root, *args, check=True):
+            responses = {("rev-parse", "HEAD"): "mainoid", ("rev-parse", "FETCH_HEAD"): "proid", STAGED_DIFF: "file\0"}
+            return subprocess.CompletedProcess(args, 0, responses.get(args, ""), "")
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(sync, "open_or_update_pr", return_value=(8, "new-url", "opened", None)) as opened,
+        ):
+            result, _, _, push = self.run_sync(Path(directory), mock.Mock(), fake_git, listings=[[self.PULL], []])
+
+        push.assert_called_once()
+        self.assertEqual((result.status, result.url), ("opened", "new-url"))
+        self.assertIsNone(opened.call_args.args[2])
 
     def test_a_sync_pr_holding_other_commits_is_not_closed_when_nothing_changed(self):
         calls = []
@@ -840,10 +711,9 @@ class InPlaceSyncTest(unittest.TestCase):
                 mock.patch.object(sync, "sync_branch_state", return_value=(False, [])),
                 mock.patch.object(sync, "git", side_effect=fake_git),
                 mock.patch.object(sync, "sync_checkout"),
-                mock.patch.object(sync, "staged_changes", return_value=([], [])),
                 mock.patch.object(sync, "api", side_effect=fake_api),
             ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123")
+                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
 
         self.assertEqual(result.status, "up to date")
         self.assertIn("already carries the newest shared files", result.detail)
@@ -864,74 +734,73 @@ class InPlaceSyncTest(unittest.TestCase):
             return subprocess.CompletedProcess((path, *args), 0, "{}", "")
 
         with tempfile.TemporaryDirectory() as directory:
-            result = self.run_sync(Path(directory), fake_api, fake_git, self.PULL)
+            result, _, commit, push = self.run_sync(Path(directory), fake_api, fake_git, self.PULL)
 
         self.assertEqual(result.status, "failed")
         self.assertIn("could not fetch forever-core-sync", result.detail)
-        self.assertFalse(any("--input" in call[1] for call in calls), "nothing is committed over an unread branch")
+        self.assertEqual(calls, [])
+        commit.assert_not_called()
+        push.assert_not_called()
 
-    def run_fresh(self, root, git_calls, listings, commit):
-        """A sync whose open PR goes away mid-run; `listings` are the successive sync PR listings."""
+    def run_fresh(self, root, heads, branch_heads, listings, push_errors):
+        """A sync whose open PR goes away mid-run."""
+
+        def fake_git(root, *args, check=True):
+            if args == ("rev-parse", "HEAD"):
+                return subprocess.CompletedProcess(args, 0, next(heads), "")
+            return subprocess.CompletedProcess(args, 0, "UI/TrackerHost.lua\0" if args == STAGED_DIFF else "", "")
+
         with (
             mock.patch.object(sync, "clone", side_effect=lambda repo, workspace: workspace / repo),
             mock.patch.object(sync, "open_sync_prs", side_effect=listings),
+            mock.patch.object(sync, "fetch_branch", side_effect=branch_heads),
             mock.patch.object(sync, "sync_branch_state", return_value=(False, [])),
-            mock.patch.object(sync, "git", side_effect=git_calls),
+            mock.patch.object(sync, "git", side_effect=fake_git) as git,
             mock.patch.object(sync, "sync_checkout"),
-            mock.patch.object(
-                sync, "staged_changes", return_value=([{"path": "UI/TrackerHost.lua", "contents": "eA=="}], [])
-            ),
-            mock.patch.object(sync, "create_commit", side_effect=commit) as create,
-            mock.patch.object(sync, "point_branch") as point,
-            mock.patch.object(sync, "delete_branch"),
+            mock.patch.object(sync.signed_commit, "commit", return_value="commitoid"),
+            mock.patch.object(sync.signed_commit, "push", side_effect=push_errors) as push,
             mock.patch.object(sync, "left_alone") as alone,
             mock.patch.object(
                 sync, "open_or_update_pr", return_value=(8, "https://example.test/pull/8", "opened", None)
             ) as opened,
         ):
-            result = sync.sync_consumer("legacy-forever", root, root, "abc123")
-        return result, create, point, alone, opened
+            result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: root / "key")
+        return result, git, push, alone, opened
 
     def test_a_pr_whose_branch_is_already_gone_gets_a_fresh_branch_from_main(self):
-        def fake_git(root, *args, check=True):
-            if args[:2] == ("rev-parse", "HEAD"):
-                return subprocess.CompletedProcess(args, 0, "mainoid\n", "")
-            if args[0] == "fetch":
-                return subprocess.CompletedProcess(args, 128, "", "fatal: couldn't find remote ref refs/heads/x")
-            return subprocess.CompletedProcess(args, 0, "", "")
-
         with tempfile.TemporaryDirectory() as directory:
-            result, create, point, alone, opened = self.run_fresh(
-                Path(directory), fake_git, [[self.PULL]], lambda *args: "commitoid"
+            root = Path(directory)
+            result, git, push, alone, opened = self.run_fresh(
+                root, iter(["mainoid"]), [None], [[self.PULL], []], [None]
             )
 
         self.assertEqual((result.status, result.url), ("opened", "https://example.test/pull/8"))
-        self.assertEqual(create.call_args.args[1:3], (sync.SCRATCH_BRANCH, "mainoid"))
-        point.assert_any_call("legacy-forever", sync.BRANCH, "commitoid")
+        git.assert_any_call(root / "legacy-forever", "checkout", "-B", sync.BRANCH, "mainoid")
+        push.assert_called_once_with(root / "legacy-forever", "cjber/legacy-forever", "commitoid", sync.BRANCH, "")
         alone.assert_not_called()
-        self.assertIsNone(opened.call_args.args[2], "the merged PR is not refreshed; a new one is opened")
+        self.assertIsNone(opened.call_args.args[2])
 
-    def test_a_pr_that_merges_before_the_commit_is_synced_again_from_the_new_main(self):
-        heads = iter(["mainoid\n", "newmainoid\n"])
-
-        def fake_git(root, *args, check=True):
-            if args[:2] == ("rev-parse", "HEAD"):
-                return subprocess.CompletedProcess(args, 0, next(heads), "")
-            if args[:2] == ("rev-parse", "FETCH_HEAD"):
-                return subprocess.CompletedProcess(args, 0, "proid\n", "")
-            return subprocess.CompletedProcess(args, 0, "", "")
-
-        def commit(repo, branch, expected, *rest):
-            if branch == sync.BRANCH:
-                raise sync.SyncError("gh api graphql failed: gh: Branch not found")
-            return "commitoid"
-
+    def test_a_pr_that_merges_before_the_push_is_synced_again_from_the_new_main(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result, create, point, alone, opened = self.run_fresh(root, fake_git, [[self.PULL], [], []], commit)
+            result, git, push, alone, opened = self.run_fresh(
+                root,
+                iter(["mainoid", "newmainoid"]),
+                ["proid", None],
+                [[self.PULL], [], [], []],
+                [sync.signed_commit.LeaseRejected("stale info"), None],
+            )
 
         self.assertEqual(result.status, "opened")
-        self.assertEqual(create.call_args.args[1:3], (sync.SCRATCH_BRANCH, "newmainoid"))
+        retry_root = root / "retry" / "legacy-forever"
+        git.assert_any_call(retry_root, "checkout", "-B", sync.BRANCH, "newmainoid")
+        self.assertEqual(
+            push.call_args_list,
+            [
+                mock.call(root / "legacy-forever", "cjber/legacy-forever", "commitoid", sync.BRANCH, "proid"),
+                mock.call(retry_root, "cjber/legacy-forever", "commitoid", sync.BRANCH, ""),
+            ],
+        )
         alone.assert_not_called()
         self.assertIsNone(opened.call_args.args[2])
 
@@ -953,6 +822,8 @@ class StaleBranchTest(unittest.TestCase):
 
         def fake_git(root, *args, check=True):
             git_calls.append(args)
+            if args == STAGED_DIFF:
+                return subprocess.CompletedProcess(args, 0, "CHANGELOG.md\0", "")
             if args[:2] == ("rev-parse", "HEAD"):
                 return subprocess.CompletedProcess(args, 0, "mainoid\n", "")
             if args[:2] == ("rev-parse", "FETCH_HEAD"):
@@ -970,19 +841,15 @@ class StaleBranchTest(unittest.TestCase):
             mock.patch.object(sync, "git", side_effect=fake_git),
             mock.patch.object(sync, "api", side_effect=fake_api),
             mock.patch.object(sync, "sync_checkout"),
-            mock.patch.object(
-                sync, "staged_changes", return_value=([{"path": "CHANGELOG.md", "contents": "eA=="}], [])
-            ),
-            mock.patch.object(sync, "create_commit", return_value="commitoid") as create,
-            mock.patch.object(sync, "point_branch") as point,
-            mock.patch.object(sync, "delete_branch"),
+            mock.patch.object(sync.signed_commit, "commit", return_value="commitoid") as create,
+            mock.patch.object(sync.signed_commit, "push") as push,
             mock.patch.object(sync, "left_alone", return_value=sync.Result("legacy-forever", "left alone")) as alone,
             mock.patch.object(
                 sync, "open_or_update_pr", return_value=(7, "https://example.test/pull/7", "updated", None)
             ) as opened,
         ):
-            result = sync.sync_consumer("legacy-forever", root, root, "abc123")
-        return result, git_calls, create, point, alone, opened
+            result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
+        return result, git_calls, create, push, alone, opened
 
     def test_a_sync_only_branch_behind_main_is_rebuilt_from_main(self):
         # skillup-forever#849: main released 1.14.2 on its own while the branch held a marked 1.14.2. Synced on the
@@ -990,14 +857,16 @@ class StaleBranchTest(unittest.TestCase):
         # run. Built from main, the changelog decision sees main's own entries.
         compare = self.compared(11, sync.TITLE, sync.TITLE)
         with tempfile.TemporaryDirectory() as directory:
-            result, git_calls, create, point, alone, opened = self.run_sync(Path(directory), compare)
+            result, git_calls, create, push, alone, opened = self.run_sync(Path(directory), compare)
 
         alone.assert_not_called()
         self.assertEqual(result.status, "rebuilt from main")
         self.assertIn(("checkout", "-B", sync.BRANCH, "mainoid"), git_calls)
         self.assertNotIn(("checkout", "-B", sync.BRANCH, "proid"), git_calls)
-        self.assertEqual(create.call_args.args[1:3], (sync.SCRATCH_BRANCH, "mainoid"))
-        point.assert_any_call("legacy-forever", sync.BRANCH, "commitoid")
+        create.assert_called_once()
+        push.assert_called_once_with(
+            Path(directory) / "repo", "cjber/legacy-forever", "commitoid", sync.BRANCH, "proid"
+        )
         self.assertIs(opened.call_args.args[2], self.PULL, "the open PR is refreshed, not replaced")
 
     def test_a_pr_with_pushed_commits_is_held_whether_or_not_main_moved(self):
@@ -1006,12 +875,12 @@ class StaleBranchTest(unittest.TestCase):
         for behind in (0, 2):
             compare = self.compared(behind, sync.TITLE, "fix(require): pass the slash words", sync.TITLE)
             with self.subTest(behind=behind), tempfile.TemporaryDirectory() as directory:
-                result, git_calls, create, point, alone, opened = self.run_sync(Path(directory), compare)
+                result, git_calls, create, push, alone, opened = self.run_sync(Path(directory), compare)
 
                 self.assertEqual((result.status, result.url), ("held", "https://example.test/pull/7"))
                 self.assertIn("0000001 fix(require): pass the slash words", result.detail)
                 create.assert_not_called()
-                point.assert_not_called()
+                push.assert_not_called()
                 alone.assert_not_called()
                 opened.assert_not_called()
                 self.assertFalse([call for call in git_calls if call[0] == "checkout"])
@@ -1019,12 +888,14 @@ class StaleBranchTest(unittest.TestCase):
     def test_a_sync_only_branch_containing_main_is_updated_in_place(self):
         compare = self.compared(0, sync.TITLE, sync.TITLE)
         with tempfile.TemporaryDirectory() as directory:
-            result, git_calls, create, point, alone, opened = self.run_sync(Path(directory), compare)
+            result, git_calls, create, push, alone, opened = self.run_sync(Path(directory), compare)
 
         self.assertEqual(result.status, "updated in place")
         self.assertIn(("checkout", "-B", sync.BRANCH, "proid"), git_calls)
-        self.assertEqual(create.call_args.args[1:3], (sync.BRANCH, "proid"))
-        point.assert_not_called()
+        create.assert_called_once()
+        push.assert_called_once_with(
+            Path(directory) / "repo", "cjber/legacy-forever", "commitoid", sync.BRANCH, "proid"
+        )
 
     def test_commits_the_compare_leaves_out_count_as_foreign(self):
         compare = self.compared(1, sync.TITLE)
@@ -1130,7 +1001,7 @@ class ToolingTest(unittest.TestCase):
                 mock.patch.object(sync, "sync_branch_state", return_value=(False, [])),
                 mock.patch.object(sync, "api") as api,
             ):
-                result = sync.sync_consumer(consumer.name, core, root, latest)
+                result = sync.sync_consumer(consumer.name, core, root, latest, get_key=lambda: Path("key"))
             self.assertEqual(result.status, "up to date")
             self.assertEqual(sync.git(consumer, "rev-parse", "HEAD").stdout.strip(), pull_head)
             self.assertEqual(manifest.read_bytes(), updated)
@@ -1274,16 +1145,16 @@ class PinTest(unittest.TestCase):
             with (
                 mock.patch.object(sync, "clone", return_value=root / "repo"),
                 mock.patch.object(sync, "open_sync_prs", return_value=[]),
-                mock.patch.object(sync, "git"),
-                mock.patch.object(sync, "sync_checkout", return_value="v1.3.2"),
                 mock.patch.object(
-                    sync, "staged_changes", return_value=([{"path": "tools/forever-core.txt", "contents": "eA=="}], [])
+                    sync, "git", return_value=subprocess.CompletedProcess([], 0, f"{sync.PIN_PATH}\0", "")
                 ),
-                mock.patch.object(sync, "point_branch"),
-                mock.patch.object(sync, "create_commit"),
+                mock.patch.object(sync, "fetch_branch", return_value=None),
+                mock.patch.object(sync, "sync_checkout", return_value="v1.3.2"),
+                mock.patch.object(sync.signed_commit, "push"),
+                mock.patch.object(sync.signed_commit, "commit"),
                 mock.patch.object(sync, "open_or_update_pr", side_effect=fake_open),
             ):
-                sync.sync_consumer("legacy-forever", root, root, "abc123", "v1.4.0")
+                sync.sync_consumer("legacy-forever", root, root, "abc123", "v1.4.0", get_key=lambda: Path("key"))
 
         self.assertEqual(len(bodies), 1)
         self.assertIn(
@@ -1894,6 +1765,45 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(sync.main(), 0)
         self.assertIn("CONSUMER_SYNC_TOKEN is not set", out.getvalue())
 
+    def test_the_key_is_loaded_only_when_needed_and_reused(self):
+        for needs_commit in (False, True):
+            paths = []
+
+            def sync_all(get_key, needs_commit=needs_commit, paths=paths):
+                self.assertNotIn("SYNC_SIGNING_KEY", os.environ)
+                if needs_commit:
+                    path = get_key()
+                    self.assertEqual(path.read_text(), "test key\n")
+                    self.assertEqual(get_key(), path)
+                    paths.append(path)
+                return 0
+
+            with (
+                self.subTest(needs_commit=needs_commit),
+                mock.patch.dict(
+                    os.environ, {"GH_TOKEN": "test", "SYNC_SIGNING_KEY": "test key" if needs_commit else ""}
+                ),
+                mock.patch.object(sync, "sync_all", side_effect=sync_all),
+            ):
+                self.assertEqual(sync.main(), 0)
+            if needs_commit:
+                self.assertFalse(paths[0].exists())
+
+    def test_private_clone_and_all_remote_reads_use_the_github_header(self):
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "test"}),
+            mock.patch.object(sync, "run") as run,
+        ):
+            root = sync.clone("kiln-forever", Path("workspace"))
+            sync.git(root, "fetch", "--depth=1", "origin", "refs/heads/forever-core-sync")
+            sync.git(root, "ls-remote", "--tags", "origin")
+        self.assertIn("https://github.com/cjber/kiln-forever.git", run.call_args_list[0].args[0])
+        for call in run.call_args_list:
+            env = call.kwargs["env"]
+            index = int(env["GIT_CONFIG_COUNT"]) - 1
+            self.assertEqual(env[f"GIT_CONFIG_KEY_{index}"], "http.https://github.com/.extraheader")
+            self.assertTrue(env[f"GIT_CONFIG_VALUE_{index}"].startswith("Authorization: Basic "))
+
 
 class VisualProofHintTest(unittest.TestCase):
     """A sync PR that changes runtime files prints the note naming the head a proof is needed for."""
@@ -1934,6 +1844,8 @@ class VisualProofHintTest(unittest.TestCase):
         (clone / "tools/forever-core.txt").write_text("v1.4.0\n")
 
         def fake_git(_root, *args, check=True):
+            if args == STAGED_DIFF:
+                return subprocess.CompletedProcess(args, 0, f"{sync.PIN_PATH}\0", "")
             if "rev-parse" in args:
                 return subprocess.CompletedProcess(args, 0, "a" * 40 + "\n", "")
             return subprocess.CompletedProcess(args, 0, "", "")
@@ -1941,22 +1853,18 @@ class VisualProofHintTest(unittest.TestCase):
         out = io.StringIO()
         with (
             mock.patch.object(sync, "clone", return_value=clone),
+            mock.patch.object(sync, "fetch_branch", return_value=None),
             mock.patch.object(sync, "open_sync_prs", return_value=[]),
             mock.patch.object(sync, "git", side_effect=fake_git),
             mock.patch.object(sync, "sync_checkout"),
-            mock.patch.object(
-                sync,
-                "staged_changes",
-                return_value=([{"path": "tools/forever-core.txt", "contents": "eA=="}], []),
-            ),
-            mock.patch.object(sync, "point_branch"),
-            mock.patch.object(sync, "create_commit", return_value="f" * 40),
+            mock.patch.object(sync.signed_commit, "push"),
+            mock.patch.object(sync.signed_commit, "commit", return_value="f" * 40),
             mock.patch.object(
                 sync, "open_or_update_pr", return_value=(9, "https://example.test/pull/9", "opened", None)
             ),
             contextlib.redirect_stdout(out),
         ):
-            result = sync.sync_consumer("legacy-forever", self.root, self.root, "a" * 40)
+            result = sync.sync_consumer("legacy-forever", self.root, self.root, "a" * 40, get_key=lambda: Path("key"))
         self.assertEqual(result.status, "opened")
         self.assertIn("f" * 40, out.getvalue())
 

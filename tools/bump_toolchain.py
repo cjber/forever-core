@@ -27,7 +27,6 @@ always a minor change.
 """
 
 import argparse
-import base64
 import copy
 import hashlib
 import json
@@ -35,13 +34,13 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
+import signed_commit
 from dependabot_merge import LABEL as MAJOR_LABEL
 from dependabot_merge import LABEL_COLOR as MAJOR_COLOR
 from dependabot_merge import LABEL_DESCRIPTION as MAJOR_DESCRIPTION
@@ -50,7 +49,6 @@ MANIFEST = Path(__file__).resolve().parent / "toolchain.json"
 COOLDOWN_DAYS = 1
 TITLE = "chore(deps): bump the tool pins"
 BRANCH = "toolchain-bump"
-SCRATCH = "toolchain-bump-src"
 LABEL = "dependencies"
 MANIFEST_NAME = "tools/toolchain.json"
 SECTIONS = ("runtimes", "tools")
@@ -286,70 +284,6 @@ def repository() -> str:
     return os.environ.get("GITHUB_REPOSITORY", "cjber/forever-core")
 
 
-def staged_changes() -> tuple[list[dict], list[dict]]:
-    """The additions and deletions git has staged, as the GraphQL mutation wants them."""
-    git("add", "-A")
-    additions, deletions = [], []
-    for line in git("diff", "--cached", "--name-status").splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        status, path = parts[0], parts[1]
-        if status.startswith(("R", "C")) and len(parts) >= 3:
-            if status.startswith("R"):
-                deletions.append({"path": path})
-            path = parts[2]
-        elif status.startswith("D"):
-            deletions.append({"path": path})
-            continue
-        contents = base64.b64encode(Path(path).read_bytes()).decode("ascii")
-        additions.append({"path": path, "contents": contents})
-    return additions, deletions
-
-
-CREATE_COMMIT = """
-mutation($input: CreateCommitOnBranchInput!) {
-  createCommitOnBranch(input: $input) {
-    commit { oid }
-  }
-}
-"""
-
-
-def create_commit(branch: str, base: str, additions: list[dict], deletions: list[dict], message: str) -> str:
-    """Create the commit through GraphQL, so GitHub signs it and the repository's required_signatures accepts it."""
-    request = {
-        "query": CREATE_COMMIT,
-        "variables": {
-            "input": {
-                "branch": {"repositoryNameWithOwner": repository(), "branchName": branch},
-                "expectedHeadOid": base,
-                "message": {"headline": TITLE, "body": message},
-                "fileChanges": {"additions": additions, "deletions": deletions},
-            }
-        },
-    }
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as handle:
-        json.dump(request, handle)
-        body = handle.name
-    try:
-        result = api("graphql", "--input", body)
-    finally:
-        Path(body).unlink(missing_ok=True)
-    try:
-        return json.loads(result.stdout)["data"]["createCommitOnBranch"]["commit"]["oid"]
-    except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise SystemExit(f"createCommitOnBranch returned no commit: {error}") from error
-
-
-def point_branch(branch: str, oid: str) -> None:
-    """Point `branch` at `oid`, force-moving an existing ref and creating it when it does not exist yet."""
-    ref = f"repos/{repository()}/git/refs/heads/{branch}"
-    if api(ref, "--method", "PATCH", "-f", f"sha={oid}", "-F", "force=true", check=False).returncode == 0:
-        return
-    api(f"repos/{repository()}/git/refs", "--method", "POST", "-f", f"ref=refs/heads/{branch}", "-f", f"sha={oid}")
-
-
 def pull_requests() -> list[dict]:
     owner = repository().split("/")[0]
     return json.loads(api(f"repos/{repository()}/pulls?head={owner}:{BRANCH}&state=open").stdout)
@@ -418,23 +352,36 @@ def head_manifest() -> dict:
         return {}
 
 
-def open_pr() -> int:
-    """Commit the staged tools/toolchain.json through the API, then open or update the bump PR.
+def open_pr(key: str) -> int:
+    """Sign the staged updates locally, then push and open or update the bump PR.
 
     Auto-merge is armed only when no staged pin crosses a major version; a pull request that carries one gets the
     `major` label and waits for review.
     """
-    additions, deletions = staged_changes()
-    if not additions and not deletions:
+    git("add", "-A")
+    changed = git("diff", "--cached", "--name-only", "-z")
+    if not changed:
         print(f"Nothing to publish: {MANIFEST_NAME} is current.")
         return 0
+    if not os.environ.get("GH_TOKEN"):
+        raise signed_commit.SignedCommitError("CONSUMER_SYNC_TOKEN is not set (GH_TOKEN).")
+    return publish_changes(key)
+
+
+def publish_changes(key: str) -> int:
     lines, majors = changes(head_manifest(), json.loads(Path(MANIFEST_NAME).read_text(encoding="utf-8")))
-    files = [entry["path"] for entry in additions]
-    base = git("rev-parse", "HEAD").strip()
-    message = "\n".join(lines) + "\n" if lines else "Updates " + ", ".join(files) + "\n"
-    point_branch(SCRATCH, base)
-    commit = create_commit(SCRATCH, base, additions, deletions, message)
-    point_branch(BRANCH, commit)
+    files = list(filter(None, git("diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z").split("\0")))
+    root = Path.cwd()
+    repo = repository()
+    message = "\n".join(lines) if lines else "Updates " + ", ".join(files)
+    with signed_commit.signing_key(key) as key_path:
+        oid = signed_commit.commit(root, f"{TITLE}\n\n{message}\n", key_path)
+    expected = signed_commit.remote_head(root, repo, BRANCH)
+    try:
+        signed_commit.push(root, repo, oid, BRANCH, expected)
+    except signed_commit.LeaseRejected:
+        expected = signed_commit.remote_head(root, repo, BRANCH)
+        signed_commit.push(root, repo, oid, BRANCH, expected)
     decision = (
         [
             "A major version moved in this run, so it waits for review and auto-merge is not armed:",
@@ -479,6 +426,7 @@ def open_pr() -> int:
 
 
 def main(argv: list[str] | None = None, net: Net | None = None, now: datetime | None = None) -> int:
+    key = os.environ.pop("SYNC_SIGNING_KEY", "")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
     parser.add_argument("--dry-run", action="store_true", help="print the planned changes and write nothing")
@@ -493,7 +441,11 @@ def main(argv: list[str] | None = None, net: Net | None = None, now: datetime | 
     arguments = parser.parse_args(argv)
 
     if arguments.publish:
-        return open_pr()
+        try:
+            return open_pr(key)
+        except (signed_commit.SignedCommitError, OSError) as error:
+            print(f"::error::{error}")
+            return 1
     manifest = json.loads(arguments.manifest.read_text(encoding="utf-8"))
     updates = plan(manifest, net or Net(), now or datetime.now(timezone.utc), arguments.cooldown)
     moved = copy.deepcopy(manifest)

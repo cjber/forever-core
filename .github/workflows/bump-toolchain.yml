@@ -33,4 +33,5 @@ jobs:
       - name: Open or update the bump pull request
         env:
           GH_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
+          SYNC_SIGNING_KEY: ${{ secrets.CONSUMER_SYNC_SIGNING_KEY }}
         run: python3 tools/bump_toolchain.py --publish

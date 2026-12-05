@@ -170,8 +170,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   any other update, but `--publish` arms auto-merge only when no pin crosses a major version; otherwise the PR waits
   for review with the `major` label and auto-merge taken back. A branch head move (LuaJIT, the Ketho annotations) is
   always minor.
-  `--dry-run` prints the plan and writes nothing; `--publish` commits the staged `tools/toolchain.json` through
-  GitHub's signed-commit API and opens or refreshes the `toolchain-bump` PR with the `dependencies` label.
+  `--dry-run` prints the plan and writes nothing; `--publish` signs the staged updates locally, pushes them with a branch lease,
+  and opens or refreshes the `toolchain-bump` PR with the `dependencies` label.
   `tools/test_bump_toolchain.py` runs it over recorded upstream JSON, with no network.
 - `.github/actions/toolchain`: the one composite action that installs a tool pin, reading the calling repository's
   `tools/toolchain.json` through its `manifest` input, which defaults to that file and resolves against the workspace,
@@ -214,14 +214,17 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   core and its latest released tag bundles a core different from the pin, adds a marked `changes/forever-core-sync.md`
   fragment when pending fragments exist. With none, it adds a marked release entry above the newest release;
   for a consumer still carrying notes under `## [Unreleased]`, the shared bullet joins those notes instead.
-  A marked entry whose tag is already released gets a new entry above it. The run creates the signed commit through the GraphQL
-  `createCommitOnBranch` mutation and opens or updates an auto-merging PR in each consumer. An open sync PR is updated
-  in place: the sync runs on that PR's own head, so a commit pushed to it (a recorded visual proof, say) stays on the
-  branch, and a PR the sync cannot update that way is left untouched with a comment saying why. It needs the
-  `CONSUMER_SYNC_TOKEN` secret; without it the job prints a notice and stays green. A sync PR that changes runtime
+  A marked entry whose tag is already released gets a new entry above it. The run signs a local commit and pushes it with a
+  lease on the observed branch head before opening or updating an auto-merging PR. It appends to an open sync-only PR
+  that contains main and rebuilds a sync-only branch from main when it falls behind. A PR with other commits, such as
+  a recorded visual proof, is held. Without `CONSUMER_SYNC_TOKEN` the job prints a notice and stays green.
+  Publishing a commit requires `CONSUMER_SYNC_SIGNING_KEY`. A sync PR that changes runtime
   files or moves the pin cannot record the visual proof itself, so the run prints a note naming that PR's head; the
   release session records the proof and commits `.visual-proof.json`.
   `tools/test_sync_consumer_prs.py` is its spec.
+- `tools/signed_commit.py`: core-only helper for both publishers. It sets the author and committer to
+  `cjber <cjberragan@gmail.com>`, signs with a temporary SSH key file, and authenticates Git HTTPS requests
+  with the token in an environment-backed header.
 - `tools/release_consumers.py`: the automatic consumer release behind `.github/workflows/release-consumers.yml`, on a
   20-minute schedule. For each consumer it reads main's head, that commit's `CHANGELOG.md`, and its `changes/`
   directory; pending fragments skip dispatch because their own release ships them. When the newest
