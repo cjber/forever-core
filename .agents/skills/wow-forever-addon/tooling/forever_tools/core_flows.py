@@ -2,10 +2,13 @@
 
 `## Core flows` holds one bullet per flow; each bullet ends in one backticked path to an existing
 `tests/sim/<name>_scenario.lua`, the forever_sim scenario that walks the flow through the player's normal entry
-point. The check fails when the section is missing or empty, or a bullet names no path, more than one, a path
-outside `tests/sim/*_scenario.lua`, or a file that does not exist.
+point. The list ends at the first line that is neither a bullet, its indented continuation nor blank. The check fails
+when the section is missing or holds fewer than 3 or more than 8 flows, or a bullet does not end in exactly one
+backticked path, names a path outside `tests/sim/*_scenario.lua`, or names a file that does not exist or resolves
+outside the addon.
 
     python3 -m tools.forever_tools.core_flows
+    python3 -m tools.forever_tools.core_flows --root . --addon addon/KilnForever   # AGENTS.md here, tests/sim there
 """
 
 import argparse
@@ -15,6 +18,7 @@ from pathlib import Path
 SECTION = "## Core flows"
 SCENARIO = re.compile(r"tests/sim/[A-Za-z0-9_.-]+_scenario\.lua")
 BACKTICKED = re.compile(r"`([^`]*)`")
+MIN_FLOWS, MAX_FLOWS = 3, 8
 
 
 def bullets(text: str) -> list[str] | None:
@@ -26,54 +30,62 @@ def bullets(text: str) -> list[str] | None:
         return None
     found: list[str] = []
     for line in lines[start:]:
-        if line.startswith("## "):
-            break
         if line.startswith("- "):
             found.append(line[2:].strip())
-        elif found and line.strip():
+        elif not line.strip():
+            continue
+        elif found and line[0] in " \t":
             found[-1] += " " + line.strip()
-        elif found and not line.strip():
-            found.append("")
-    return [bullet for bullet in found if bullet]
+        elif found or line.startswith("#"):
+            break
+    return found
 
 
-def check(root: Path) -> list[str]:
+def check(root: Path, addon: Path | None = None) -> list[str]:
+    """Problems with `root`'s AGENTS.md; the scenarios are looked up under `addon` (default `root`)."""
+    addon = (addon or root).resolve()
     path = root / "AGENTS.md"
     if not path.is_file():
         return ["AGENTS.md: missing, so there is no `## Core flows` section (WFA-41)"]
     flows = bullets(path.read_text(encoding="utf-8"))
     if flows is None:
         return [f"AGENTS.md: no `{SECTION}` section (WFA-41)"]
-    if not flows:
-        return [f"AGENTS.md: `{SECTION}` lists no flow (WFA-41)"]
+    if not MIN_FLOWS <= len(flows) <= MAX_FLOWS:
+        return [f"AGENTS.md: `{SECTION}` lists {len(flows)} flows; WFA-41 asks for {MIN_FLOWS} to {MAX_FLOWS}"]
     problems = []
     for flow in flows:
         paths = BACKTICKED.findall(flow)
         label = flow[:60]
-        if len(paths) != 1:
-            problems.append(f"AGENTS.md core flow {label!r}: name exactly one scenario path, found {len(paths)}")
+        if len(paths) != 1 or not flow.endswith(f"`{paths[0]}`"):
+            problems.append(f"AGENTS.md core flow {label!r}: end the bullet with exactly one backticked scenario path")
         elif not SCENARIO.fullmatch(paths[0]):
             problems.append(f"AGENTS.md core flow {label!r}: {paths[0]!r} is not a tests/sim/*_scenario.lua path")
-        elif not (root / paths[0]).is_file():
-            problems.append(f"AGENTS.md core flow {label!r}: {paths[0]} does not exist")
+        else:
+            scenario = (addon / paths[0]).resolve()
+            if not scenario.is_relative_to(addon):
+                problems.append(f"AGENTS.md core flow {label!r}: {paths[0]} resolves outside the addon")
+            elif not scenario.is_file():
+                problems.append(f"AGENTS.md core flow {label!r}: {paths[0]} does not exist")
     return problems
 
 
-def run(root: Path) -> int:
+def run(root: Path, addon: Path | None = None) -> int:
     root = root.resolve()
-    problems = check(root)
+    problems = check(root, addon)
     for problem in problems:
         print(problem)
     if not problems:
         count = len(bullets((root / "AGENTS.md").read_text(encoding="utf-8")) or [])
-        print(f"Core flows check: {count} flow{'s' if count != 1 else ''}, each with its scenario")
+        print(f"Core flows check: {count} flows, each with its scenario")
     return int(bool(problems))
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path.cwd())
-    return run(parser.parse_args(argv).root)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="the folder holding AGENTS.md (default: here)")
+    parser.add_argument("--addon", type=Path, help="the folder holding tests/sim (default: the root)")
+    options = parser.parse_args(argv)
+    return run(options.root, options.addon)
 
 
 if __name__ == "__main__":

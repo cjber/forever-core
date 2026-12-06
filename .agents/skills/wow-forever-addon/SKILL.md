@@ -211,7 +211,8 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   scenario starts at the player's normal entry point (the click, key, slash command or window they use) and asserts
   the player's result, so a fix that changes the flow goes red before it ships. A scenario may back several flows.
   `forever_tools.core_flows`, run by the `assets` step every addon already has, fails a missing or empty section and
-  a path that is not an existing scenario. A change keeps every core-flow scenario green; a change to how a core
+  a path that is not an existing scenario inside the addon; a repo whose addon sits in a subfolder runs
+  `python3 -m tools.forever_tools.core_flows --root . --addon <folder>` itself. A change keeps every core-flow scenario green; a change to how a core
   flow behaves ships as a CurseForge beta first (WFA-16).
 - **WFA-35** New UI work adds a scenario to `tests/sim/`, the [forever_sim](tooling/forever_sim/README.md) suite (real
   Blizzard UI under LuaJIT, vendored as `tools/forever_sim/` the same way as `forever_tools`). The scenario walks
