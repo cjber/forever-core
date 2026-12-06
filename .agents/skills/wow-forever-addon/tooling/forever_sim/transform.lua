@@ -922,50 +922,41 @@ function Emitter:assign(statement)
 		self:expressionList(exprs)
 		return
 	end
-	-- Evaluate target tables and keys before the RHS, then write using the captured operands.
-	-- Function parameters use the helper's local slots, leaving the enclosing function's LuaJIT limit intact.
-	self:raw("do (function(")
-	local params = {}
-	local indexed = {}
+	-- Keep the Name writes in the caller. Print their spelling without advancing the line, since an
+	-- earlier field operand can still need that source line when it is printed in the helper call.
+	local layout = {}
+	local hasName = false
 	for i, target in ipairs(targets) do
 		if target.tag == "Index" then
-			indexed[#indexed + 1] = target
-			params[#params + 1] = "__fsi_o" .. i
-			params[#params + 1] = "__fsi_k" .. i
+			layout[i] = "I"
+		else
+			layout[i] = "N"
+			if hasName then
+				self:raw(",")
+			end
+			self:raw(target.token.text)
+			hasName = true
 		end
 	end
-	for i = 1, #targets do
-		params[#params + 1] = "__fsi_t" .. i
+	if hasName then
+		self:raw("=")
 	end
-	self:raw(table.concat(params, ","))
-	self:raw(")")
+	self:raw("__fsi_massign(" .. quoted(table.concat(layout)) .. ",")
 	for i, target in ipairs(targets) do
-		if i > 1 then
-			self:raw(";")
+		if layout[i] == "I" then
+			self:expression(target.obj)
+			self:raw(",")
+			if target.keyTok then
+				self:at(target.keyTok.line)
+				self:raw(quoted(target.keyTok.text))
+			else
+				self:expression(target.key)
+			end
+			self:raw(",")
 		end
-		local value = "__fsi_t" .. i
-		if target.tag == "Index" then
-			self:raw("__fsi_set(__fsi_o" .. i .. ", __fsi_k" .. i .. ", " .. value .. ")")
-		else
-			self:token(target.token)
-			self:raw("=")
-			self:raw(value)
-		end
-	end
-	self:raw("end)(")
-	for _, target in ipairs(indexed) do
-		self:expression(target.obj)
-		self:raw(",")
-		if target.keyTok then
-			self:at(target.keyTok.line)
-			self:raw(quoted(target.keyTok.text))
-		else
-			self:expression(target.key)
-		end
-		self:raw(",")
 	end
 	self:expressionList(exprs)
-	self:raw(") end")
+	self:raw(")")
 end
 
 ---------------------------------------------------------------------------
