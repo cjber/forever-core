@@ -310,3 +310,14 @@ class FragmentsTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             changelog.main(root, ["--check"])
         self.assertEqual(output.getvalue(), "CHANGELOG.md documents 1.0.0\n")
+
+
+class BetaTagNotesTest(unittest.TestCase):
+    """A CurseForge beta tag `vX.Y.Z-beta.N` publishes the X.Y.Z entry as its notes."""
+
+    def test_a_beta_tag_names_its_release_entry(self):
+        self.assertEqual(changelog.notes_version("v1.2.3-beta.2"), "1.2.3")
+        self.assertEqual(changelog.notes_version("v1.2.3"), "1.2.3")
+        self.assertEqual(changelog.notes_version("1.2.3"), "1.2.3")
+        text = "## [1.2.3] - 2026-12-01\n\n### Fixed\n\n- A fix.\n"
+        self.assertEqual(changelog.section(text, changelog.notes_version("v1.2.3-beta.1")), "### Fixed\n\n- A fix.")

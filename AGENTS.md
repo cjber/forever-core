@@ -57,6 +57,19 @@ no `OptionalDeps`. Skills for the suite (`wow-forever-addon`, `wow-addon-publish
 `wow-mock-screenshots`, `wow-visual-audit`, `foreverauras`) live in
 `.agents/skills`; each addon pins them here.
 
+## Core flows
+
+The flows players rely on, each walked by a scenario that must stay green (WFA-41). A change to
+how one behaves ships as a CurseForge beta first.
+
+- The suite's column sits under the game's quest tracker, follows it as quests change, and moves left when there is no room: `tests/sim/placement850_scenario.lua`
+- The player can always-stay-under the tracker, and the column keeps its place: `tests/sim/stayunder1050_scenario.lua`
+- A section's "Hide this section" switch hides it whether it is open or collapsed: `tests/sim/section_hide884_scenario.lua`
+- Addon tabs appear on the Professions window and switch with the profession without moving the window: `tests/sim/profession_tabs_scenario.lua`
+- Every Forever addon's settings open from the one settings panel: `tests/sim/settings_sections_scenario.lua`
+- The report and issue window opens and fits its text in every language: `tests/sim/issue_window_scenario.lua`
+- An outdated standalone core shows its update notice once: `tests/sim/outdated_notice_scenario.lua`
+
 ## Standards
 
 - `repo-standards`: the RS-* requirements every cjber and agent-labs-dev repo meets; its `audit.py` checks this repo.

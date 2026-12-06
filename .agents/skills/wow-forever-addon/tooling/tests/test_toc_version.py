@@ -28,6 +28,8 @@ class TocVersionTest(unittest.TestCase):
         self.assertEqual(toc_version.bare("v1.43.1\n"), "1.43.1")
         self.assertEqual(toc_version.bare("v1.2.3-4-gabc1234"), "1.2.3-4-gabc1234")
         self.assertEqual(toc_version.bare("1.2.3"), "1.2.3")
+        # A beta tag keeps its suffix, so the beta's TOC never reads as the full release it previews.
+        self.assertEqual(toc_version.bare("v1.2.3-beta.1"), "1.2.3-beta.1")
         self.assertEqual(toc_version.bare("abc1234"), "abc1234")
         self.assertEqual(toc_version.bare("vanilla"), "vanilla")
 

@@ -203,6 +203,17 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
     execution and reports the field, the writer and the reader at the refused call. WFA-35's scenario runs it
     with the gamepad interface off and on over every panel, and `tests/sim/taint_gate_spec.lua` proves the
     known-bad shapes fail. There is no `taint-ok` exception.
+  - A taint fix guards only the protected call and leaves the flow players use unchanged: the same click, the same
+    result, the same number of steps. When that is impossible, the existing behaviour stays the default and the
+    change sits behind an option, never a redesign of the flow (WFA-41).
+- **WFA-41** Core flows. Each addon's `AGENTS.md` has a `## Core flows` section: 3 to 8 bullets, each a flow players
+  rely on, in player terms, ending in one backticked path to the `tests/sim/*_scenario.lua` that walks it. The
+  scenario starts at the player's normal entry point (the click, key, slash command or window they use) and asserts
+  the player's result, so a fix that changes the flow goes red before it ships. A scenario may back several flows.
+  `forever_tools.core_flows`, run by the `assets` step every addon already has, fails a missing or empty section and
+  a path that is not an existing scenario inside the addon; a repo whose addon sits in a subfolder runs
+  `python3 -m tools.forever_tools.core_flows --root . --addon <folder>` itself. A change keeps every core-flow scenario green; a change to how a core
+  flow behaves ships as a CurseForge beta first (WFA-16).
 - **WFA-35** New UI work adds a scenario to `tests/sim/`, the [forever_sim](tooling/forever_sim/README.md) suite (real
   Blizzard UI under LuaJIT, vendored as `tools/forever_sim/` the same way as `forever_tools`). The scenario walks
   the player's way to the feature and adds the states that have broken before: combat, a secret tooltip, the
@@ -270,6 +281,11 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   `.visual-proof.json` for that exact build (its screenshots uploaded to a secret gist), committed with the change.
   The required `visual-proof` check then passes without an admin merge, and `release_check.py` accepts the proof in
   place of a `headless-smoke` status for any commit whose runtime it still matches.
+  - A release that changes how a core flow behaves (WFA-41) ships first as a CurseForge beta: tag `vX.Y.Z-beta.N`,
+    which the packager files as a CurseForge beta and a GitHub prerelease and which publishes the `X.Y.Z` changelog
+    entry. Once it has been out 48 hours without a regression report, tag `vX.Y.Z` on the same commit as the full
+    release. When two or more players report the same regression after a release, the next release restores the
+    previous behaviour at once (a revert and a patch release); the proper fix follows separately.
 - **WFA-39** A ForeverCore release keeps every consumer release already on the stores working, including one
   pinned to an older core: players and the CurseForge app update core on its own, before the sync re-releases reach
   them. Core changes are additive. A public function, field, event, slash command or saved-variable shape a released

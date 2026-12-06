@@ -253,6 +253,17 @@ class PublishedOnceTest(unittest.TestCase):
         self.assertFalse(release_check.names_version("SkillUpForever-v1.14.10-forever.zip", "v1.14.1"))
         self.assertFalse(release_check.names_version("SkillUpForever-v1.14.100-forever.zip", "v1.14.10"))
 
+    def test_a_beta_and_its_promotion_are_separate_builds(self):
+        beta = "SkillUpForever-v1.2.3-beta.1-forever.zip"
+        self.assertTrue(release_check.names_version(beta, "v1.2.3-beta.1"))
+        self.assertFalse(release_check.names_version(beta, "v1.2.3-beta.2"))
+        self.assertFalse(release_check.names_version(beta, "v1.2.3"))
+        self.assertTrue(release_check.names_version("SkillUpForever-v1.2.3-forever.zip", "v1.2.3"))
+        self.assertFalse(release_check.names_version("SkillUpForever-v1.2.3-forever.zip", "v1.2.3-beta.1"))
+        self.assertIsNone(release_check.published_refusal("v1.2.3", None, {"1": [beta]}))
+        self.assertIn("already on CurseForge", release_check.published_refusal("v1.2.3-beta.1", None, {"1": [beta]}))
+        self.assertIsNotNone(release_check.published_refusal("v1.2.3", None, {"1": [beta, "Addon-v1.2.3-forever.zip"]}))
+
     def test_the_tag_comes_from_the_push_or_the_manual_version(self):
         self.assertEqual(
             release_check.release_tag({"GITHUB_REF": "refs/tags/v2.0.1", "GITHUB_REF_NAME": "v2.0.1"}), "v2.0.1"
