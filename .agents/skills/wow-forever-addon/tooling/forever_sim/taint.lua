@@ -125,7 +125,7 @@ local function externalSite()
 end
 M.site = externalSite
 
--- The immediate Lua chunk calling us, skipping this file, as { addon, source, line }. The caller's own chunk names
+-- The immediate Lua chunk calling us, skipping C frames and this file, as { addon, source, line }. The caller's own chunk names
 -- the addon; the execution taint may have been inherited from a caller further down the stack.
 function M.caller()
 	local level = 2
@@ -134,7 +134,7 @@ function M.caller()
 		if not info then
 			return nil
 		end
-		if info.source ~= THIS_SOURCE then
+		if info.what ~= "C" and info.source ~= THIS_SOURCE then
 			return { addon = classify(info.source) or nil, source = shortSource(info.source), line = info.currentline }
 		end
 		level = level + 1

@@ -175,6 +175,19 @@ test("the immediate addon chunk attributes the hook, not inherited taint", funct
 	eq(#sim:objectHooks("OtherAddon"), 0, "inherited taint is not the caller")
 end)
 
+test("a protected call uses the Lua caller behind the C frame", function()
+	local sim = fixture()
+	sim.taint.registerAddon("HookProbe", "HookProbe")
+	local chunk = assert(
+		sim.templates.compile(
+			[[ assert(pcall(hooksecurefunc, WorldMapFrame, "GetMapID", function() end)) ]],
+			"HookProbe/Hook.lua"
+		)
+	)
+	chunk()
+	eq(onlyEntry(sim, "HookProbe").status, "violation", "protected call is attributed to its addon")
+end)
+
 test("Blizzard code under inherited addon taint is not an addon call", function()
 	local sim = fixture()
 	local chunk = assert(
