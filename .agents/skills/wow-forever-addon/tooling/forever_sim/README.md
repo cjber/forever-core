@@ -41,11 +41,12 @@ end)
 
 The runner registers the repository's addon (its TOC), runs each scenario on a fresh client and fails it on an
 error in the scenario, on any client error the addon caused (raised in its code, or in Blizzard code its
-taint reached), on any protected call refused because of a field the addon wrote, and on any stranded wait: a frame
+taint reached), on any protected call refused because of a field the addon wrote, on any stranded wait: a frame
 or `EventRegistry` callback the addon registered for `PLAYER_LOGIN` or `VARIABLES_LOADED` after that event fired,
-which never calls back (a file a wrapped ForeverCore runs after login does this; `ns.AfterEvents` is the fix).
+which never calls back (a file a wrapped ForeverCore runs after login does this; `ns.AfterEvents` is the fix), and
+on any object-form `hooksecurefunc` whose receiver is not proved addon-created (WFA-38).
 `allowErrors`, `allowGamepadTaint` and `allowStrandedWaits` options turn those checks off for a scenario that
-asserts on them itself. After the declared
+asserts on them itself; the object-hook check has no such option. After the declared
 scenarios, and whether or not `tests/sim` holds any, the runner runs `sim:exercise()` for the repository's addon.
 An addon whose TOC names ForeverCore in `## OptionalDeps` or `## Dependencies` gets that checkout loaded for the
 exercise, from `$FOREVER_CORE` or the sibling `../forever-core`, so the addon's UI is really built and the exercise
@@ -78,7 +79,7 @@ means something; the walk still covers only the repository's own widgets.
 | `sim:expectNoErrors(addon)`, `sim:expectError(text)`, `sim:takeErrors()` | the client's error list |
 | `sim:strandedWaits(addon)`, `sim:expectNoStrandedWaits(addon)` | waits registered for a once-only loading event after it fired, with the addon line that registered each |
 | `sim:gamepadTaint(addon)`, `sim:expectNoGamepadTaint(addon)` | secure reads of fields the addon wrote, with the writer line, the addon line the taint entered from, and the reader line; distinct causes are listed once with a count |
-| `sim:objectHooks(addon)`, `sim:expectNoDisallowedHooks(addon)` | the WFA-38 object-form `hooksecurefunc` ledger: each successful hook whose immediate chunk is the addon, with the receiver's tracked creation provenance; the assertion fails on a client-created receiver and on a receiver whose provenance is unsupported |
+| `sim:objectHooks(addon)`, `sim:expectNoDisallowedHooks(addon)` | the WFA-38 object-form `hooksecurefunc` ledger: each successful hook whose immediate chunk is the addon, with the receiver's tracked creation provenance; the assertion fails on a client-created receiver and on a receiver whose provenance is unsupported, and the runner runs it for the repository's addon after every scenario |
 | `sim:noisy{ seed, itemsPerFrame, failPercent, bagPercent, merchantPercent }`, `sim:noisy(false)` | a noisy client: every frame, seeded GET_ITEM_INFO_RECEIVED and ITEM_DATA_LOAD_RESULT pairs for random item IDs with some loads failed, BAG_UPDATE churn then BAG_UPDATE_DELAYED, and MERCHANT_UPDATE while the merchant is open; a requested load of a known item fails at the same rate; `sim.noise.fired` counts what it raised. A consumer spec runs it with `sim.work` to assert its work per event stays flat |
 | `sim.work.reset()`, `sim.work.paths[label]`, `sim.work.measure(label, f, ...)` | the work counter: every event is measured under its own name, and `measure` wraps any other path (a tooltip, a click, a callback), returning that run's `{ handlers, apiCalls }` and then `f`'s results; each `paths` entry holds `runs`, `handlers`, `apiCalls`, `maxHandlers` and `maxApiCalls` |
 | `sim:rect(frame)`, `sim:overlap(a, b)`, `sim:expectNoOverlap(a, b)`, `sim:expectOnScreen(frame)` | layout |
@@ -151,8 +152,9 @@ end)
   that called `hooksecurefunc`. The ledger uses the receiver's widget creation record, literal's source chunk,
   or loader-assigned namespace owner. A client-created receiver is a violation; an addon-created receiver is
   exempt; native or dynamically compiled tables without a creation record are unsupported. Names, templates,
-  parents, methods and later field writers cannot establish ownership. Scenarios opt in with
-  `sim:expectNoDisallowedHooks(addon)`.
+  parents, methods and later field writers cannot establish ownership. The runner asserts this for the
+  repository's addon after every scenario, with no option to turn it off; a scenario that checks another addon
+  calls `sim:expectNoDisallowedHooks(addon)`.
 - **Forever's professions**: `C_TradeSkillUI.OpenRecipe` behaves as recorded live, not as retail: from a hardware
   input it closes an open Professions window (three TRADE_SKILL_CLOSE) and answers
   `OPEN_RECIPE_RESPONSE(recipeID, base, child)`, and from tainted code outside one it is refused yet still answers.
