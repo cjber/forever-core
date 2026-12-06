@@ -148,11 +148,10 @@ end)
 - **Object hooks**: an object-form `hooksecurefunc` writes its method with `rawset`, so the slot stays secure and the
   taint gate passes it, as the live probe on `WorldMapFrame.GetMapID` found (cjber/forever-core#1119). WFA-38 is a
   separate policy ledger, `sim.hookPolicy`: a successful object hook is recorded against the immediate addon chunk
-  that called `hooksecurefunc`, and its receiver is classified from tracked widget creation only. A client-created
-  receiver is a violation, even under a Blizzard template or an addon-owned parent; an addon-created receiver is
-  exempt; a table with no tracked creation is unsupported and never reported safe. Names, templates, parents and
-  method origins are not evidence. The default runner does not consult the ledger, because
-  cjber/field-guide-forever#576 still carries a known client-widget hook; a scenario asserts with
+  that called `hooksecurefunc`. The ledger uses the receiver's widget creation record, literal's source chunk,
+  or loader-assigned namespace owner. A client-created receiver is a violation; an addon-created receiver is
+  exempt; native or dynamically compiled tables without a creation record are unsupported. Names, templates,
+  parents, methods and later field writers cannot establish ownership. Scenarios opt in with
   `sim:expectNoDisallowedHooks(addon)`.
 - **Forever's professions**: `C_TradeSkillUI.OpenRecipe` behaves as recorded live, not as retail: from a hardware
   input it closes an open Professions window (three TRADE_SKILL_CLOSE) and answers

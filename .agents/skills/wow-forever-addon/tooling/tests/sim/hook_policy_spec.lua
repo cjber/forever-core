@@ -1,8 +1,8 @@
 -- WFA-38 object-form hooksecurefunc policy, kept apart from execution taint (cjber/forever-core#1119).
 --
 -- A client-owned widget is a policy violation even though the client leaves its method slot secure. An
--- addon-created widget is exempt even when a Blizzard template or parent surrounds it. A plain table has no tracked
--- creation provenance and is reported as unsupported, never as safe.
+-- addon-created widget is exempt even when a Blizzard template or parent surrounds it. A table literal is traced
+-- to its source chunk. A table with no tracked creation is reported as unsupported.
 --
 -- Run from tooling/: luajit tests/sim/hook_policy_spec.lua
 local here = debug.getinfo(1, "S").source:match("^@(.*[/\\])") or "./"
@@ -142,14 +142,63 @@ test("a secure client-created child of an addon template widget is client-owned"
 	assert(tostring(err):find("client-owned", 1, true), tostring(err))
 end)
 
-test("a plain table is unsupported, never called safe", function()
+test("addon literals and the loader namespace have their creation owner", function()
+	local sim = fixture()
+	local entry = sim:addon(here .. "fixtures/SimTaintClean", "SimTaintClean")
+	sim:runAs(
+		"SimTaintClean",
+		[[
+		local ns = ...
+		local empty = {}
+		empty.Show = function() end
+		local filled = { Show = function() end }
+		ns.Show = function() end
+		hooksecurefunc(empty, "Show", function() end)
+		hooksecurefunc(filled, "Show", function() end)
+		hooksecurefunc(ns, "Show", function() end)
+		]],
+		entry.ns
+	)
+	local hooks = sim:objectHooks("SimTaintClean")
+	eq(#hooks, 3, "all table hooks were recorded")
+	for _, hook in ipairs(hooks) do
+		eq(hook.status, "exempt", "status")
+		eq(hook.receiverCreator, "SimTaintClean", "creator")
+	end
+	sim:expectNoDisallowedHooks("SimTaintClean")
+end)
+
+test("a client literal remains client-owned after an addon writes the first field", function()
+	local sim = fixture()
+	local chunk = assert(sim.templates.compile([[ return {} ]], "Blizzard_Probe/Table.lua"))
+	-- A client function can allocate a table while execution inherits addon taint.
+	sim.taint.set("HookProbe", { addon = "HookProbe", kind = "execution" })
+	local object = chunk()
+	sim.taint.set(nil)
+	sim:runAs(
+		"HookProbe",
+		[[
+		local object = ...
+		object.Show = function() end
+		hooksecurefunc(object, "Show", function() end)
+		]],
+		object
+	)
+	local entry = onlyEntry(sim, "HookProbe")
+	eq(entry.status, "violation", "status")
+	eq(entry.receiverKind, "client", "receiver kind")
+end)
+
+test("a table with untracked creation stays unsupported after an addon writes it", function()
 	local sim = fixture()
 	sim:runAs(
 		"HookProbe",
 		[[
-		HookProbePlain = { Show = function() end }
-		hooksecurefunc(HookProbePlain, "Show", function() end)
-	]]
+		local object = ...
+		object.Show = function() end
+		hooksecurefunc(object, "Show", function() end)
+		]],
+		{}
 	)
 	local entry = onlyEntry(sim, "HookProbe")
 	eq(entry.status, "unsupported", "status")
@@ -157,7 +206,7 @@ test("a plain table is unsupported, never called safe", function()
 	local ok, err = pcall(sim.expectNoDisallowedHooks, sim, "HookProbe")
 	assert(not ok, "the policy assertion called an unproven table safe")
 	assert(tostring(err):find("unsupported", 1, true), tostring(err))
-	assert(tostring(err):find("plain", 1, true) or tostring(err):find("no tracked", 1, true), tostring(err))
+	assert(tostring(err):find("no tracked", 1, true), tostring(err))
 end)
 
 test("the immediate addon chunk attributes the hook, not inherited taint", function()
