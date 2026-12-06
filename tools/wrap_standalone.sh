@@ -11,7 +11,9 @@
 # ## Version. tools/check_release_archive.py refuses a release zip that is not wrapped.
 set -euo pipefail
 if [ $# -gt 0 ]; then
+  # A beta tag (v1.2.3-beta.1) builds the 1.2.3 copy: the build number is the release it previews.
   version=${1#v}
+  version=${version%%-beta.*}
 else
   latest=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
   latest=${latest#v}

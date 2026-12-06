@@ -53,8 +53,8 @@ jobs:
             echo "::error::Manual releases run from main."
             exit 1
           fi
-          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::The version must look like 1.2.3."
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$'; then
+            echo "::error::The version must look like 1.2.3, or 1.2.3-beta.1 for a CurseForge beta."
             exit 1
           fi
           commit=${COMMIT:-$GITHUB_SHA}
@@ -239,7 +239,10 @@ jobs:
       # A tag a workflow creates with GITHUB_TOKEN fires no push event, so sync-consumers.yml does not hear about this
       # release on its own. Start it here, after the packager: that run moves every consumer's ForeverCore pin to the
       # release just published, alongside the tooling sync.
+      # A beta is a preview of the next release: GitHub marks it a prerelease, so it is never core's latest release and
+      # no pin moves to it. The sync runs when the full release is published.
       - name: Start the consumer sync
+        if: ${{ !contains(steps.target.outputs.tag, '-beta.') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run sync-consumers.yml --ref main

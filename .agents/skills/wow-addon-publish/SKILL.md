@@ -209,6 +209,21 @@ gh run watch "$id" -R <owner>/<repo> --exit-status
 gh run view "$id" -R <owner>/<repo> --log | grep -A1 "Uploading"
 ```
 
+### Beta first
+
+A release that changes how a core flow behaves (WFA-41) ships first as a beta, from the same release preparation
+(`changelog.py release X.Y.Z`), tagged `git tag -s vX.Y.Z-beta.1 -m vX.Y.Z-beta.1`. The BigWigs packager (pinned
+v2.7.0, `release.sh`) marks any tag containing `beta` as `file_type=beta`: CurseForge `releaseType` beta and a GitHub
+release with `prerelease: true`. The release notes are the `X.Y.Z` entry (`changelog.py` reads it for the beta tag),
+the TOC `## Version` is `X.Y.Z-beta.1`, and `release_check.py` treats `vX.Y.Z-beta.1` and `vX.Y.Z` as separate builds.
+A beta is never core's latest GitHub release, so no consumer pin moves to it, and the consumer sync starts only for
+the full release.
+
+After 48 hours with no regression report, tag the same commit `vX.Y.Z` to promote it; the full release publishes a
+second package, so the checks above apply again. A fix that must change the beta needs `-beta.2` on a new commit.
+When two or more players report the same regression after a release, the next release restores the previous
+behaviour (a revert and a patch release) before any proper fix.
+
 Done means the log shows `CurseForge ID: <id> [token set]` and a
 `Success!` after each `Uploading ... to` line. `[token set]` missing = secret missing; the packager
 then silently skips that site while the run stays green.
