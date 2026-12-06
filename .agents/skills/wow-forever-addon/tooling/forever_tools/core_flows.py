@@ -54,18 +54,19 @@ def check(root: Path, addon: Path | None = None) -> list[str]:
         return [f"AGENTS.md: `{SECTION}` lists {len(flows)} flows; WFA-41 asks for {MIN_FLOWS} to {MAX_FLOWS}"]
     problems = []
     for flow in flows:
-        paths = BACKTICKED.findall(flow)
+        # Earlier spans are the flow's own inline code (`/fg`, a setting name); the last one is its scenario.
+        spans = BACKTICKED.findall(flow)
         label = flow[:60]
-        if len(paths) != 1 or not flow.endswith(f"`{paths[0]}`"):
+        if not spans or not flow.endswith(f"`{spans[-1]}`") or any("tests/sim/" in span for span in spans[:-1]):
             problems.append(f"AGENTS.md core flow {label!r}: end the bullet with exactly one backticked scenario path")
-        elif not SCENARIO.fullmatch(paths[0]):
-            problems.append(f"AGENTS.md core flow {label!r}: {paths[0]!r} is not a tests/sim/*_scenario.lua path")
+        elif not SCENARIO.fullmatch(spans[-1]):
+            problems.append(f"AGENTS.md core flow {label!r}: {spans[-1]!r} is not a tests/sim/*_scenario.lua path")
         else:
-            scenario = (addon / paths[0]).resolve()
+            scenario = (addon / spans[-1]).resolve()
             if not scenario.is_relative_to(addon):
-                problems.append(f"AGENTS.md core flow {label!r}: {paths[0]} resolves outside the addon")
+                problems.append(f"AGENTS.md core flow {label!r}: {spans[-1]} resolves outside the addon")
             elif not scenario.is_file():
-                problems.append(f"AGENTS.md core flow {label!r}: {paths[0]} does not exist")
+                problems.append(f"AGENTS.md core flow {label!r}: {spans[-1]} does not exist")
     return problems
 
 

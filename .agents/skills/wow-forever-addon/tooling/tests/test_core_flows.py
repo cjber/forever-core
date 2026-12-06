@@ -84,6 +84,10 @@ class CoreFlowsTest(unittest.TestCase):
             self.assertEqual(len(problems), 1, bullet)
             self.assertIn("exactly one backticked", problems[0])
 
+    def test_inline_code_before_the_path_is_part_of_the_flow(self):
+        bullet = "Type `/fg` and the `Journal` tab opens: `tests/sim/select_scenario.lua`"
+        self.assertEqual(core_flows.check(addon(flows_of(bullet))), [])
+
     def test_a_symlink_out_of_the_addon_fails(self):
         root = addon(GOOD)
         outside = Path(tempfile.mkdtemp()) / "x_scenario.lua"
