@@ -78,6 +78,7 @@ means something; the walk still covers only the repository's own widgets.
 | `sim:expectNoErrors(addon)`, `sim:expectError(text)`, `sim:takeErrors()` | the client's error list |
 | `sim:strandedWaits(addon)`, `sim:expectNoStrandedWaits(addon)` | waits registered for a once-only loading event after it fired, with the addon line that registered each |
 | `sim:gamepadTaint(addon)`, `sim:expectNoGamepadTaint(addon)` | secure reads of fields the addon wrote, with the writer line, the addon line the taint entered from, and the reader line; distinct causes are listed once with a count |
+| `sim:objectHooks(addon)`, `sim:expectNoDisallowedHooks(addon)` | the WFA-38 object-form `hooksecurefunc` ledger: each successful hook whose immediate chunk is the addon, with the receiver's tracked creation provenance; the assertion fails on a client-created receiver and on a receiver whose provenance is unsupported |
 | `sim:noisy{ seed, itemsPerFrame, failPercent, bagPercent, merchantPercent }`, `sim:noisy(false)` | a noisy client: every frame, seeded GET_ITEM_INFO_RECEIVED and ITEM_DATA_LOAD_RESULT pairs for random item IDs with some loads failed, BAG_UPDATE churn then BAG_UPDATE_DELAYED, and MERCHANT_UPDATE while the merchant is open; a requested load of a known item fails at the same rate; `sim.noise.fired` counts what it raised. A consumer spec runs it with `sim.work` to assert its work per event stays flat |
 | `sim.work.reset()`, `sim.work.paths[label]`, `sim.work.measure(label, f, ...)` | the work counter: every event is measured under its own name, and `measure` wraps any other path (a tooltip, a click, a callback), returning that run's `{ handlers, apiCalls }` and then `f`'s results; each `paths` entry holds `runs`, `handlers`, `apiCalls`, `maxHandlers` and `maxApiCalls` |
 | `sim:rect(frame)`, `sim:overlap(a, b)`, `sim:expectNoOverlap(a, b)`, `sim:expectOnScreen(frame)` | layout |
@@ -144,6 +145,15 @@ end)
   its documented system (`SimpleButtonAPI_SetEnabled`) or, for a block the live client recorded, by its own name
   (`SetEnabled`): `fetch.py --refresh-restrictions --probe <ForeverProbe SavedVariables>` merges every call the
   client refused into the pin, classed from the recorded event and combat state.
+- **Object hooks**: an object-form `hooksecurefunc` writes its method with `rawset`, so the slot stays secure and the
+  taint gate passes it, as the live probe on `WorldMapFrame.GetMapID` found (cjber/forever-core#1119). WFA-38 is a
+  separate policy ledger, `sim.hookPolicy`: a successful object hook is recorded against the immediate addon chunk
+  that called `hooksecurefunc`, and its receiver is classified from tracked widget creation only. A client-created
+  receiver is a violation, even under a Blizzard template or an addon-owned parent; an addon-created receiver is
+  exempt; a table with no tracked creation is unsupported and never reported safe. Names, templates, parents and
+  method origins are not evidence. The default runner does not consult the ledger, because
+  cjber/field-guide-forever#576 still carries a known client-widget hook; a scenario asserts with
+  `sim:expectNoDisallowedHooks(addon)`.
 - **Forever's professions**: `C_TradeSkillUI.OpenRecipe` behaves as recorded live, not as retail: from a hardware
   input it closes an open Professions window (three TRADE_SKILL_CLOSE) and answers
   `OPEN_RECIPE_RESPONSE(recipeID, base, child)`, and from tainted code outside one it is refused yet still answers.
