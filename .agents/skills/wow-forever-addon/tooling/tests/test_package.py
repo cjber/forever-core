@@ -243,6 +243,32 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("fails on the packaged files", problems[0])
 
+    @unittest.skipUnless(shutil.which("luajit"), "needs luajit")
+    def test_failed_specs_keep_the_message_and_traceback_tail(self):
+        message = "expected the packaged addon to register its tracker"
+        frames = "\n".join(f"\tframe {n}" for n in range(30))
+        diagnostic = f"{message}\nstack traceback:\n{frames}\nstack traceback:\n{frames}"
+        for spec in ("tests/a_spec.lua", "tests/a_scenario.lua"):
+            with self.subTest(spec=spec):
+                root = self.make(
+                    {
+                        spec: f'io.stderr:write([[{diagnostic}]], "\\n")\nos.exit(1)\n',
+                        "tools/forever_sim/run.lua": (
+                            'print("ok   earlier scenario")\n'
+                            'print("FAIL tracker scenario (tests/a_scenario.lua)")\n'
+                            f'print((("     " .. [[{diagnostic}]]):gsub("\\n", "\\n     ")))\n'
+                            'print("1 passed, 1 failed, 0.0s")\nos.exit(1)\n'
+                        ),
+                    }
+                )
+                (root / "tools/.cache/forever_sim").mkdir(parents=True)
+                release = self.make({"Addon/Addon.toc": ""})
+                policy = package.Policy(addons=("Addon",), specs=(spec,), support=("tests", "tools/forever_sim"))
+                [problem] = package.run_specs(root, release, policy)
+                self.assertIn(message, problem)
+                self.assertIn("frame 29", problem)
+                self.assertNotIn("frame 0\n", problem)
+
     def test_shipped_support_is_refused(self):
         root = self.make({"tests/a_spec.lua": ""})
         release = self.make({"Addon/tests/a_spec.lua": ""})

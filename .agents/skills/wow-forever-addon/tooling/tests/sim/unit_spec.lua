@@ -596,15 +596,9 @@ test("instrument: a multiple assignment computes every target index before the f
 	local _, newlines = out:gsub("\n", "")
 	eq(newlines, 0, "newlines")
 	local chunk = assert(loadstring(out))
-	setfenv(chunk, {
-		__fst = function() end,
-		__fsi_set = function(t, k, v)
-			t[k] = v
-		end,
-		__fsi_ctor = function(t)
-			return t
-		end,
-	})
+	local env = { __fst = function() end }
+	Taint.installHelpers(env)
+	setfenv(chunk, env)
 	eq(chunk(), 2, "#t")
 end)
 
