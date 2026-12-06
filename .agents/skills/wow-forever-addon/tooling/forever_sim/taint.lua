@@ -125,8 +125,8 @@ local function externalSite()
 end
 M.site = externalSite
 
--- The immediate Lua chunk calling us, skipping C frames and this file, as { addon, source, line }. The caller's own chunk names
--- the addon; the execution taint may have been inherited from a caller further down the stack.
+-- The immediate Lua caller as { addon, source, line }, skipping C frames and this file. The caller's chunk names
+-- the addon. Execution taint may have come from further down the stack.
 function M.caller()
 	local level = 2
 	while true do
