@@ -1,8 +1,12 @@
 ---@type string, ForeverTrackerNamespace
 local _, ns = ...
 
+---@class ForeverTrackerFontString : FontString
+---@field baseLineHeight? number AutoScalingFontStringMixin caches the unscaled line height here
+---@field ScaleTextToFit? fun(self: ForeverTrackerFontString)
+
 ---@class ForeverTrackerHeaderFrame : Frame
----@field Text? FontString
+---@field Text? ForeverTrackerFontString
 
 ---@class ForeverTrackerLineFrame : Frame
 ---@field Text? FontString
@@ -340,6 +344,51 @@ local function IsReadable(size, minimum)
 	return type(size) == "number" and math.floor(size + 0.5) >= minimum
 end
 
+-- Whether AutoScalingFontStringMixin holds a cached baseLineHeight smaller than the current font's measured line
+-- height (for example 1 px cached before switching to the 14 px fallback, #1182). Returns false when GetLineHeight()
+-- cannot measure a positive height yet (hidden or pre-layout) or already matches baseLineHeight (a readable font whose
+-- line height naturally rounds slightly below minimum), so SettleFonts never triggers a per-frame layout loop.
+---@param text ForeverTrackerFontString
+---@param minimum number
+---@return boolean stale
+local function HasStaleTextScale(text, minimum)
+	if type(text.baseLineHeight) ~= "number" or IsReadable(text.baseLineHeight, minimum) then
+		return false
+	end
+	if type(text.GetLineHeight) ~= "function" then
+		return true
+	end
+	local lineHeight = text:GetLineHeight()
+	if type(lineHeight) ~= "number" or lineHeight <= 0 then
+		return false
+	end
+	return math.floor(lineHeight + 0.5) > text.baseLineHeight
+end
+
+-- Clear the line height AutoScalingFontStringMixin cached, and recompute it at the font the text carries now. Text
+-- without the mixin has no cache, and either method can be absent, so every step is optional. If GetLineHeight() is
+-- present and returns nil or 0 (before layout or while hidden), leave baseLineHeight nil so the next SetText caches
+-- the real height rather than 0 or throwing on nil.
+---@param text ForeverTrackerFontString
+local function ResetTextScale(text)
+	if text.baseLineHeight ~= nil then
+		text.baseLineHeight = nil
+	end
+	if type(text.SetTextScale) == "function" then
+		text:SetTextScale(1)
+	end
+	if type(text.ScaleTextToFit) == "function" then
+		if type(text.GetLineHeight) ~= "function" then
+			text:ScaleTextToFit()
+		else
+			local lineHeight = text:GetLineHeight()
+			if type(lineHeight) == "number" and lineHeight > 0 then
+				text:ScaleTextToFit()
+			end
+		end
+	end
+end
+
 ---@param text FontString?
 ---@param shared string the font object the game gives this text
 ---@param fallback string core's fallback font name
@@ -349,18 +398,32 @@ local function ReadableFont(text, shared, fallback, minimum)
 	if not text or not text.GetFont then
 		return false
 	end
+	local scaling = text --[[@as ForeverTrackerFontString]]
+	-- AutoScalingFontStringMixin caches the line height on its first ScaleTextToFit and scales every later string
+	-- against it. A switch under that cache would leave a height taken at the unreadable size, so it is cleared at
+	-- every switch and repaired if one outlived the font (#1182).
+	local stale = HasStaleTextScale(scaling, minimum)
 	if usingFallback[text] then
 		local face = rawget(_G, shared) --[[@as Font?]]
 		if not (face and IsReadable(select(2, face:GetFont()), minimum)) then
-			return false
+			if not stale then
+				return false
+			end
+			ResetTextScale(scaling)
+			return true
 		end
 		text:SetFontObject(shared)
 		usingFallback[text] = nil
+		ResetTextScale(scaling)
 		return true
 	end
 	local size = select(2, text:GetFont())
 	if type(size) ~= "number" or IsReadable(size, minimum) then
-		return false
+		if not stale then
+			return false
+		end
+		ResetTextScale(scaling)
+		return true
 	end
 	if not rawget(_G, fallback) then
 		local file, _, flags = GameFontNormal:GetFont()
@@ -374,6 +437,7 @@ local function ReadableFont(text, shared, fallback, minimum)
 	text:SetJustifyH("LEFT")
 	text:SetJustifyV("TOP")
 	usingFallback[text] = true
+	ResetTextScale(scaling)
 	return true
 end
 

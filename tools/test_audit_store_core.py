@@ -26,16 +26,20 @@ class StoreAuditTest(unittest.TestCase):
             return {"tag_name": "v1.15.3", "published_at": self.now.isoformat()}
         return {"tag_name": "v0.8.15", "assets": self.assets, "published_at": self.consumer_published.isoformat()}
 
-    def run_audit(self, hours=0, lookup_project=lambda repo: 1):
+    def run_audit(self, hours=0, lookup_project=lambda repo: 1, cf_asset=None):
         return audit.audit(
             self.cache,
             now=self.now + timedelta(hours=hours),
             repos=lambda: ["field-guide-forever"],
             release=self.release,
             fetch_asset=self.fetch,
-            cf_asset=lambda project: self.curseforge,
+            cf_asset=cf_asset or (lambda project: self.curseforge),
             lookup_project=lookup_project,
         )
+
+    @staticmethod
+    def no_approved_release(project):
+        raise audit.NoApprovedRelease(f"CurseForge project {project} has no approved Forever release")
 
     def fetch(self, asset, destination, **kwargs):
         curse = asset is self.curseforge
@@ -129,6 +133,32 @@ class StoreAuditTest(unittest.TestCase):
         _, failures = self.run_audit()
         self.assertTrue(any("CurseForge" in row and "file-name parity" in row for row in failures))
         self.assertTrue(any("CurseForge" in row and "below the minimum" in row for row in failures))
+
+    def test_new_project_awaits_initial_approval_within_grace(self):
+        self.github["embed"] = "1.15.3"
+        self.consumer_published = self.now
+        reports, failures = self.run_audit(cf_asset=self.no_approved_release)
+        self.assertEqual(failures, [])
+        self.assertIn(
+            "field-guide-forever CurseForge project 1: awaiting initial approval for GitHub v0.8.15",
+            reports,
+        )
+
+    def test_new_project_past_grace_still_fails(self):
+        self.github["embed"] = "1.15.3"
+        self.consumer_published = self.now - timedelta(hours=25)
+        _, failures = self.run_audit(cf_asset=self.no_approved_release)
+        self.assertEqual(
+            failures,
+            ["field-guide-forever CurseForge project 1: CurseForge project 1 has no approved Forever release"],
+        )
+
+    def test_new_project_does_not_wait_on_a_broken_github_release(self):
+        self.github["embed"] = "1.14.5"
+        self.consumer_published = self.now
+        _, failures = self.run_audit(cf_asset=self.no_approved_release)
+        self.assertTrue(any("below the minimum" in failure for failure in failures))
+        self.assertTrue(any("no approved Forever release" in failure for failure in failures))
 
     def test_read_failure_and_missing_core_fail_the_audit(self):
         self.curseforge["unavailable"] = True

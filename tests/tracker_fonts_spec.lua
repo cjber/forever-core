@@ -32,13 +32,13 @@ env.CreateFont = function(name)
 	return font
 end
 
-local function NewText(font)
+local function NewText(font, fontEnv)
 	local text = { font = font, justify = {} }
 	function text:GetFont()
 		return (self.font or font):GetFont()
 	end
 	function text:SetFontObject(name)
-		self.font = env[name]
+		self.font = (fontEnv or env)[name]
 	end
 	function text:SetJustifyH(value)
 		self.justify.h = value
@@ -104,4 +104,141 @@ t.host:MarkDirty()
 t.drain()
 check(module.Header.Text.font == env.ObjectiveTrackerHeaderFont, "a fallback header follows a float-rounded 14 pt font")
 
-print("tracker_fonts_spec: " .. t.checks() .. " checks passed")
+-- Blizzard's AutoScalingFontStringMixin, which ObjectiveTrackerModuleHeaderTemplate mixes onto Header.Text, caches the
+-- line height on its first ScaleTextToFit and scales every later title against that cache. A section header set while
+-- the shared font is 1 px caches a 1 px baseline, so after the readable fallback a longer title clamps its scale to
+-- 12 and draws three giant dots in a 200 px box (#1182). The stub below keeps the mixin's clamp and shrink loop.
+local MIXIN_MIN_LINE_HEIGHT = 12 -- the header template's minLineHeight
+
+local function NewScalingText(textFont, width, fontEnv)
+	local text = NewText(textFont, fontEnv)
+	text.width, text.textScale, text.minLineHeight = width, 1, MIXIN_MIN_LINE_HEIGHT
+	function text:GetText()
+		return self.text
+	end
+	function text:SetText(value)
+		self.text = value
+		self:ScaleTextToFit()
+	end
+	function text:GetTextScale()
+		return self.textScale
+	end
+	function text:SetTextScale(value)
+		self.textScale = value
+	end
+	function text:GetLineHeight()
+		return select(2, self:GetFont())
+	end
+	function text:GetWidth()
+		return self.width
+	end
+	-- The client's unbounded width already carries the text scale, which ScaleTextToFit divides back out.
+	function text:GetUnboundedStringWidth()
+		return #(self.text or "") * select(2, self:GetFont()) * 0.85 * self.textScale
+	end
+	function text:IsTruncated()
+		return self:GetUnboundedStringWidth() > self.width
+	end
+	function text:ScaleTextToFit()
+		if not self.baseLineHeight then
+			self.baseLineHeight = math.floor(self:GetLineHeight() + 0.5)
+		end
+		local baseLineHeight = self.baseLineHeight
+		local tryHeight = baseLineHeight
+		local minLineHeight = self.minLineHeight
+		local stringWidth = self:GetUnboundedStringWidth() / self:GetTextScale()
+		if stringWidth > 0 then
+			local targetScale = self:GetWidth() / stringWidth
+			if targetScale >= 1 then
+				tryHeight = baseLineHeight
+			else
+				tryHeight = math.floor(targetScale * baseLineHeight + 0.5)
+				if tryHeight < minLineHeight then
+					tryHeight = minLineHeight
+				end
+			end
+		end
+		while tryHeight >= minLineHeight do
+			local scale = tryHeight / baseLineHeight
+			self:SetTextScale(scale)
+			if self:IsTruncated() then
+				tryHeight = tryHeight - 1
+			else
+				break
+			end
+		end
+	end
+	return text
+end
+
+local scaled = harness.new({ hostSettings = { x = 30, y = -40 }, deferReady = true })
+local scaledEnv = scaled.env
+scaledEnv.ObjectiveTrackerHeaderFont = NewFont("ObjectiveTrackerHeaderFont", 1)
+scaledEnv.GameFontNormal = NewFont("GameFontNormal", 12)
+scaledEnv.CreateFont = function(name)
+	local font = NewFont(name, 0)
+	scaledEnv[name] = font
+	return font
+end
+local scaledModule = scaled.scrollModule(1, 1, 20)
+local scalingHeader = NewScalingText(scaledEnv.ObjectiveTrackerHeaderFont, 200, scaledEnv)
+scaledModule.Header.Text = scalingHeader
+scalingHeader:SetText("Journey")
+check(scalingHeader.baseLineHeight == 1, "a title set at 1 px caches the 1 px line height, as the mixin does")
+scaled.ready()
+scaled.drain()
+scaled.host:MarkDirty()
+scaled.drain()
+check(
+	scalingHeader.font == scaledEnv.ForeverCoreTrackerHeaderFont,
+	"the section header takes the readable fallback at 1 px"
+)
+scalingHeader:SetText("Journey  16:20 · 17.5 km")
+check(scalingHeader.textScale <= 1, "a longer title keeps a scale of 1 or less on the readable header")
+check(scalingHeader.baseLineHeight >= 14, "the cached line height is recomputed at the readable font")
+
+-- A cache taken at an unreadable height is cleared even when the text is already on a readable font.
+scaledEnv.ObjectiveTrackerHeaderFont.size = 16
+scaled.host:MarkDirty()
+scaled.drain()
+check(
+	scalingHeader.font == scaledEnv.ObjectiveTrackerHeaderFont,
+	"the header follows the shared font once it is readable again"
+)
+scalingHeader.baseLineHeight = 1
+scaled.host:MarkDirty()
+scaled.drain()
+check(scalingHeader.baseLineHeight >= 14, "a stale cached line height is recomputed while on a readable font")
+check(scalingHeader.textScale <= 1, "a readable font never keeps the stale scale")
+
+-- GetLineHeight() returning 0 (pre-layout / hidden) or nil must not crash or trigger a per-frame layout loop,
+-- and a readable 14 pt font whose measured line height rounds to 13 must settle after one repair.
+local measuredLineHeight = 0
+function scalingHeader.GetLineHeight()
+	return measuredLineHeight
+end
+scalingHeader.baseLineHeight = 0
+local beforeZero = scaledModule.updates
+scaled.host:MarkDirty()
+scaled.drain()
+check(scaledModule.updates == beforeZero + 1, "a zero line height before layout does not schedule a second layout pass")
+
+measuredLineHeight = nil
+scalingHeader.baseLineHeight = 1
+local beforeNil = scaledModule.updates
+scaled.host:MarkDirty()
+scaled.drain()
+check(scaledModule.updates == beforeNil + 1, "a nil line height skips ScaleTextToFit without throwing or looping")
+
+scaledEnv.ObjectiveTrackerHeaderFont.size = 14
+measuredLineHeight = 13
+scalingHeader.baseLineHeight = 1
+scaled.host:MarkDirty()
+scaled.drain()
+check(scalingHeader.baseLineHeight == 13, "a 14 pt font with a 13 px line height repairs a stale 1 px cache")
+local beforeSettled = scaledModule.updates
+scaled.host:MarkDirty()
+scaled.drain()
+check(scaledModule.updates == beforeSettled + 1, "a 14 pt font whose line height rounds to 13 settles without looping")
+
+print("tracker_fonts_spec: " .. (t.checks() + scaled.checks()) .. " checks passed")

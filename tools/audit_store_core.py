@@ -54,6 +54,10 @@ def discover():
     return consumer_repos(discover_tooling_repos(strict=True))
 
 
+class NoApprovedRelease(ReleasedError):
+    """The project has published no approved Forever file yet, such as a new project in moderation."""
+
+
 def cf_json(url, *, headers=None):
     request = urllib.request.Request(url, headers=headers or {})
     with urllib.request.urlopen(request, timeout=60) as response:
@@ -87,7 +91,7 @@ def curseforge_asset(project, *, fetch=cf_json, key=None):
         # pageIndex counts pages, not files.
         page += 1
         if not listing["data"] or seen >= listing["pagination"]["totalCount"]:
-            raise ReleasedError(f"CurseForge project {project} has no approved Forever release")
+            raise NoApprovedRelease(f"CurseForge project {project} has no approved Forever release")
 
 
 def extract_kiln(archive: Path, target: Path) -> Path:
@@ -237,6 +241,20 @@ def audit(
         for project in sorted(projects):
             try:
                 cf = cf_asset(project)
+            except NoApprovedRelease as error:
+                # A new CurseForge project waits for its first moderation approval, which no GitHub archive can show
+                # during the same grace a re-release gets. Past that, the missing file is a real audit failure.
+                if recent_github and not github_failures:
+                    reports.append(
+                        f"{repo} CurseForge project {project}: awaiting initial approval for GitHub {release_tag}"
+                    )
+                else:
+                    failures.append(f"{repo} CurseForge project {project}: {error}")
+                continue
+            except READ_ERRORS as error:
+                failures.append(f"{repo} CurseForge project {project}: {error}")
+                continue
+            try:
                 archive = fetch_asset(cf, cache / f"{repo}-{project}.curseforge", request=urllib.request.Request)
                 folder = cache / f"{repo}-{project}-curseforge"
                 extract(archive, folder)
