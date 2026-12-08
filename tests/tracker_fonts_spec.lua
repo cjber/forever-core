@@ -211,4 +211,34 @@ scaled.drain()
 check(scalingHeader.baseLineHeight >= 14, "a stale cached line height is recomputed while on a readable font")
 check(scalingHeader.textScale <= 1, "a readable font never keeps the stale scale")
 
+-- GetLineHeight() returning 0 (pre-layout / hidden) or nil must not crash or trigger a per-frame layout loop,
+-- and a readable 14 pt font whose measured line height rounds to 13 must settle after one repair.
+local measuredLineHeight = 0
+function scalingHeader.GetLineHeight()
+	return measuredLineHeight
+end
+scalingHeader.baseLineHeight = 0
+local beforeZero = scaledModule.updates
+scaled.host:MarkDirty()
+scaled.drain()
+check(scaledModule.updates == beforeZero + 1, "a zero line height before layout does not schedule a second layout pass")
+
+measuredLineHeight = nil
+scalingHeader.baseLineHeight = 1
+local beforeNil = scaledModule.updates
+scaled.host:MarkDirty()
+scaled.drain()
+check(scaledModule.updates == beforeNil + 1, "a nil line height skips ScaleTextToFit without throwing or looping")
+
+scaledEnv.ObjectiveTrackerHeaderFont.size = 14
+measuredLineHeight = 13
+scalingHeader.baseLineHeight = 1
+scaled.host:MarkDirty()
+scaled.drain()
+check(scalingHeader.baseLineHeight == 13, "a 14 pt font with a 13 px line height repairs a stale 1 px cache")
+local beforeSettled = scaledModule.updates
+scaled.host:MarkDirty()
+scaled.drain()
+check(scaledModule.updates == beforeSettled + 1, "a 14 pt font whose line height rounds to 13 settles without looping")
+
 print("tracker_fonts_spec: " .. (t.checks() + scaled.checks()) .. " checks passed")
