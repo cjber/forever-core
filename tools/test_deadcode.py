@@ -9,6 +9,21 @@ import deadcode
 
 
 class CoreWorktreeTest(unittest.TestCase):
+    def test_only_scripts_in_reachable_xml_manifests_are_loaded(self):
+        with tempfile.TemporaryDirectory(prefix="cb-addon-") as directory:
+            root = Path(directory)
+            (root / "Mesh/nested").mkdir(parents=True)
+            (root / "Addon.toc").write_text("Mesh\\Mesh.xml\n")
+            (root / "Mesh/Mesh.xml").write_text(
+                '<Ui xmlns="http://www.blizzard.com/wow/ui/"><Include file="nested\\Blocks.xml"/></Ui>'
+            )
+            (root / "Mesh/nested/Blocks.xml").write_text('<Ui><Script file="Tiles.lua"/></Ui>')
+            (root / "Unused.xml").write_text('<Ui><Script file="Orphan.lua"/></Ui>')
+            (root / "Mesh/nested/Tiles.lua").touch()
+            (root / "Orphan.lua").touch()
+            with patch.object(deadcode, "ROOT", root):
+                self.assertEqual(deadcode.scan(), [("Orphan.lua", 1, "Lua file is not named by any TOC")])
+
     def test_forever_core_checkout_is_not_scanned(self):
         with tempfile.TemporaryDirectory(prefix="cb-addon-") as directory:
             root = Path(directory)
