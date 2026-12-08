@@ -55,6 +55,7 @@ ns.Credits = {
 		{ name = "AlexVMD", what = "Error capture survives secret values" },
 		{ name = "jonasherfort", what = "The Forever tracker follows FlareUI's custom quest tracker" },
 		{ name = "BulletProof187", what = "The issue window fits its text in every locale" },
+		{ name = "forleong", what = "Tracker section headers stay readable under EllesmereUI" },
 	},
 	inspired = {
 		{ name = "The game's own objective tracker", what = "The column's left edge, width and header spacing" },

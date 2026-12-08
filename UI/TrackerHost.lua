@@ -340,6 +340,25 @@ local function IsReadable(size, minimum)
 	return type(size) == "number" and math.floor(size + 0.5) >= minimum
 end
 
+-- Clear the line height AutoScalingFontStringMixin cached, and recompute it at the font the text carries now. Text
+-- without the mixin has no cache, and either method can be absent, so every step is optional. If the client has not
+-- measured a readable line height yet (e.g. GetLineHeight() returns 0 before layout), leave baseLineHeight nil so the
+-- next SetText caches the real height rather than 0.
+---@param text FontString
+---@param minimum number
+local function ResetTextScale(text, minimum)
+	text.baseLineHeight = nil
+	if type(text.SetTextScale) == "function" then
+		text:SetTextScale(1)
+	end
+	if type(text.ScaleTextToFit) == "function" then
+		local lineHeight = type(text.GetLineHeight) == "function" and text:GetLineHeight() or nil
+		if lineHeight == nil or IsReadable(lineHeight, minimum) then
+			text:ScaleTextToFit()
+		end
+	end
+end
+
 ---@param text FontString?
 ---@param shared string the font object the game gives this text
 ---@param fallback string core's fallback font name
@@ -349,18 +368,31 @@ local function ReadableFont(text, shared, fallback, minimum)
 	if not text or not text.GetFont then
 		return false
 	end
+	-- AutoScalingFontStringMixin caches the line height on its first ScaleTextToFit and scales every later string
+	-- against it. A switch under that cache would leave a height taken at the unreadable size, so it is cleared at
+	-- every switch and repaired if one outlived the font (#1182).
+	local stale = type(text.baseLineHeight) == "number" and not IsReadable(text.baseLineHeight, minimum)
 	if usingFallback[text] then
 		local face = rawget(_G, shared) --[[@as Font?]]
 		if not (face and IsReadable(select(2, face:GetFont()), minimum)) then
-			return false
+			if not stale then
+				return false
+			end
+			ResetTextScale(text, minimum)
+			return true
 		end
 		text:SetFontObject(shared)
 		usingFallback[text] = nil
+		ResetTextScale(text, minimum)
 		return true
 	end
 	local size = select(2, text:GetFont())
 	if type(size) ~= "number" or IsReadable(size, minimum) then
-		return false
+		if not stale then
+			return false
+		end
+		ResetTextScale(text, minimum)
+		return true
 	end
 	if not rawget(_G, fallback) then
 		local file, _, flags = GameFontNormal:GetFont()
@@ -374,6 +406,7 @@ local function ReadableFont(text, shared, fallback, minimum)
 	text:SetJustifyH("LEFT")
 	text:SetJustifyV("TOP")
 	usingFallback[text] = true
+	ResetTextScale(text, minimum)
 	return true
 end
 
