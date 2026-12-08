@@ -13,16 +13,33 @@ class CoreWorktreeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="cb-addon-") as directory:
             root = Path(directory)
             (root / "Mesh/nested").mkdir(parents=True)
-            (root / "Addon.toc").write_text("Mesh\\Mesh.xml\n")
+            (root / "Addon.toc").write_text("Mesh\\Mesh.xml\n", encoding="utf-8-sig")
             (root / "Mesh/Mesh.xml").write_text(
                 '<Ui xmlns="http://www.blizzard.com/wow/ui/"><Include file="nested\\Blocks.xml"/></Ui>'
             )
-            (root / "Mesh/nested/Blocks.xml").write_text('<Ui><Script file="Tiles.lua"/></Ui>')
+            (root / "Mesh/nested/Blocks.xml").write_text(
+                '<Ui><Script file="Tiles.lua" virtualFile="Virtual.lua"/></Ui>'
+            )
             (root / "Unused.xml").write_text('<Ui><Script file="Orphan.lua"/></Ui>')
             (root / "Mesh/nested/Tiles.lua").touch()
+            (root / "Mesh/nested/Virtual.lua").touch()
             (root / "Orphan.lua").touch()
             with patch.object(deadcode, "ROOT", root):
                 self.assertEqual(deadcode.scan(), [("Orphan.lua", 1, "Lua file is not named by any TOC")])
+
+    def test_xml_errors_do_not_hide_orphan_scripts(self):
+        with tempfile.TemporaryDirectory(prefix="cb-addon-") as directory:
+            root = Path(directory)
+            (root / "Addon.toc").write_text("UI.xml\n")
+            (root / "UI.xml").write_text(
+                '<Ui xmlns:x="urn:example"><Include file="Bad.xml"/><x:Script file="Orphan.lua"/></Ui>'
+            )
+            (root / "Bad.xml").write_text("<Ui>\n</Broken>")
+            (root / "Orphan.lua").touch()
+            with patch.object(deadcode, "ROOT", root):
+                findings = deadcode.scan()
+            self.assertIn(("Orphan.lua", 1, "Lua file is not named by any TOC"), findings)
+            self.assertTrue(any(path == "Bad.xml" and line == 2 for path, line, _ in findings))
 
     def test_forever_core_checkout_is_not_scanned(self):
         with tempfile.TemporaryDirectory(prefix="cb-addon-") as directory:

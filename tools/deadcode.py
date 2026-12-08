@@ -76,8 +76,8 @@ def scan():
     xml_files = {p.resolve() for p in source_files("*.xml")}
     manifests = []
     for toc in source_files("*.toc"):
-        for line in toc.read_text(encoding="utf-8", errors="replace").splitlines():
-            entry = line.split("#", 1)[0].strip().replace("\\", "/").lstrip("./")
+        for line in toc.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            entry = line.split("#", 1)[0].strip().replace("\\", "/").removeprefix("./")
             if entry.lower().endswith(".lua"):
                 toc_entries.add(entry)
             elif entry.lower().endswith(".xml"):
@@ -88,15 +88,23 @@ def scan():
         if manifest not in xml_files:
             continue
         xml_files.remove(manifest)
-        for element in ET.parse(manifest).iter():
-            filename = element.get("file")
-            if filename:
-                path = (manifest.parent / filename.replace("\\", "/")).resolve()
-                tag = element.tag.rsplit("}", 1)[-1]
-                if tag == "Script":
-                    xml_scripts.add(path)
-                elif tag == "Include":
-                    manifests.append(path)
+        try:
+            tree = ET.parse(manifest)
+        except ET.ParseError as error:
+            errors.append((rel(manifest), error.position[0], f"invalid addon XML: {error}"))
+            continue
+        for element in tree.iter():
+            tag = element.tag.removeprefix("{http://www.blizzard.com/wow/ui/}")
+            if tag not in {"Script", "Include"}:
+                continue
+            for attribute in ("file", "virtualFile"):
+                filename = element.get(attribute)
+                if filename:
+                    path = (manifest.parent / filename.replace("\\", "/")).resolve()
+                    if path.suffix.lower() == ".xml":
+                        manifests.append(path)
+                    elif path.suffix.lower() == ".lua":
+                        xml_scripts.add(path)
     for path in source_files("*.lua"):
         name = rel(path)
         if ignored(path):
