@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.6] - 2026-12-09
+
+### Fixed
+
+- **A test stub no longer trips the consumers' multi-value lint.** The font stub in the tracker font spec now parenthesises its `select`, so addons that check out ForeverCore no longer fail their typecheck. (#1186)
+- **Core now runs the multi-value lint on its own Lua files, tests included, in the gate and in CI,** so the same class of hit is caught here before a consumer sees it. (#1187)
+
 ## [1.18.5] - 2026-12-09
 
 ### Fixed
