@@ -151,6 +151,56 @@ do
 	check(unattached == 1, "onUnattached fires once when attaching fails")
 end
 
+-- A login in combat parks the attach until combat ends, so the check waits and stays quiet while that attach succeeds.
+do
+	local t = harness.new({ deferReady = true })
+	local check = t.check
+	local TrackerSection = LoadSection(t)
+	local attached = false
+	t.ns.TrackerHost.Attach = function() end
+	t.ns.TrackerHost.IsAttached = function()
+		return attached
+	end
+	local unattached = 0
+	TrackerSection.Create("CombatLoginSection", {}, {
+		onUnattached = function()
+			unattached = unattached + 1
+		end,
+	})
+	t.setCombat(true)
+	t.ready()
+	t.drain()
+	t.tickDelayed()
+	t.tickDelayed()
+	check(unattached == 0, "no attach failure is reported while combat parks the attach")
+	t.setCombat(false)
+	attached = true
+	t.tickDelayed()
+	t.tickDelayed()
+	check(unattached == 0, "an attach that lands after combat is not reported")
+	attached = false
+	local t2 = harness.new({ deferReady = true })
+	local Section2 = LoadSection(t2)
+	t2.ns.TrackerHost.Attach = function() end
+	t2.ns.TrackerHost.IsAttached = function()
+		return false
+	end
+	local failed = 0
+	Section2.Create("CombatLoginFailSection", {}, {
+		onUnattached = function()
+			failed = failed + 1
+		end,
+	})
+	t2.setCombat(true)
+	t2.ready()
+	t2.drain()
+	t2.tickDelayed()
+	t2.setCombat(false)
+	t2.tickDelayed()
+	t2.tickDelayed()
+	t2.check(failed == 1, "an attach that still fails after combat is reported once")
+end
+
 -- The default CanUpdate holds the layout in combat, and a mixin's own CanUpdate wins.
 do
 	local t = harness.new({ deferReady = true })
