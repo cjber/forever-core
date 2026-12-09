@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.18.7] - 2026-12-09
+
+### Fixed
+
+- **Logging in during combat no longer prints a false "couldn't add a section to the objective tracker" message.** The section attaches once combat ends. (#1191)
+
 ## [1.18.6] - 2026-12-09
 
 ### Fixed
