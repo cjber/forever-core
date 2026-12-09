@@ -127,7 +127,7 @@ local function NewScalingText(textFont, width, fontEnv)
 		self.textScale = value
 	end
 	function text:GetLineHeight()
-		return select(2, self:GetFont())
+		return (select(2, self:GetFont()))
 	end
 	function text:GetWidth()
 		return self.width
