@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.18.5] - 2026-12-09
+
+### Fixed
+
+- **Tracker section headers no longer grow into giant dots under EllesmereUI.** A header set while EllesmereUI's custom quest tracker had shrunk the shared header font to 1 px no longer keeps that tiny height, so a long title such as Shortest Path's journey line stays at a readable size instead of scaling up and showing three dots, thanks to forleong for the report. (#1182)
+
 ## [1.18.4] - 2026-12-05
 
 ### Fixed
