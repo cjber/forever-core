@@ -112,6 +112,8 @@ jobs:
         run: python3 tools/check_core_name.py --base "$BASE"
       - run: python3 tools/check_core_name.py
       - run: python3 tools/check_api_docs.py
+      # The lint every consumer runs over the pinned core checkout, tests included.
+      - run: python3 tools/lint_multivalue.py
 
   visual-proof:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
