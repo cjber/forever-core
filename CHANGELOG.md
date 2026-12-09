@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.18.8] - 2026-12-09
+
+### Fixed
+
+- The tracker section's attach check now waits for combat to end instead of checking every few seconds through combat.
+
 ## [1.18.7] - 2026-12-09
 
 ### Fixed
