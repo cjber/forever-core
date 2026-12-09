@@ -2,6 +2,7 @@
 # The fast local gate: luacheck, StyLua, every spec (about a second, in parallel) and ruff over tools/.
 # `tools/gate --changed` lints only the files changed against origin/main and skips ruff when no tools/ or vendored
 # tooling Python changed.
+# The multi-value lint covers every Lua file, tests included, as consumers run it over the pinned core.
 # CI also runs the typecheck, the tools' unit tests, the native tracker spec and the project rules.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,6 +33,7 @@ else
   py=1
 fi
 
+python3 tools/lint_multivalue.py
 python3 .agents/skills/wow-forever-addon/tooling/forever_tools/specs.py
 if [ "$py" = 1 ]; then
   uv run --project tools --frozen --group dev ruff check tools
