@@ -11,6 +11,7 @@ function harness.new(options)
 	end
 	local function noop() end
 	local timers, readyFn, frames, releases, menus = {}, nil, {}, {}, {}
+	local waits = {}
 	local editModeCallbacks = {}
 	local delayed = {}
 	local animations, released = 0, 0
@@ -409,7 +410,13 @@ function harness.new(options)
 			end,
 		},
 		EventUtil = {
+			-- The host's world-ready wait is the first call, kept as readyFn/initializationEvents; every later wait
+			-- (a section's PLAYER_REGEN_ENABLED, say) is held in `waits` until ctx.fireWaits names its event.
 			ContinueAfterAllEvents = function(fn, ...)
+				if readyFn then
+					waits[#waits + 1] = { fn = fn, events = { ... } }
+					return
+				end
 				initializationEvents = { ... }
 				readyFn = fn
 			end,
@@ -623,6 +630,29 @@ function harness.new(options)
 	function ctx.recheck(event)
 		ctx.fire(event)
 		ctx.advanceSettling()
+	end
+	-- Runs the waits held for `event` and drops them, as the client does when it fires; the other waits stay held.
+	function ctx.fireWaits(event)
+		local held = waits
+		waits = {}
+		for _, wait in ipairs(held) do
+			local matched = false
+			for _, name in ipairs(wait.events) do
+				if name == event then
+					matched = true
+					break
+				end
+			end
+			if matched then
+				wait.fn()
+			else
+				waits[#waits + 1] = wait
+			end
+		end
+	end
+	-- How many finite timers (a 5 s check, say) are queued until ctx.tickDelayed runs them.
+	function ctx.pendingDelayed()
+		return #delayed
 	end
 	function ctx.tickDelayed()
 		local pending = delayed
