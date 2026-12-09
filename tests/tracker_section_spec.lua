@@ -39,6 +39,7 @@ do
 		return attach(module, setting, contract)
 	end
 	local contract = { menu = function() end }
+	local beforeCheck = t.pendingDelayed()
 	local module = TrackerSection.Create("SpecSection", {
 		SetHeader = function(self, text)
 			self.headerText = text
@@ -56,6 +57,7 @@ do
 	check(module.uiOrder == 7, "Create sets the section's order")
 	check(module.lineTemplate == "SpecLine", "Create sets the line template")
 	check(module.headerText == "Spec header", "Create sets the header")
+	check(t.pendingDelayed() == beforeCheck, "a section without onUnattached queues no attach check")
 	t.ready()
 	t.drain()
 	t.drain()
@@ -151,10 +153,21 @@ do
 	check(unattached == 1, "onUnattached fires once when attaching fails")
 end
 
--- A login in combat parks the attach until combat ends, so the check waits and stays quiet while that attach succeeds.
+-- A login in combat parks the attach until combat ends, so the check waits for PLAYER_REGEN_ENABLED with no timer
+-- running through combat, and stays quiet while that attach succeeds.
 do
 	local t = harness.new({ deferReady = true })
 	local check = t.check
+	-- Ticks the finite timers until the queue holds none: the host's Questie discovery stops after its window, a
+	-- check that repeats itself never does.
+	local function DrainDelayed(spec)
+		for _ = 1, 20 do
+			if spec.pendingDelayed() == 0 then
+				return
+			end
+			spec.tickDelayed()
+		end
+	end
 	local TrackerSection = LoadSection(t)
 	local attached = false
 	t.ns.TrackerHost.Attach = function() end
@@ -170,13 +183,14 @@ do
 	t.setCombat(true)
 	t.ready()
 	t.drain()
-	t.tickDelayed()
-	t.tickDelayed()
+	DrainDelayed(t)
+	check(t.pendingDelayed() == 0, "no attach check is queued while combat lasts")
 	check(unattached == 0, "no attach failure is reported while combat parks the attach")
 	t.setCombat(false)
 	attached = true
-	t.tickDelayed()
-	t.tickDelayed()
+	t.fireWaits("PLAYER_REGEN_ENABLED")
+	DrainDelayed(t)
+	check(t.pendingDelayed() == 0, "the post-combat check runs and stops")
 	check(unattached == 0, "an attach that lands after combat is not reported")
 	attached = false
 	local t2 = harness.new({ deferReady = true })
@@ -194,10 +208,11 @@ do
 	t2.setCombat(true)
 	t2.ready()
 	t2.drain()
-	t2.tickDelayed()
+	DrainDelayed(t2)
+	t2.check(t2.pendingDelayed() == 0, "the combat login queues no check through combat")
 	t2.setCombat(false)
-	t2.tickDelayed()
-	t2.tickDelayed()
+	t2.fireWaits("PLAYER_REGEN_ENABLED")
+	DrainDelayed(t2)
 	t2.check(failed == 1, "an attach that still fails after combat is reported once")
 end
 

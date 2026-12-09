@@ -98,21 +98,16 @@ function TrackerSection.Create(name, mixin, opts)
 	end
 	ns.AfterWorldEvents(function()
 		C_Timer.After(0, Attach)
-		-- Attach parks a section until combat ends, so the check waits for combat to end and then gives that attach the
-		-- same 5 s.
-		local waitedCombat = false
+		if type(opts.onUnattached) ~= "function" then
+			return
+		end
+		-- Attach parks a section until combat ends, so the check waits for PLAYER_REGEN_ENABLED and then gives that
+		-- attach the same 5 s.
 		local function CheckAttached()
-			if type(opts.onUnattached) ~= "function" then
-				return
-			end
 			if InCombatLockdown() then
-				waitedCombat = true
-				C_Timer.After(5, CheckAttached)
-				return
-			end
-			if waitedCombat then
-				waitedCombat = false
-				C_Timer.After(5, CheckAttached)
+				EventUtil.ContinueAfterAllEvents(function()
+					C_Timer.After(5, CheckAttached)
+				end, "PLAYER_REGEN_ENABLED")
 				return
 			end
 			if type(host.IsAttached) ~= "function" or not host.IsAttached(module) then
