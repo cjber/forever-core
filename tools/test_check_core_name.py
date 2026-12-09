@@ -121,6 +121,13 @@ class CheckCoreNameTest(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
 
+    def test_the_base_form_scans_lines_with_invalid_utf8_bytes(self):
+        (self.root / "docs" / "data.lua").write_bytes(b"-- packed\n\xda\xda not utf-8\n" + OLD.encode() + b"\n")
+        self.commit("packed data")
+        code, out = self.run_check("--base", "base")
+        self.assertEqual(code, 1, out)
+        self.assertIn("docs/data.lua:3: write ForeverCore, not '" + OLD + "'", out)
+
 
 if __name__ == "__main__":
     unittest.main()
