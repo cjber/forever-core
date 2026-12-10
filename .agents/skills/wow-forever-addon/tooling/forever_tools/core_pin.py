@@ -146,9 +146,7 @@ def tags_at(root):
     A consumer's release run deletes the same-version beta tags from its checkout before the packager reads the tags
     (the packager sorts a beta ahead of its release), so the beta a promotion releases is read from `origin` too.
     """
-    local = subprocess.run(
-        ["git", "tag", "--points-at", "HEAD"], cwd=root, capture_output=True, text=True, check=False
-    )
+    local = subprocess.run(["git", "tag", "--points-at", "HEAD"], cwd=root, capture_output=True, text=True, check=False)
     if local.returncode != 0:
         return None
     tags = {line.strip() for line in local.stdout.splitlines() if line.strip()}
