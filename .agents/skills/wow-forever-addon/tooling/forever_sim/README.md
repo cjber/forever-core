@@ -83,6 +83,7 @@ means something; the walk still covers only the repository's own widgets.
 | `sim:noisy{ seed, itemsPerFrame, failPercent, bagPercent, merchantPercent }`, `sim:noisy(false)` | a noisy client: every frame, seeded GET_ITEM_INFO_RECEIVED and ITEM_DATA_LOAD_RESULT pairs for random item IDs with some loads failed, BAG_UPDATE churn then BAG_UPDATE_DELAYED, and MERCHANT_UPDATE while the merchant is open; a requested load of a known item fails at the same rate; `sim.noise.fired` counts what it raised. A consumer spec runs it with `sim.work` to assert its work per event stays flat |
 | `sim.work.reset()`, `sim.work.paths[label]`, `sim.work.measure(label, f, ...)` | the work counter: every event is measured under its own name, and `measure` wraps any other path (a tooltip, a click, a callback), returning that run's `{ handlers, apiCalls }` and then `f`'s results; each `paths` entry holds `runs`, `handlers`, `apiCalls`, `maxHandlers` and `maxApiCalls` |
 | `sim:rect(frame)`, `sim:overlap(a, b)`, `sim:expectNoOverlap(a, b)`, `sim:expectOnScreen(frame)` | layout |
+| `sim:instructions()` | the VM instructions the simulated client has run since it started, in whole 1,000s; a scenario that counts work reads this instead of installing a hook (the clock owns the VM's one hook) |
 
 `sim.world` holds what the client reports: `player`, `units` (target, mouseover...), `group`, `professions`,
 `items`, `spells`, `maps`, `waypoint`, `achievements`. `sim.impl["C_Namespace.Function"] = function(...) end`
@@ -168,6 +169,14 @@ end)
   A scenario's `sim.world.items[id]` wins over the client row, for an item the build lacks or a link a spec fixes.
   Bags (`sim.world.bags`), merchant sales and quest rewards hold only items one of the two knows, so a scenario
   cannot invent an item the client would never show.
+- **Virtual CPU clock**: `debugprofilestop()` returns the simulated frame clock (`sim.time * 1000`, which
+  `sim:advance` moves) plus the Lua work executed, priced at a fixed 100,000 VM instructions per millisecond (10 ns
+  each, from a measured retail-client loop; `clock.lua` names the measurement). Instructions are counted with a
+  `debug.sethook` count hook, so the reading never depends on the host's speed or load: an addon that slices a
+  frame's work by milliseconds does the same work per frame on every runner. The JIT is turned off while the
+  simulator runs, because a count hook does not fire inside a compiled trace, and the simulator's one hook also
+  carries the optional `FOREVER_SIM_HOOK=1` taint call watch (LuaJIT keeps one hook per VM). Readings never go back;
+  `debugprofilestart` moves their origin as it does in the client. `os.clock()` in `G.os` stays the host's clock.
 - **Work per path**: `sim.work` counts, per event and per path a spec wraps in `measure`, the handlers dispatched and
   the documented API calls tainted code made, nested paths counting in their parent too. Counts are deterministic, so
   a bench asserts an upper bound on one path's work; the in-game per-frame cost is !!DevPerf's per-event split.
@@ -195,6 +204,9 @@ end)
   can load one by name. The gamepad action bars and the action-button templates they inherit are booted.
 - `secret == x` is always false, and a secret used as a table key is not caught.
 - Units, recipes and maps are scenario data, not the game's databases.
+- Scenario code must not call `debug.sethook`: the virtual CPU clock owns the VM's one hook, so the runner refuses
+  the call with where to read instructions instead, and fails a scenario that replaces the hook another way. A
+  scenario that counts work reads `sim:instructions()`.
 - `GetItemInfo`'s `isCraftingReagent` is always false (the client derives it from item flags), and items given to
   the bags never merge into an existing stack.
 - A client boots in about 2-4 s of CPU time. A suite belongs in its own CI job, not the fast gate.
