@@ -180,6 +180,15 @@ CreateSettingsListSectionHeaderInitializer = nil
 ---@field ProfessionsOverviewTab? ForeverProfessionNativeTab
 ---@field rightProfessionTabs? ForeverProfessionNativeTab[]
 
+-- Naowh Forever's professions module: its Render calls and window are the only signal its skin gives when it docks the
+-- client's side tabs.
+---@class ForeverNaowhProfessions
+---@field State { frame: Frame? }
+---@field Window { Render: function }
+---@field Book { Render: function }
+---@class ForeverNaowhNamespace
+---@field Professions? ForeverNaowhProfessions
+
 -- UI/QuestLogTabs.lua: the client's protected call, which keeps a panel's error from breaking the module's switch.
 ---@param fn function
 function securecallfunction(fn, ...) end

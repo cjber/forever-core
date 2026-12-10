@@ -328,8 +328,24 @@ local function newWorld()
 		created = {},
 		callbacks = {},
 		timers = {},
+		loaded = {},
+		hooked = {},
 	}
 	_G.ProfessionsFrame = pf
+	_G.NaowhForever = nil
+	_G.C_AddOns = {
+		IsAddOnLoaded = function(name)
+			return world.loaded[name] == true
+		end,
+	}
+	_G.hooksecurefunc = function(target, key, handler)
+		world.hooked[#world.hooked + 1] = target
+		local original = target[key]
+		target[key] = function(...)
+			original(...)
+			handler(...)
+		end
+	end
 	_G.InCombatLockdown = function()
 		return world.combat == true
 	end
@@ -379,6 +395,36 @@ local function runNextFrame(world)
 	for _, callback in ipairs(timers) do
 		callback()
 	end
+end
+
+-- The module's own ADDON_LOADED listener, when Naowh Forever was not loaded at Install.
+local function addonLoader(world)
+	for _, frame in ipairs(world.created) do
+		if frame.events and frame.events.ADDON_LOADED then
+			return frame
+		end
+	end
+	return nil
+end
+
+local function loadAddon(world, name)
+	local loader = addonLoader(world)
+	if not loader then
+		return false
+	end
+	loader.scripts.OnEvent(loader, "ADDON_LOADED", name)
+	return true
+end
+
+-- A stand-in for Naowh Forever's professions module. Its Window.Render docks the client's side tabs, as its takeover
+-- does after every activation; its window is the frame it hides when it deactivates.
+local function newNaowh(world, dock)
+	local P = { State = {}, Window = {}, Book = {} }
+	P.Window.Render = dock or function() end
+	P.Book.Render = function() end
+	_G.NaowhForever = { Professions = P }
+	world.loaded.NaowhForever_Professions = true
+	return P
 end
 
 -- Two frames share surface where they currently sit.
@@ -777,47 +823,103 @@ assert(hangingTab.points[2] == hanging.native1, "a tab hanging off ours was used
 assert(hangingTab.points[2] ~= hangingForeign, "the column anchored to a tab that hangs off it")
 
 -- A skin replaces the window: it hides the client window with alpha 0 and lifts the client's side tabs above its own
--- window. Our tab and selected page follow the tab they dock under, so a player still sees and clicks them.
+-- window. Naowh's Render is called right after its dock, so our tab and selected page follow without a layout event.
 local skinned = newWorld()
+local skin = newNaowh(skinned, function()
+	skinned.frame:SetAlpha(0)
+	skinned.native1:SetIgnoreParentAlpha(true)
+	skinned.native1:SetFrameStrata("DIALOG")
+	skinned.native1:SetFrameLevel(100)
+end)
+skin.State.frame = newFrame("NaowhForeverProfessions")
+skin.State.frame.shown = true
 local skinnedApi = load({})
 local skinnedTab, skinnedPage = registerOne(skinnedApi, "skillup")
+local otherTab, otherPage = registerOne(skinnedApi, "commissions")
 local tabStrata, tabLevel = skinnedTab:GetFrameStrata(), skinnedTab:GetFrameLevel()
 local pageStrata, pageLevel = skinnedPage:GetFrameStrata(), skinnedPage:GetFrameLevel()
-skinned.frame:SetAlpha(0)
-skinned.native1:SetIgnoreParentAlpha(true)
-skinned.native1:SetFrameStrata("DIALOG")
-skinned.native1:SetFrameLevel(100)
-_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", skinned.frame, 2)
+local otherStrata, otherLevel = otherPage:GetFrameStrata(), otherPage:GetFrameLevel()
+local nativeStrata, nativeLevel = skinned.native1:GetFrameStrata(), skinned.native1:GetFrameLevel()
+local windowLevel = skinned.frame:GetFrameLevel()
+local tabOffset = tabLevel - windowLevel
+skin.Window.Render()
 assert(skinnedTab:IsIgnoringParentAlpha(), "our tab still inherits the hidden window's alpha")
 assert(skinnedTab:GetFrameStrata() == "DIALOG", "our tab did not take the native tab's strata")
 assert(skinnedTab:GetFrameLevel() == 100, "our tab did not take the native tab's level")
+assert(#skinned.hooked == 2, "the skin's Render calls were not hooked")
 skinnedApi.Select("skillup")
 assert(skinnedPage:IsIgnoringParentAlpha(), "the selected page still inherits the hidden window's alpha")
 assert(skinnedPage:GetFrameStrata() == "DIALOG", "the selected page did not take the native tab's strata")
 assert(skinnedPage:GetFrameLevel() == 100, "the selected page did not take the native tab's level")
 
--- The skin undocks: the client's tabs stop ignoring parent alpha and the window is shown again. The next layout
--- trigger gives our tab and page back exactly the presentation they had before the lift.
+-- Selecting another registered tab hands the old page back its own presentation and lifts the new one.
+skinnedApi.Select("commissions")
+assert(not skinnedPage:IsIgnoringParentAlpha(), "the deselected page kept ignoring the window's alpha")
+assert(skinnedPage:GetFrameStrata() == pageStrata, "the deselected page kept the skin's strata")
+assert(skinnedPage:GetFrameLevel() == pageLevel, "the deselected page kept the skin's level")
+assert(otherPage:IsIgnoringParentAlpha(), "the new selected page did not ignore the window's alpha")
+assert(otherPage:GetFrameStrata() == "DIALOG", "the new selected page did not take the native tab's strata")
+assert(otherPage:GetFrameLevel() == 100, "the new selected page did not take the native tab's level")
+assert(otherTab:IsIgnoringParentAlpha() and otherTab:GetFrameStrata() == "DIALOG", "the second tab was not lifted")
+
+-- The window rises while the skin is docked. The skin deactivates by hiding its window and then undocking the tabs,
+-- so the next frame a hide queues gives our tab and page back their own presentation, with the tab's level kept as
+-- its offset from the window's new level.
+skinned.frame:SetFrameLevel(windowLevel + 5)
+skin.State.frame:Hide()
 skinned.native1:SetIgnoreParentAlpha(false)
-skinned.native1:SetFrameStrata(tabStrata)
-skinned.native1:SetFrameLevel(tabLevel)
+skinned.native1:SetFrameStrata(nativeStrata)
+skinned.native1:SetFrameLevel(nativeLevel)
 skinned.frame:SetAlpha(1)
-_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", skinned.frame, 2)
+runNextFrame(skinned)
 assert(not skinnedTab:IsIgnoringParentAlpha(), "our tab kept ignoring the window's alpha after the skin undocked")
 assert(skinnedTab:GetFrameStrata() == tabStrata, "our tab kept the skin's strata after it undocked")
-assert(skinnedTab:GetFrameLevel() == tabLevel, "our tab kept the skin's level after it undocked")
-assert(not skinnedPage:IsIgnoringParentAlpha(), "the page kept ignoring the window's alpha after the skin undocked")
-assert(skinnedPage:GetFrameStrata() == pageStrata, "the page kept the skin's strata after it undocked")
-assert(skinnedPage:GetFrameLevel() == pageLevel, "the page kept the skin's level after it undocked")
+assert(
+	skinnedTab:GetFrameLevel() == skinned.frame:GetFrameLevel() + tabOffset,
+	"our tab kept the skin's level after it undocked"
+)
+assert(not otherPage:IsIgnoringParentAlpha(), "the page kept ignoring the window's alpha after the skin undocked")
+assert(otherPage:GetFrameStrata() == otherStrata, "the page kept the skin's strata after it undocked")
+assert(otherPage:GetFrameLevel() == otherLevel, "the page kept the skin's level after it undocked")
 
--- Without a skin, nothing about presentation changes: no lift call reaches our tab or our page.
+-- A skin that loads after us is picked up from its own ADDON_LOADED, and its next Render still docks our tab.
+local lateLoaded = newWorld()
+local lateLoadedApi = load({})
+local lateLoadedTab, lateLoadedPage = registerOne(lateLoadedApi, "skillup")
+local lateLoader = addonLoader(lateLoaded)
+assert(lateLoader, "no ADDON_LOADED listener for a skin loaded after us")
+local lateSkin = newNaowh(lateLoaded, function()
+	lateLoaded.frame:SetAlpha(0)
+	lateLoaded.native1:SetIgnoreParentAlpha(true)
+	lateLoaded.native1:SetFrameStrata("DIALOG")
+	lateLoaded.native1:SetFrameLevel(100)
+end)
+lateSkin.State.frame = newFrame("NaowhForeverProfessions")
+lateSkin.State.frame.shown = true
+loadAddon(lateLoaded, "NaowhForever_Professions")
+assert(not lateLoader.events.ADDON_LOADED, "the ADDON_LOADED listener stayed registered")
+assert(#lateLoaded.hooked == 2, "the late skin's Render calls were not hooked")
+lateSkin.Window.Render()
+assert(lateLoadedTab:IsIgnoringParentAlpha(), "a late skin did not lift our tab")
+assert(
+	lateLoadedTab:GetFrameStrata() == "DIALOG" and lateLoadedTab:GetFrameLevel() == 100,
+	"a late skin's tab presentation"
+)
+lateLoadedApi.Select("skillup")
+assert(lateLoadedPage:IsIgnoringParentAlpha(), "a late skin did not lift the selected page")
+
+-- Without a skin, nothing is hooked and no lift call reaches our tab or our page.
 local plain = newWorld()
 local plainApi = load({})
 local plainTab, plainPage = registerOne(plainApi, "skillup")
+assert(addonLoader(plain), "no ADDON_LOADED listener for a possible late skin")
+loadAddon(plain, "SomeOtherAddon")
+_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", plain.frame, 2)
 plainApi.Select("skillup")
 plainApi.ShowNative()
 assert(plainTab.liftCalls == 0, "an unskinned tab was lifted")
 assert(plainPage.liftCalls == 0, "an unskinned page was lifted")
+assert(#plain.hooked == 0, "a frame or table was hooked without a skin")
 assert(plain.frame:GetAlpha() == 1, "an unskinned window lost its alpha")
 
 print("profession_tabs_spec: ok")

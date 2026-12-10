@@ -209,7 +209,8 @@ end
 ---@class ForeverProfessionLifted
 ---@field ignoreParentAlpha boolean
 ---@field strata FrameStrata
----@field level number
+---@field level number the frame's own level, for a frame with no parent
+---@field offset number? the level above the parent's own
 ---@type table<Frame, ForeverProfessionLifted>
 local lifted = {}
 
@@ -221,10 +222,13 @@ local lifted = {}
 local function Lift(frame, native)
 	local saved = lifted[frame]
 	if not saved then
+		local level = frame:GetFrameLevel()
+		local parent = frame:GetParent()
 		saved = {
 			ignoreParentAlpha = frame:IsIgnoringParentAlpha(),
 			strata = frame:GetFrameStrata(),
-			level = frame:GetFrameLevel(),
+			level = level,
+			offset = parent and level - parent:GetFrameLevel() or nil,
 		}
 		lifted[frame] = saved
 	end
@@ -240,9 +244,15 @@ local function Restore(frame)
 		return
 	end
 	lifted[frame] = nil
+	local parent = frame:GetParent()
+	local level = saved.level
+	if saved.offset and parent then
+		-- The frame's level moves with its parent's, so only the offset belongs to the frame.
+		level = parent:GetFrameLevel() + saved.offset
+	end
 	frame:SetIgnoreParentAlpha(saved.ignoreParentAlpha)
 	frame:SetFrameStrata(saved.strata)
-	frame:SetFrameLevel(saved.level)
+	frame:SetFrameLevel(level)
 end
 
 -- Hold our tabs, and the selected page, at the presentation of the native tab they dock under, and give each frame
@@ -253,20 +263,77 @@ ApplyPresentation = function()
 		return
 	end
 	local native = LastNativeTab()
-	local liftedColumn = native and native:IsIgnoringParentAlpha()
+	local liftedColumn = native ~= nil and native:IsIgnoringParentAlpha()
 	local selected = selectedKey and tabs[selectedKey]
 	for _, entry in ipairs(order) do
-		if liftedColumn and native then
-			Lift(entry.tab, native)
+		if liftedColumn then
+			Lift(entry.tab, native --[[@as ForeverProfessionNativeTab]])
 		else
 			Restore(entry.tab)
 		end
-		if liftedColumn and native and entry == selected then
-			Lift(entry.spec.page, native)
+		if liftedColumn and entry == selected then
+			Lift(entry.spec.page, native --[[@as ForeverProfessionNativeTab]])
 		else
 			Restore(entry.spec.page)
 		end
 	end
+end
+
+-- Naowh Forever's professions skin is the only surface that lifts the client's side tabs, and its own Render calls and
+-- window are the only signal it gives when it docks or undocks them.
+---@type ForeverNaowhProfessions?
+local skinModule
+local skinHooked = false
+---@type Frame?
+local skinFrame
+
+local function Sync()
+	ApplyPresentation()
+	local frame = skinModule and skinModule.State.frame
+	if frame and frame ~= skinFrame then
+		skinFrame = frame
+		-- Its Deactivate hides the window before it undocks the tabs, so the next frame sees the final state.
+		frame:HookScript("OnHide", function()
+			C_Timer.After(0, ApplyPresentation)
+		end)
+	end
+end
+
+local function HookSkin()
+	if skinHooked or not C_AddOns.IsAddOnLoaded("NaowhForever_Professions") then
+		return
+	end
+	local skin = _G.NaowhForever --[[@as ForeverNaowhNamespace?]]
+	local professions = skin and skin.Professions
+	if not professions or type(professions.Window) ~= "table" or type(professions.Book) ~= "table" then
+		return
+	end
+	skinHooked = true
+	skinModule = professions
+	if type(professions.Window.Render) == "function" then
+		hooksecurefunc(professions.Window, "Render", Sync)
+	end
+	if type(professions.Book.Render) == "function" then
+		hooksecurefunc(professions.Book, "Render", Sync)
+	end
+	Sync()
+end
+
+-- Its files load in their own order, so a module read before its addon is loaded waits for that addon's own event.
+local function WatchForSkin()
+	HookSkin()
+	if skinHooked or C_AddOns.IsAddOnLoaded("NaowhForever_Professions") then
+		return
+	end
+	local loader = CreateFrame("Frame")
+	loader:RegisterEvent("ADDON_LOADED")
+	loader:SetScript("OnEvent", function(self, _, name)
+		if name ~= "NaowhForever_Professions" then
+			return
+		end
+		self:UnregisterEvent("ADDON_LOADED")
+		HookSkin()
+	end)
 end
 
 -- Whether a frame is one of the tabs this module builds. Our own tabs sit in the same column, so they are never a slot
@@ -513,6 +580,7 @@ local function Install()
 	installed = true
 	HookNativePages()
 	HookNativeTabs()
+	WatchForSkin()
 	-- The client resizes and rebuilds its own column through its own paths. Events and engine hooks tell us when the
 	-- layout is done; nothing of the client's methods is replaced or called.
 	local window = Window() --[[@as ForeverProfessionsWindow]]
