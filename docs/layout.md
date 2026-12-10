@@ -195,7 +195,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   core is missing.
   The pin, the external and the TOC field are compared by `forever_tools/core_pin.py`, whose `--latest` form also
   requires the pin to name cjber/forever-core's latest published GitHub release, read with `GH_TOKEN` or
-  `GITHUB_TOKEN` when either is set. It fails closed when that release cannot be read. The package job compares the three copies offline in every
+  `GITHUB_TOKEN` when either is set. It fails closed when that release cannot be read, except that tagging `vX.Y.Z` on
+  the commit that already carries `vX.Y.Z-beta.N` keeps the pin the beta shipped with. The package job compares the three copies offline in every
   consumer as part of `tools/check_package.py`, and `tools/sync_consumers.py` inserts the latest-release gate directly above the
   packager in each consumer's `release.yml`, so a commit that moves one copy without the others, or a core release that
   lands between CI and the upload, fails before a player is downgraded. This gate also checks that each published

@@ -217,7 +217,7 @@ v2.7.0, `release.sh`) marks any tag containing `beta` as `file_type=beta`: Curse
 release with `prerelease: true`. The release notes are the `X.Y.Z` entry (`changelog.py` reads it for the beta tag),
 the TOC `## Version` is `X.Y.Z-beta.1`, and `release_check.py` treats `vX.Y.Z-beta.1` and `vX.Y.Z` as separate builds.
 A beta is never core's latest GitHub release, so no consumer pin moves to it, and the consumer sync starts only for
-the full release.
+the full release; promotion keeps the beta's pin because it releases the core the beta soaked with.
 
 After 48 hours with no regression report, tag the same commit `vX.Y.Z` to promote it; the full release publishes a
 second package, so the checks above apply again. A fix that must change the beta needs `-beta.2` on a new commit.
