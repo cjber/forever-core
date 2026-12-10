@@ -2,10 +2,12 @@
 
 import contextlib
 import io
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from forever_tools import core_pin
 
@@ -222,6 +224,77 @@ class ReleasePrepPinTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new CHANGELOG.md version heading", result.stdout)
+
+
+class BetaPromotionPinTest(unittest.TestCase):
+    """--latest accepts a promotion of a commit's own beta, whose pin passed when the beta shipped."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "macro-assist-forever"
+        (self.root / "tools").mkdir(parents=True)
+        git(self.root, "init", "--quiet", "--initial-branch=main")
+        git(self.root, "config", "user.email", "test@example.com")
+        git(self.root, "config", "user.name", "Test")
+        git(self.root, "config", "commit.gpgsign", "false")
+        (self.root / "tools/forever-core.txt").write_text("v1.18.4\n", encoding="utf-8")
+        (self.root / ".pkgmeta").write_text(
+            "package-as: MacroAssist\n\nembedded-libraries:\n  - forevercore\n",
+            encoding="utf-8",
+        )
+        (self.root / "MacroAssist.toc").write_text(
+            "## Interface: 16001\n## OptionalDeps: ForeverCore\n## X-Forever-Core: v1.18.4\n"
+            "## X-Forever-Core-Embed: 1\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "--quiet", "-m", "the beta's bits")
+
+    def tag(self, *names):
+        for name in names:
+            git(self.root, "tag", name)
+
+    def latest(self, ref):
+        """The release gate's failures for a run whose ref is `ref`, against a core that has moved to v1.18.8."""
+        with mock.patch.dict(os.environ, {"GITHUB_REF_NAME": ref}):
+            return core_pin.check_latest(self.root, fetch=lambda: "v1.18.8")
+
+    def test_promoting_the_beta_commit_keeps_the_pin_the_beta_shipped_with(self):
+        self.tag("v0.8.30-beta.1", "v0.8.30")
+        self.assertEqual(self.latest("v0.8.30"), [])
+
+    def test_a_manual_release_reads_the_tag_it_created_at_head(self):
+        self.tag("v0.8.30-beta.1", "v0.8.30")
+        self.assertEqual(self.latest("main"), [])
+
+    def test_a_release_commit_without_its_beta_still_needs_the_latest_core(self):
+        self.tag("v0.8.30")
+        failures = self.latest("v0.8.30")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("pin v1.18.4, core's latest release is v1.18.8", failures[0])
+
+    def test_another_versions_beta_does_not_promote_this_release(self):
+        self.tag("v0.8.29-beta.1", "v0.8.30")
+        failures = self.latest("v0.8.30")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("pin v1.18.4, core's latest release is v1.18.8", failures[0])
+
+    def test_releasing_the_beta_itself_still_needs_the_latest_core(self):
+        self.tag("v0.8.30-beta.1")
+        failures = self.latest("v0.8.30-beta.1")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("pin v1.18.4, core's latest release is v1.18.8", failures[0])
+
+    def test_the_gate_reports_a_promotion_rather_than_the_latest_release(self):
+        self.tag("v0.8.30-beta.1", "v0.8.30")
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_REF_NAME": "v0.8.30"}),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(core_pin.main(self.root, True, fetch=lambda: "v1.18.8"), 0)
+        self.assertIn("this commit promotes its beta", out.getvalue())
 
 
 if __name__ == "__main__":

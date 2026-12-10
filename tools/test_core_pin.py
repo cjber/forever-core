@@ -3,6 +3,7 @@
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -291,6 +292,56 @@ class CorePinTest(unittest.TestCase):
             self.assertEqual(package.main(self.root, policy, []), 0)
         latest.assert_not_called()
         network.assert_not_called()
+
+
+class BetaPromotionGateTest(unittest.TestCase):
+    """The release gate accepts the pin a beta shipped with when its own commit is tagged for release."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "macro-assist-forever"
+        (self.root / "tools").mkdir(parents=True)
+        (self.root / "tools/forever-core.txt").write_text("v1.4.0\n", encoding="utf-8")
+        (self.root / ".pkgmeta").write_text(
+            "package-as: MacroAssist\n\nembedded-libraries:\n  - forevercore\n", encoding="utf-8"
+        )
+        (self.root / "MacroAssist.toc").write_text(
+            "## Interface: 16001\n## OptionalDeps: ForeverCore\n## X-Forever-Core: v1.4.0\n"
+            "## X-Forever-Core-Embed: 1\n",
+            encoding="utf-8",
+        )
+        for args in (
+            ("init", "--quiet", "--initial-branch=main"),
+            ("config", "user.email", "test@example.com"),
+            ("config", "user.name", "Test"),
+            ("config", "commit.gpgsign", "false"),
+            ("add", "-A"),
+            ("commit", "--quiet", "-m", "the beta's bits"),
+        ):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+
+    def tag(self, *names):
+        for name in names:
+            subprocess.run(["git", "tag", name], cwd=self.root, check=True, capture_output=True)
+
+    def gate(self, ref):
+        with mock.patch.dict(os.environ, {"GITHUB_REF_NAME": ref}):
+            return core_pin.check_latest(self.root, fetch=lambda: "v1.5.0")
+
+    def test_promoting_its_own_beta_passes_the_pin_the_beta_shipped_with(self):
+        self.tag("v0.8.30-beta.2", "v0.8.30")
+        self.assertEqual(self.gate("v0.8.30"), [])
+
+    def test_a_release_without_its_beta_still_needs_the_latest_core(self):
+        self.tag("v0.8.30")
+        failures = self.gate("v0.8.30")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("pin v1.4.0, core's latest release is v1.5.0", failures[0])
+
+    def test_another_versions_beta_does_not_count(self):
+        self.tag("v0.8.29-beta.1", "v0.8.30")
+        self.assertEqual(len(self.gate("v0.8.30")), 1)
 
 
 if __name__ == "__main__":
