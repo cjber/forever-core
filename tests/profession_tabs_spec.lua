@@ -470,9 +470,9 @@ local world = newWorld()
 local ns = {}
 local api = load(ns)
 assert(api, "no profession tabs API")
--- Minor 2 is the native-page hiding contract: an addon can tell a core that hides the native profession pages beneath
--- its selected page (and restores them on hand-back) from the older core that drew over them.
-assert(api.minor == 2, "the module's minor is 2")
+-- Minor 3 is the presentation contract: an addon can tell a core that lifts the selected page with the tabs under a
+-- skin, so the page has to hold everything it draws, from the older core that left it beneath the hidden window.
+assert(api.minor == 3, "the module's minor is 3")
 
 local pageA = newFrame("ForeverCommissionsPage")
 local pageB = newFrame("ForeverSkillUpPage")

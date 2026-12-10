@@ -595,8 +595,10 @@ end
 local api = {}
 
 -- The module's own version, raised with each member it adds. SetMinWidth arrived in minor 1; minor 2 means native
--- profession pages are hidden beneath a selected addon page, and restored when the window is handed back.
-api.minor = 2
+-- profession pages are hidden beneath a selected addon page, and restored when the window is handed back; minor 3
+-- means a selected page and the tabs follow a skin that lifts the client's side tabs above a hidden window, so the
+-- page must hold everything it shows as its descendants.
+api.minor = 3
 
 ---@param key string
 ---@param spec ForeverProfessionTabSpec
