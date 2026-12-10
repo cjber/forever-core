@@ -286,6 +286,17 @@ class BetaPromotionPinTest(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("pin v1.18.4, core's latest release is v1.18.8", failures[0])
 
+    def test_a_beta_tag_deleted_from_the_checkout_is_read_from_origin(self):
+        # The release run deletes the same-version beta from its checkout before this gate; origin still has it.
+        origin = Path(self.tmp.name) / "origin.git"
+        git(self.root, "init", "--quiet", "--bare", str(origin))
+        git(self.root, "remote", "add", "origin", str(origin))
+        git(self.root, "tag", "-a", "-m", "beta", "v0.8.30-beta.1")
+        git(self.root, "push", "--quiet", "origin", "main", "v0.8.30-beta.1")
+        git(self.root, "tag", "--delete", "v0.8.30-beta.1")
+        self.tag("v0.8.30")
+        self.assertEqual(self.latest("v0.8.30"), [])
+
     def test_the_gate_reports_a_promotion_rather_than_the_latest_release(self):
         self.tag("v0.8.30-beta.1", "v0.8.30")
         out = io.StringIO()
