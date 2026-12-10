@@ -66,6 +66,10 @@ local function newFrame(name, parent)
 		alpha = 1,
 		width = 32,
 		height = 40,
+		ignoreParentAlpha = false,
+		strata = "MEDIUM",
+		frameLevel = 1,
+		liftCalls = 0,
 	}
 	if parent then
 		parent.children[#parent.children + 1] = frame
@@ -142,6 +146,30 @@ local function newFrame(name, parent)
 	end
 	function frame:GetAlpha()
 		return self.alpha
+	end
+	function frame:SetIgnoreParentAlpha(value)
+		self.ignoreParentAlpha = value
+		self.liftCalls = self.liftCalls + 1
+	end
+	function frame:IsIgnoringParentAlpha()
+		self.liftCalls = self.liftCalls + 1
+		return self.ignoreParentAlpha
+	end
+	function frame:SetFrameStrata(value)
+		self.strata = value
+		self.liftCalls = self.liftCalls + 1
+	end
+	function frame:GetFrameStrata()
+		self.liftCalls = self.liftCalls + 1
+		return self.strata
+	end
+	function frame:SetFrameLevel(value)
+		self.frameLevel = value
+		self.liftCalls = self.liftCalls + 1
+	end
+	function frame:GetFrameLevel()
+		self.liftCalls = self.liftCalls + 1
+		return self.frameLevel
 	end
 	function frame:Show()
 		self.shown = true
@@ -366,7 +394,7 @@ end
 -- One registration, with a page of its own, in a world of its own.
 local function registerOne(api, key)
 	local page = newFrame("Page" .. key)
-	return api.Register(key, { icon = "Interface\\Icons\\INV_Misc_Note_01", tooltip = key, page = page })
+	return api.Register(key, { icon = "Interface\\Icons\\INV_Misc_Note_01", tooltip = key, page = page }), page
 end
 
 local function assertOnePage(shown, hidden, label)
@@ -747,5 +775,49 @@ hangingForeign:Show()
 _G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", hanging.frame, 2)
 assert(hangingTab.points[2] == hanging.native1, "a tab hanging off ours was used as the anchor")
 assert(hangingTab.points[2] ~= hangingForeign, "the column anchored to a tab that hangs off it")
+
+-- A skin replaces the window: it hides the client window with alpha 0 and lifts the client's side tabs above its own
+-- window. Our tab and selected page follow the tab they dock under, so a player still sees and clicks them.
+local skinned = newWorld()
+local skinnedApi = load({})
+local skinnedTab, skinnedPage = registerOne(skinnedApi, "skillup")
+local tabStrata, tabLevel = skinnedTab:GetFrameStrata(), skinnedTab:GetFrameLevel()
+local pageStrata, pageLevel = skinnedPage:GetFrameStrata(), skinnedPage:GetFrameLevel()
+skinned.frame:SetAlpha(0)
+skinned.native1:SetIgnoreParentAlpha(true)
+skinned.native1:SetFrameStrata("DIALOG")
+skinned.native1:SetFrameLevel(100)
+_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", skinned.frame, 2)
+assert(skinnedTab:IsIgnoringParentAlpha(), "our tab still inherits the hidden window's alpha")
+assert(skinnedTab:GetFrameStrata() == "DIALOG", "our tab did not take the native tab's strata")
+assert(skinnedTab:GetFrameLevel() == 100, "our tab did not take the native tab's level")
+skinnedApi.Select("skillup")
+assert(skinnedPage:IsIgnoringParentAlpha(), "the selected page still inherits the hidden window's alpha")
+assert(skinnedPage:GetFrameStrata() == "DIALOG", "the selected page did not take the native tab's strata")
+assert(skinnedPage:GetFrameLevel() == 100, "the selected page did not take the native tab's level")
+
+-- The skin undocks: the client's tabs stop ignoring parent alpha and the window is shown again. The next layout
+-- trigger gives our tab and page back exactly the presentation they had before the lift.
+skinned.native1:SetIgnoreParentAlpha(false)
+skinned.native1:SetFrameStrata(tabStrata)
+skinned.native1:SetFrameLevel(tabLevel)
+skinned.frame:SetAlpha(1)
+_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", skinned.frame, 2)
+assert(not skinnedTab:IsIgnoringParentAlpha(), "our tab kept ignoring the window's alpha after the skin undocked")
+assert(skinnedTab:GetFrameStrata() == tabStrata, "our tab kept the skin's strata after it undocked")
+assert(skinnedTab:GetFrameLevel() == tabLevel, "our tab kept the skin's level after it undocked")
+assert(not skinnedPage:IsIgnoringParentAlpha(), "the page kept ignoring the window's alpha after the skin undocked")
+assert(skinnedPage:GetFrameStrata() == pageStrata, "the page kept the skin's strata after it undocked")
+assert(skinnedPage:GetFrameLevel() == pageLevel, "the page kept the skin's level after it undocked")
+
+-- Without a skin, nothing about presentation changes: no lift call reaches our tab or our page.
+local plain = newWorld()
+local plainApi = load({})
+local plainTab, plainPage = registerOne(plainApi, "skillup")
+plainApi.Select("skillup")
+plainApi.ShowNative()
+assert(plainTab.liftCalls == 0, "an unskinned tab was lifted")
+assert(plainPage.liftCalls == 0, "an unskinned page was lifted")
+assert(plain.frame:GetAlpha() == 1, "an unskinned window lost its alpha")
 
 print("profession_tabs_spec: ok")

@@ -5,7 +5,8 @@ local _, ns = ...
 -- a tab; core places every tab under the client's own side tabs in registration order, and selecting one shows that
 -- page in place of the others. Native pages stay in Blizzard's ownership, so the client keeps its own page and
 -- gamepad bookkeeping; custom pages are alpha-hidden around the native page while selected. The window uses the
--- custom width only while a custom page is selected; native pages keep the client's own width.
+-- custom width only while a custom page is selected; native pages keep the client's own width. A skin that lifts the
+-- client's side tabs out of the window's alpha and strata carries our column and its selected page with it.
 
 ---@class ForeverProfessionTabEntry
 ---@field key string
@@ -40,6 +41,7 @@ local watcher
 local Queue
 local EnforceWidth
 local ApplyPages
+local ApplyPresentation
 local RecomputeWidth
 local Anchor
 
@@ -148,6 +150,7 @@ ApplyPages = function()
 	for _, entry in ipairs(order) do
 		entry.spec.page:SetShown(entry == selected)
 	end
+	ApplyPresentation()
 	if selected then
 		HideNativePages()
 	end
@@ -200,6 +203,70 @@ local function LastNativeTab()
 		end
 	end
 	return last
+end
+
+-- Our frames' own presentation, saved the first time a skin lifted the column, so undocking restores it exactly.
+---@class ForeverProfessionLifted
+---@field ignoreParentAlpha boolean
+---@field strata FrameStrata
+---@field level number
+---@type table<Frame, ForeverProfessionLifted>
+local lifted = {}
+
+-- A skin can draw its own window over the client's and lift the client's side tabs out of the window's alpha and
+-- strata. Our column and its selected page follow the tab the column starts under, so they stay visible and clickable
+-- there; the rest of the time they carry no change of their own.
+---@param frame Frame
+---@param native ForeverProfessionNativeTab
+local function Lift(frame, native)
+	local saved = lifted[frame]
+	if not saved then
+		saved = {
+			ignoreParentAlpha = frame:IsIgnoringParentAlpha(),
+			strata = frame:GetFrameStrata(),
+			level = frame:GetFrameLevel(),
+		}
+		lifted[frame] = saved
+	end
+	frame:SetIgnoreParentAlpha(true)
+	frame:SetFrameStrata(native:GetFrameStrata())
+	frame:SetFrameLevel(native:GetFrameLevel())
+end
+
+---@param frame Frame
+local function Restore(frame)
+	local saved = lifted[frame]
+	if not saved then
+		return
+	end
+	lifted[frame] = nil
+	frame:SetIgnoreParentAlpha(saved.ignoreParentAlpha)
+	frame:SetFrameStrata(saved.strata)
+	frame:SetFrameLevel(saved.level)
+end
+
+-- Hold our tabs, and the selected page, at the presentation of the native tab they dock under, and give each frame
+-- back its own when that column is no longer lifted.
+ApplyPresentation = function()
+	if Locked() then
+		Queue()
+		return
+	end
+	local native = LastNativeTab()
+	local liftedColumn = native and native:IsIgnoringParentAlpha()
+	local selected = selectedKey and tabs[selectedKey]
+	for _, entry in ipairs(order) do
+		if liftedColumn and native then
+			Lift(entry.tab, native)
+		else
+			Restore(entry.tab)
+		end
+		if liftedColumn and native and entry == selected then
+			Lift(entry.spec.page, native)
+		else
+			Restore(entry.spec.page)
+		end
+	end
 end
 
 -- Whether a frame is one of the tabs this module builds. Our own tabs sit in the same column, so they are never a slot
@@ -325,6 +392,7 @@ Anchor = function()
 		tab:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -TAB_GAP)
 		above = tab
 	end
+	ApplyPresentation()
 end
 
 -- Other addons place their own side tab from the same window events this module listens to, and may run after it. The
