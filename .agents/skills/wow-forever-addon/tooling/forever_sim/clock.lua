@@ -125,11 +125,17 @@ function M.instructions(base)
 	return M.count - base
 end
 
+-- The current virtual milliseconds with no origin applied, so two raw readings subtract to the frame time and work
+-- between them. debugprofilestart stores one: storing M.now would store a reading that already had the old origin
+-- removed, and every reading after the second start would be off by it.
+function M.raw(sim)
+	M.check()
+	return sim.time * 1000 + (M.count - sim.clockBase) * M.MS_PER_INSTRUCTION
+end
+
 -- The current virtual milliseconds, measured from the client's start unless debugprofilestart moved the origin.
 function M.now(sim)
-	M.check()
-	local value = sim.time * 1000 + (M.count - sim.clockBase) * M.MS_PER_INSTRUCTION
-	return value - (sim.profileBase or 0)
+	return M.raw(sim) - (sim.profileBase or 0)
 end
 
 return M

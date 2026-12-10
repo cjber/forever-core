@@ -85,4 +85,21 @@ scenario("debugprofilestop prices work, not the host", function(sim)
 	assert(not ok, "a scenario cannot install its own hook")
 	assert(tostring(err):find("sim.instructions", 1, true), "the refusal says what to read instead")
 	assert(same(measure(), first), "and the clock still runs")
+
+	-- debugprofilestart moves the origin to the current reading every time it is called, the second call included:
+	-- what is read right after it is only the work since it, never the frame time of the runs before it.
+	G.debugprofilestart()
+	sim:advance(1)
+	G.debugprofilestart()
+	local sinceStart = G.debugprofilestop()
+	assert(sinceStart >= 0, "a reading after debugprofilestart is not negative, got " .. tostring(sinceStart))
+	assert(
+		sinceStart < 1,
+		"a reading right after the second debugprofilestart is the work since it, got " .. tostring(sinceStart)
+	)
+	local startPeriods = sinceStart / quantum
+	assert(
+		math.abs(startPeriods - math.floor(startPeriods + 0.5)) < 1e-6,
+		"the work since the second debugprofilestart is whole clock periods"
+	)
 end)

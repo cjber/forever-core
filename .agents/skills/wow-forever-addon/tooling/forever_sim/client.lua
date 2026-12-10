@@ -145,7 +145,7 @@ function M.build(sim)
 		return Clock.now(sim)
 	end
 	G.debugprofilestart = function()
-		sim.profileBase = Clock.now(sim)
+		sim.profileBase = Clock.raw(sim)
 	end
 	G.GetTime = function()
 		return sim.time
