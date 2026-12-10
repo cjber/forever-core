@@ -287,6 +287,8 @@ local function Host(page, native)
 		local host = CreateFrame("Frame", nil, UIParent)
 		pageHost = host
 		-- Our own host is unprotected, so Show/Hide stays allowed in combat; a protected one would refuse it.
+		-- A page with a secure child makes the host protected, and the window it anchors to then cannot close in
+		-- combat either; the host follows it once combat ends.
 		local function SyncHost()
 			if host:IsProtected() then
 				return
@@ -313,7 +315,7 @@ local function Host(page, native)
 	pageHost:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	pageHost:SetFrameStrata(native:GetFrameStrata())
 	pageHost:SetFrameLevel(native:GetFrameLevel())
-	pageHost:Show()
+	pageHost:SetShown(window:IsShown())
 	if page:GetParent() ~= pageHost then
 		page:SetParent(pageHost)
 	end
@@ -344,6 +346,9 @@ end
 -- Hold our tabs, and the selected page, at the presentation of the native tab they dock under, and give each frame
 -- back its own when that column is no longer lifted.
 ApplyPresentation = function()
+	if not skinHooked then
+		return
+	end
 	if Locked() then
 		Queue()
 		return

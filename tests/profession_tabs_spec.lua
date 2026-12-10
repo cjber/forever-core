@@ -285,6 +285,7 @@ local function newWorld()
 	pf:SetWidth(673)
 	pf:SetHeight(600)
 	pf.currentPageWidth = 673
+	pf.shown = true
 	pf:SetPoint("TOPLEFT", screen, "TOPLEFT", 0, 0)
 
 	local crafting = newFrame("CraftingPage", pf)
@@ -1114,6 +1115,9 @@ assert(closedHost.shown, "the host did not show with the window and a hosted pag
 closed.frame:Hide()
 assert(not closedHost.shown, "the host stayed shown after the window hid")
 assert(closedPage.parent == closedHost, "hiding the window without deactivating moved the page")
+closedSkin.Window.Render()
+assert(not closedHost.shown, "a host pass showed the host with the window hidden")
+assert(closedPage.parent == closedHost, "a host pass with the window hidden moved the page")
 closed.frame:Show()
 assert(closedHost.shown, "the host did not come back with the window")
 
@@ -1126,7 +1130,25 @@ local plainCalls = plainPage.parentCalls + plainPage.liftCalls
 assert(addonLoader(plain), "no ADDON_LOADED listener for a possible late skin")
 loadAddon(plain, "SomeOtherAddon")
 _G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", plain.frame, 2)
+
+-- In combat a layout trigger and a selection must not present or host anything without a skin. The module's existing
+-- width and page queue still runs, so the frame-call counters and the queued result are what prove the point.
+plain.combat = true
+local combatCalls = plainPage.parentCalls + plainPage.liftCalls
+_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", plain.frame, 2)
 plainApi.Select("skillup")
+assert(plainPage.parentCalls + plainPage.liftCalls == combatCalls, "an unskinned combat layout touched the page")
+assert(plainTab.liftCalls == 0, "an unskinned combat layout lifted the tab")
+assert(not pageHost(plain), "an unskinned combat layout created a page host")
+plain.combat = false
+local plainRegen = regenWatcher(plain)
+while plainRegen do
+	plainRegen.scripts.OnEvent(plainRegen, "PLAYER_REGEN_ENABLED")
+	plainRegen = regenWatcher(plain)
+end
+assert(plainPage.parentCalls + plainPage.liftCalls == combatCalls, "the queued unskinned work touched the page")
+assert(not pageHost(plain), "the queued unskinned work created a page host")
+
 plainApi.ShowNative()
 assert(plainPage.parentCalls + plainPage.liftCalls == plainCalls, "an unskinned page was touched")
 assert(not pageHost(plain), "an unskinned selection created a page host")
