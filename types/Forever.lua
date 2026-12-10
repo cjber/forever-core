@@ -26,7 +26,7 @@
 ---@field safeCall? fun(label: string, fn: function, ...: any): boolean, any the addon's SafeCall for its own callbacks
 
 ---@class ForeverProfessionTabsAPI
----@field minor integer raised with each member or behaviour an addon may depend on; 3 means pages lift under a skin
+---@field minor integer raised with each member or behaviour an addon may depend on; 3 hosts the page above a skin's window
 ---@field Register fun(key: string, spec: ForeverProfessionTabSpec): ForeverProfessionTab
 ---@field SetMinWidth fun(key: string, width: number?)
 ---@field Select fun(key: string)
