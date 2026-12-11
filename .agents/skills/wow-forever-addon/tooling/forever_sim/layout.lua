@@ -52,25 +52,29 @@ function M.build(sim)
 	end
 	sim.describeRect = describe
 
-	-- The first region in frame's anchor chain with no points (itself, then each point's target, the parent when
-	-- the point names none), or nil when every region in the chain is anchored.
-	local function unanchoredRegion(frame)
+	-- The region that stops frame from being placed: walk into an anchor target with no rect, and the first region
+	-- with no such target is the cause. A placed region is skipped: UIParent has no points but is placed.
+	local function unplacedCause(frame)
 		local pending, seen, i = { frame }, {}, 1
 		while i <= #pending do
 			local current = pending[i]
 			i = i + 1
 			if not seen[current] then
 				seen[current] = true
-				local points = current:GetNumPoints()
-				if points == 0 then
-					return current
-				end
-				for index = 1, points do
-					local _, target = current:GetPoint(index)
-					target = target or current:GetParent()
-					if target and not seen[target] then
-						pending[#pending + 1] = target
+				if not W.rect(current) then
+					local blocked
+					for index = 1, current:GetNumPoints() do
+						local _, target = current:GetPoint(index)
+						target = target or current:GetParent()
+						if target and not W.rect(target) then
+							blocked = target
+							break
+						end
 					end
+					if not blocked then
+						return current
+					end
+					pending[#pending + 1] = blocked
 				end
 			end
 		end
@@ -85,22 +89,29 @@ function M.build(sim)
 	-- Fails unless frame is drawn: a shown region with no anchor is visible but draws nothing.
 	function sim.expectDrawn(_, frame)
 		local f = resolve(frame)
-		if not (f and W.isVisible(f)) then
+		if not f then
+			error(tostring(frame) .. " is not a region", 2)
+		end
+		if not W.isVisible(f) then
 			error(describe(frame) .. " is not drawn: hidden", 2)
 		end
 		if W.isDrawn(f) then
 			return
 		end
-		local holder = unanchoredRegion(f)
-		if holder then
-			error(
-				string.format(
-					"%s is not drawn: %s has no anchor point (SetPoint or SetAllPoints)",
-					describe(frame),
-					holder:GetDebugName()
-				),
-				2
-			)
+		local cause = unplacedCause(f)
+		if cause then
+			local name = cause:GetDebugName()
+			if cause:GetNumPoints() == 0 then
+				error(
+					string.format(
+						"%s is not drawn: %s has no anchor point (SetPoint or SetAllPoints)",
+						describe(frame),
+						name
+					),
+					2
+				)
+			end
+			error(string.format("%s is not drawn: %s is anchored but has no size", describe(frame), name), 2)
 		end
 		error(describe(frame) .. " is not placed", 2)
 	end
