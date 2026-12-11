@@ -66,6 +66,12 @@ local function newFrame(name, parent)
 		alpha = 1,
 		width = 32,
 		height = 40,
+		ignoreParentAlpha = false,
+		strata = "MEDIUM",
+		frameLevel = 1,
+		liftCalls = 0,
+		parentCalls = 0,
+		scale = 1,
 	}
 	if parent then
 		parent.children[#parent.children + 1] = frame
@@ -89,6 +95,7 @@ local function newFrame(name, parent)
 		return self.parent
 	end
 	function frame:SetParent(value)
+		self.parentCalls = self.parentCalls + 1
 		local old = self.parent
 		if old then
 			for index = #old.children, 1, -1 do
@@ -104,6 +111,20 @@ local function newFrame(name, parent)
 	end
 	function frame:GetChildren()
 		return unpack(self.children)
+	end
+	function frame:SetAllPoints(relativeTo)
+		self.allPoints = relativeTo
+		self.points = {}
+	end
+	function frame:SetScale(value)
+		self.scale = value
+	end
+	function frame:GetScale()
+		return self.scale or 1
+	end
+	function frame:GetEffectiveScale()
+		local owner = self.parent
+		return (self.scale or 1) * (owner and owner:GetEffectiveScale() or 1)
 	end
 	function frame:GetLeft()
 		local left = rect(self)
@@ -137,11 +158,38 @@ local function newFrame(name, parent)
 	function frame:IsShown()
 		return self.shown
 	end
+	function frame:IsProtected()
+		return self.protected == true
+	end
 	function frame:SetAlpha(value)
 		self.alpha = value
 	end
 	function frame:GetAlpha()
 		return self.alpha
+	end
+	function frame:SetIgnoreParentAlpha(value)
+		self.ignoreParentAlpha = value
+		self.liftCalls = self.liftCalls + 1
+	end
+	function frame:IsIgnoringParentAlpha()
+		self.liftCalls = self.liftCalls + 1
+		return self.ignoreParentAlpha
+	end
+	function frame:SetFrameStrata(value)
+		self.strata = value
+		self.liftCalls = self.liftCalls + 1
+	end
+	function frame:GetFrameStrata()
+		self.liftCalls = self.liftCalls + 1
+		return self.strata
+	end
+	function frame:SetFrameLevel(value)
+		self.frameLevel = value
+		self.liftCalls = self.liftCalls + 1
+	end
+	function frame:GetFrameLevel()
+		self.liftCalls = self.liftCalls + 1
+		return self.frameLevel
 	end
 	function frame:Show()
 		self.shown = true
@@ -237,6 +285,7 @@ local function newWorld()
 	pf:SetWidth(673)
 	pf:SetHeight(600)
 	pf.currentPageWidth = 673
+	pf.shown = true
 	pf:SetPoint("TOPLEFT", screen, "TOPLEFT", 0, 0)
 
 	local crafting = newFrame("CraftingPage", pf)
@@ -292,6 +341,7 @@ local function newWorld()
 
 	local world = {
 		frame = pf,
+		uiParent = screen,
 		crafting = crafting,
 		book = book,
 		overview = overview,
@@ -300,8 +350,25 @@ local function newWorld()
 		created = {},
 		callbacks = {},
 		timers = {},
+		loaded = {},
+		hooked = {},
 	}
 	_G.ProfessionsFrame = pf
+	_G.UIParent = screen
+	_G.NaowhForever = nil
+	_G.C_AddOns = {
+		IsAddOnLoaded = function(name)
+			return world.loaded[name] == true
+		end,
+	}
+	_G.hooksecurefunc = function(target, key, handler)
+		world.hooked[#world.hooked + 1] = target
+		local original = target[key]
+		target[key] = function(...)
+			original(...)
+			handler(...)
+		end
+	end
 	_G.InCombatLockdown = function()
 		return world.combat == true
 	end
@@ -353,6 +420,56 @@ local function runNextFrame(world)
 	end
 end
 
+-- The module's own ADDON_LOADED listener, when Naowh Forever was not loaded at Install.
+local function addonLoader(world)
+	for _, frame in ipairs(world.created) do
+		if frame.events and frame.events.ADDON_LOADED then
+			return frame
+		end
+	end
+	return nil
+end
+
+local function loadAddon(world, name)
+	local loader = addonLoader(world)
+	if not loader then
+		return false
+	end
+	loader.scripts.OnEvent(loader, "ADDON_LOADED", name)
+	return true
+end
+
+-- A stand-in for Naowh Forever's professions module. Its Window.Render docks the client's side tabs, as its takeover
+-- does after every activation; its window is the frame it hides when it deactivates.
+local function newNaowh(world, dock)
+	local P = { State = {}, Window = {}, Book = {} }
+	P.Window.Render = dock or function() end
+	P.Book.Render = function() end
+	_G.NaowhForever = { Professions = P }
+	world.loaded.NaowhForever_Professions = true
+	return P
+end
+
+-- The module's page host: the frame it creates as a child of UIParent, if it has made one.
+local function pageHost(world)
+	for _, frame in ipairs(world.created) do
+		if frame.parent == world.uiParent and frame.frameType == "Frame" then
+			return frame
+		end
+	end
+	return nil
+end
+
+-- The module's PLAYER_REGEN_ENABLED waiter, created by its first queued frame work.
+local function regenWatcher(world)
+	for _, frame in ipairs(world.created) do
+		if frame.events and frame.events.PLAYER_REGEN_ENABLED then
+			return frame
+		end
+	end
+	return nil
+end
+
 -- Two frames share surface where they currently sit.
 local function overlaps(a, b)
 	local left, right, top, bottom = a:GetLeft(), a:GetRight(), a:GetTop(), a:GetBottom()
@@ -366,7 +483,7 @@ end
 -- One registration, with a page of its own, in a world of its own.
 local function registerOne(api, key)
 	local page = newFrame("Page" .. key)
-	return api.Register(key, { icon = "Interface\\Icons\\INV_Misc_Note_01", tooltip = key, page = page })
+	return api.Register(key, { icon = "Interface\\Icons\\INV_Misc_Note_01", tooltip = key, page = page }), page
 end
 
 local function assertOnePage(shown, hidden, label)
@@ -396,9 +513,9 @@ local world = newWorld()
 local ns = {}
 local api = load(ns)
 assert(api, "no profession tabs API")
--- Minor 2 is the native-page hiding contract: an addon can tell a core that hides the native profession pages beneath
--- its selected page (and restores them on hand-back) from the older core that drew over them.
-assert(api.minor == 2, "the module's minor is 2")
+-- Minor 3 is the presentation contract: an addon can tell a core that lifts the selected page with the tabs under a
+-- skin, so the page has to hold everything it draws, from the older core that left it beneath the hidden window.
+assert(api.minor == 3, "the module's minor is 3")
 
 local pageA = newFrame("ForeverCommissionsPage")
 local pageB = newFrame("ForeverSkillUpPage")
@@ -747,5 +864,296 @@ hangingForeign:Show()
 _G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", hanging.frame, 2)
 assert(hangingTab.points[2] == hanging.native1, "a tab hanging off ours was used as the anchor")
 assert(hangingTab.points[2] ~= hangingForeign, "the column anchored to a tab that hangs off it")
+
+-- A skin replaces the window: it hides the client window with alpha 0 and lifts the client's side tabs above its own
+-- window. Naowh's Render is called right after its dock, so our tab follows without a layout event, and a selected
+-- page is hosted outside the hidden window so it draws above the skin's own window.
+local skinned = newWorld()
+local skin = newNaowh(skinned, function()
+	skinned.frame:SetAlpha(0)
+	skinned.native1:SetIgnoreParentAlpha(true)
+	skinned.native1:SetFrameStrata("DIALOG")
+	skinned.native1:SetFrameLevel(100)
+end)
+skin.State.frame = newFrame("NaowhForeverProfessions")
+skin.State.frame.shown = true
+local skinnedApi = load({})
+local skinnedTab, skinnedPage = registerOne(skinnedApi, "skillup")
+local otherTab, otherPage = registerOne(skinnedApi, "commissions")
+skinnedPage:SetParent(skinned.frame)
+skinnedPage:SetPoint("TOPLEFT", skinned.frame, "TOPLEFT", 0, -40)
+otherPage:SetParent(skinned.frame)
+skinned.frame:SetScale(1.5)
+local tabStrata, tabLevel = skinnedTab:GetFrameStrata(), skinnedTab:GetFrameLevel()
+local pageParent, pageStrata = skinnedPage:GetParent(), skinnedPage:GetFrameStrata()
+local pageLevel = skinnedPage:GetFrameLevel()
+local pageOffset = pageLevel - pageParent:GetFrameLevel()
+local pagePoints = { unpack(skinnedPage.points) }
+local otherParent, otherStrata = otherPage:GetParent(), otherPage:GetFrameStrata()
+local otherLevel = otherPage:GetFrameLevel()
+local otherOffset = otherLevel - otherParent:GetFrameLevel()
+local nativeStrata, nativeLevel = skinned.native1:GetFrameStrata(), skinned.native1:GetFrameLevel()
+local windowLevel = skinned.frame:GetFrameLevel()
+local tabOffset = tabLevel - windowLevel
+skin.Window.Render()
+assert(not pageHost(skinned), "a page host was created before a page was selected")
+skinnedApi.Select("skillup")
+local host = pageHost(skinned)
+assert(host, "a selected page was not hosted")
+assert(host.parent == skinned.uiParent, "the page host is not a child of UIParent")
+assert(host.allPoints == skinned.frame, "the page host does not cover the Professions window")
+assert(host:GetScale() == 1.5, "the page host did not take the window's scale")
+assert(host:GetFrameStrata() == "DIALOG" and host:GetFrameLevel() == 100, "the page host presentation")
+assert(skinnedPage.parent == host, "the selected page is not parented to the host")
+assert(skinnedPage:GetFrameStrata() == "DIALOG", "the hosted page did not take the native tab's strata")
+assert(skinnedPage:GetFrameLevel() == 101, "the hosted page did not sit above its host")
+assert(not skinnedPage:IsIgnoringParentAlpha(), "the hosted page's own alpha flag was changed")
+assert(host.shown, "the page host stayed hidden")
+assert(skinnedTab:IsIgnoringParentAlpha(), "our tab still inherits the hidden window's alpha")
+assert(skinnedTab:GetFrameStrata() == "DIALOG", "our tab did not take the native tab's strata")
+assert(skinnedTab:GetFrameLevel() == 100, "our tab did not take the native tab's level")
+assert(#skinned.hooked == 2, "the skin's Render calls were not hooked")
+
+-- Hand-back restores the page's own parent, strata, level and points, and hides the host.
+skinnedApi.ShowNative()
+assert(skinnedPage.parent == pageParent, "hand-back left the page under the host")
+assert(skinnedPage:GetFrameStrata() == pageStrata, "hand-back did not restore the page strata")
+assert(
+	skinnedPage:GetFrameLevel() == pageParent:GetFrameLevel() + pageOffset,
+	"hand-back did not restore the page level"
+)
+assert(#pagePoints == #skinnedPage.points, "hand-back changed the page's points")
+for index = 1, #pagePoints do
+	assert(pagePoints[index] == skinnedPage.points[index], "hand-back changed the page's points")
+end
+assert(not host.shown, "the page host stayed shown after hand-back")
+
+-- Selecting another registered tab hands the first page back and hosts the second.
+skinnedApi.Select("skillup")
+assert(skinnedPage.parent == host, "the page was not hosted again")
+skinnedApi.Select("commissions")
+assert(skinnedPage.parent == pageParent, "the first page stayed under the host after a switch")
+assert(skinnedPage:GetFrameStrata() == pageStrata, "the first page kept the skin's strata after a switch")
+assert(otherPage.parent == host, "the second page was not hosted")
+assert(otherPage:GetFrameStrata() == "DIALOG" and otherPage:GetFrameLevel() == 101, "the second page presentation")
+assert(not otherPage:IsIgnoringParentAlpha(), "the second page's own alpha flag was changed")
+assert(otherTab:IsIgnoringParentAlpha() and otherTab:GetFrameStrata() == "DIALOG", "the second tab was not lifted")
+assert(host.shown, "the page host hid while a page was hosted")
+
+-- The window rises while the skin is docked. The skin deactivates by hiding its window and then undocking the tabs,
+-- so the next frame a hide queues gives our tab and page back their own presentation, with levels kept as their
+-- offsets from the parent's new level.
+skinned.frame:SetFrameLevel(windowLevel + 5)
+skin.State.frame:Hide()
+skinned.native1:SetIgnoreParentAlpha(false)
+skinned.native1:SetFrameStrata(nativeStrata)
+skinned.native1:SetFrameLevel(nativeLevel)
+skinned.frame:SetAlpha(1)
+runNextFrame(skinned)
+assert(not skinnedTab:IsIgnoringParentAlpha(), "our tab kept ignoring the window's alpha after the skin undocked")
+assert(skinnedTab:GetFrameStrata() == tabStrata, "our tab kept the skin's strata after it undocked")
+assert(
+	skinnedTab:GetFrameLevel() == skinned.frame:GetFrameLevel() + tabOffset,
+	"our tab kept the skin's level after it undocked"
+)
+assert(otherPage.parent == otherParent, "the page stayed under the host after the skin undocked")
+assert(otherPage:GetFrameStrata() == otherStrata, "the page kept the skin's strata after the skin undocked")
+assert(
+	otherPage:GetFrameLevel() == otherParent:GetFrameLevel() + otherOffset,
+	"the page kept the skin's level after the skin undocked"
+)
+assert(not host.shown, "the page host stayed shown after the skin undocked")
+
+-- Naowh turned off without its window hiding: the native tab stops ignoring parent alpha, and the next layout
+-- trigger restores the hosted page.
+skin.Window.Render()
+assert(otherPage.parent == host, "a re-docked page was not hosted")
+skinned.native1:SetIgnoreParentAlpha(false)
+skinned.native1:SetFrameStrata(nativeStrata)
+skinned.native1:SetFrameLevel(nativeLevel)
+_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", skinned.frame, 2)
+assert(otherPage.parent == otherParent, "the page stayed hosted after Naowh was turned off")
+assert(not host.shown, "the page host stayed shown after Naowh was turned off")
+
+-- A fresh load with Naowh already docked and nothing selected leaves the page where the addon put it: the host is only
+-- created when a page must be shown.
+local reloaded = newWorld()
+local reloadSkin = newNaowh(reloaded)
+reloadSkin.State.frame = newFrame("NaowhForeverProfessions")
+reloadSkin.State.frame.shown = true
+reloaded.frame:SetAlpha(0)
+reloaded.native1:SetIgnoreParentAlpha(true)
+reloaded.native1:SetFrameStrata("DIALOG")
+reloaded.native1:SetFrameLevel(100)
+local reloadedApi = load({})
+local reloadedTab, reloadedPage = registerOne(reloadedApi, "skillup")
+reloadedPage:SetParent(reloaded.frame)
+assert(reloadedPage.parent == reloaded.frame, "a fresh load moved the unselected page")
+assert(not pageHost(reloaded), "a fresh load created a page host before a selection")
+reloadedApi.Select("skillup")
+assert(reloadedPage.parent == pageHost(reloaded), "a fresh load did not host the selected page")
+assert(reloadedTab:IsIgnoringParentAlpha(), "a fresh load did not lift the tab")
+
+-- A skin that loads after us is picked up from its own ADDON_LOADED, and its next Render still docks our tab and
+-- hosts the page.
+local lateLoaded = newWorld()
+local lateLoadedApi = load({})
+local lateLoadedTab, lateLoadedPage = registerOne(lateLoadedApi, "skillup")
+lateLoadedPage:SetParent(lateLoaded.frame)
+local lateLoader = addonLoader(lateLoaded)
+assert(lateLoader, "no ADDON_LOADED listener for a skin loaded after us")
+local lateSkin = newNaowh(lateLoaded, function()
+	lateLoaded.frame:SetAlpha(0)
+	lateLoaded.native1:SetIgnoreParentAlpha(true)
+	lateLoaded.native1:SetFrameStrata("DIALOG")
+	lateLoaded.native1:SetFrameLevel(100)
+end)
+lateSkin.State.frame = newFrame("NaowhForeverProfessions")
+lateSkin.State.frame.shown = true
+loadAddon(lateLoaded, "NaowhForever_Professions")
+assert(not lateLoader.events.ADDON_LOADED, "the ADDON_LOADED listener stayed registered")
+assert(#lateLoaded.hooked == 2, "the late skin's Render calls were not hooked")
+lateSkin.Window.Render()
+assert(lateLoadedTab:IsIgnoringParentAlpha(), "a late skin did not lift our tab")
+assert(
+	lateLoadedTab:GetFrameStrata() == "DIALOG" and lateLoadedTab:GetFrameLevel() == 100,
+	"a late skin's tab presentation"
+)
+lateLoadedApi.Select("skillup")
+assert(lateLoadedPage.parent == pageHost(lateLoaded), "a late skin did not host the selected page")
+
+-- In combat neither selecting nor undocking touches the page; the work waits for PLAYER_REGEN_ENABLED.
+local defended = newWorld()
+local defendNativeStrata, defendNativeLevel = defended.native1:GetFrameStrata(), defended.native1:GetFrameLevel()
+local defendSkin = newNaowh(defended, function()
+	defended.frame:SetAlpha(0)
+	defended.native1:SetIgnoreParentAlpha(true)
+	defended.native1:SetFrameStrata("DIALOG")
+	defended.native1:SetFrameLevel(100)
+end)
+defendSkin.State.frame = newFrame("NaowhForeverProfessions")
+defendSkin.State.frame.shown = true
+local defendedApi = load({})
+local defendedTab, defendedPage = registerOne(defendedApi, "skillup")
+defendedPage:SetParent(defended.frame)
+defendSkin.Window.Render()
+defended.combat = true
+local selectedCalls = defendedPage.parentCalls + defendedPage.liftCalls
+defendedApi.Select("skillup")
+assert(defendedPage.parentCalls + defendedPage.liftCalls == selectedCalls, "a combat selection touched the page")
+assert(not pageHost(defended), "a combat selection created the page host")
+defended.combat = false
+local regen = regenWatcher(defended)
+assert(regen, "a combat selection did not wait for combat to end")
+regen.scripts.OnEvent(regen, "PLAYER_REGEN_ENABLED")
+local defendHost = pageHost(defended)
+assert(defendHost and defendedPage.parent == defendHost, "leaving combat did not host the page")
+assert(defendedTab:IsIgnoringParentAlpha(), "the docked tab was not lifted")
+
+defended.combat = true
+local hostedCalls = defendedPage.parentCalls + defendedPage.liftCalls
+defendSkin.State.frame:Hide()
+defended.native1:SetIgnoreParentAlpha(false)
+defended.native1:SetFrameStrata(defendNativeStrata)
+defended.native1:SetFrameLevel(defendNativeLevel)
+runNextFrame(defended)
+assert(defendedPage.parent == defendHost, "a combat undock restored the page")
+assert(defendedPage.parentCalls + defendedPage.liftCalls == hostedCalls, "a combat undock touched the page")
+defended.combat = false
+regen = regenWatcher(defended)
+assert(regen, "a combat undock did not wait for combat to end")
+regen.scripts.OnEvent(regen, "PLAYER_REGEN_ENABLED")
+assert(defendedPage.parent == defended.frame, "leaving combat did not restore the page")
+assert(not defendHost.shown, "leaving combat left the host shown")
+
+-- The client window can close in combat. The host is our own unprotected frame, so it hides at once with the window
+-- while the page stays under it until combat ends and the queued hand-back restores the page.
+local closed = newWorld()
+local closedNativeStrata, closedNativeLevel = closed.native1:GetFrameStrata(), closed.native1:GetFrameLevel()
+local closedSkin = newNaowh(closed, function()
+	closed.frame:SetAlpha(0)
+	closed.native1:SetIgnoreParentAlpha(true)
+	closed.native1:SetFrameStrata("DIALOG")
+	closed.native1:SetFrameLevel(100)
+end)
+closedSkin.State.frame = newFrame("NaowhForeverProfessions")
+closedSkin.State.frame.shown = true
+local closedApi = load({})
+local closedTab, closedPage = registerOne(closedApi, "skillup")
+closedPage:SetParent(closed.frame)
+closedSkin.Window.Render()
+closedApi.Select("skillup")
+local closedHost = pageHost(closed)
+assert(closedTab:IsIgnoringParentAlpha(), "the tab was not lifted before the window closed")
+assert(closedHost and closedPage.parent == closedHost, "the page was not hosted before the window closed")
+
+closed.combat = true
+closed.frame:Hide()
+assert(not closedHost.shown, "the host stayed shown with the window closed in combat")
+assert(closedPage.parent == closedHost, "hiding the window moved the page in combat")
+
+-- Naowh deactivates from the window's hide: its window hides, then the native tabs stop ignoring parent alpha.
+closedSkin.State.frame:Hide()
+closed.native1:SetIgnoreParentAlpha(false)
+closed.native1:SetFrameStrata(closedNativeStrata)
+closed.native1:SetFrameLevel(closedNativeLevel)
+runNextFrame(closed)
+assert(closedPage.parent == closedHost, "a combat window close moved the page")
+
+closed.combat = false
+local closedRegen = regenWatcher(closed)
+assert(closedRegen, "a combat window close did not wait for combat to end")
+closedRegen.scripts.OnEvent(closedRegen, "PLAYER_REGEN_ENABLED")
+assert(closedPage.parent == closed.frame, "leaving combat did not restore the page")
+assert(not closedHost.shown, "leaving combat showed the host with the window closed")
+
+-- Showing the window with a hosted page shows the host, and hiding it again takes the host down.
+closed.frame:Show()
+closedSkin.Window.Render()
+assert(closedPage.parent == closedHost, "the page was not hosted again")
+assert(closedHost.shown, "the host did not show with the window and a hosted page")
+closed.frame:Hide()
+assert(not closedHost.shown, "the host stayed shown after the window hid")
+assert(closedPage.parent == closedHost, "hiding the window without deactivating moved the page")
+closedSkin.Window.Render()
+assert(not closedHost.shown, "a host pass showed the host with the window hidden")
+assert(closedPage.parent == closedHost, "a host pass with the window hidden moved the page")
+closed.frame:Show()
+assert(closedHost.shown, "the host did not come back with the window")
+
+-- Without a skin, nothing is hooked, no host is created and no call reaches our tab or our page.
+local plain = newWorld()
+local plainApi = load({})
+local plainTab, plainPage = registerOne(plainApi, "skillup")
+plainPage:SetParent(plain.frame)
+local plainCalls = plainPage.parentCalls + plainPage.liftCalls
+assert(addonLoader(plain), "no ADDON_LOADED listener for a possible late skin")
+loadAddon(plain, "SomeOtherAddon")
+_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", plain.frame, 2)
+
+-- In combat a layout trigger and a selection must not present or host anything without a skin. The module's existing
+-- width and page queue still runs, so the frame-call counters and the queued result are what prove the point.
+plain.combat = true
+local combatCalls = plainPage.parentCalls + plainPage.liftCalls
+_G.EventRegistry:TriggerEvent("ProfessionsFrame.TabSet", plain.frame, 2)
+plainApi.Select("skillup")
+assert(plainPage.parentCalls + plainPage.liftCalls == combatCalls, "an unskinned combat layout touched the page")
+assert(plainTab.liftCalls == 0, "an unskinned combat layout lifted the tab")
+assert(not pageHost(plain), "an unskinned combat layout created a page host")
+plain.combat = false
+local plainRegen = regenWatcher(plain)
+while plainRegen do
+	plainRegen.scripts.OnEvent(plainRegen, "PLAYER_REGEN_ENABLED")
+	plainRegen = regenWatcher(plain)
+end
+assert(plainPage.parentCalls + plainPage.liftCalls == combatCalls, "the queued unskinned work touched the page")
+assert(not pageHost(plain), "the queued unskinned work created a page host")
+
+plainApi.ShowNative()
+assert(plainPage.parentCalls + plainPage.liftCalls == plainCalls, "an unskinned page was touched")
+assert(not pageHost(plain), "an unskinned selection created a page host")
+assert(plainTab.liftCalls == 0, "an unskinned tab was lifted")
+assert(#plain.hooked == 0, "a frame or table was hooked without a skin")
+assert(plain.frame:GetAlpha() == 1, "an unskinned window lost its alpha")
 
 print("profession_tabs_spec: ok")

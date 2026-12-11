@@ -242,16 +242,21 @@ ForeverCore.ProfessionTabs.ShowNative()
 ForeverCore.ProfessionTabs.Selected() --> string?
 ```
 
-`minor` is the module's own version: it rises with each member or behaviour an addon may depend on. It is `2` today.
+`minor` is the module's own version: it rises with each member or behaviour an addon may depend on. It is `3` today.
 Minor 1 added `SetMinWidth`; minor 2 means the native profession pages are hidden beneath a selected addon page and
-restored when the window is handed back to the client. Check it before you rely on either:
-`if (ForeverCore.ProfessionTabs.minor or 0) >= 2 then ... end`.
+restored when the window is handed back to the client. Minor 3 means that under a skin which hides the client window
+and keeps its side tabs visible, core hosts the selected page above the skin's window, so everything the page shows
+must be its descendant and must not fix its own strata below the page's. Check it before you rely on any of them:
+`if (ForeverCore.ProfessionTabs.minor or 0) >= 3 then ... end`.
 
 - `Register(key, spec)` adds a side tab to the Professions window under the client's own tabs, in registration order.
-  `spec` is `{ icon, tooltip, page, minWidth?, onSelect?, safeCall? }`; `page` is your page and `minWidth` raises the
-  shared custom-page width, which is at least 850 units. Native pages use Camelot's 673-unit layout. Selecting a tab shows only its page and unchecks the
-  client's tabs; a client tab or page takes the window back. A key that is not a non-empty string, or one that is
-  already registered, is a programming error raised at the calling line.
+  `spec` is `{ icon, tooltip, page, minWidth?, onSelect?, safeCall? }`; `page` must be the frame that holds everything
+  the tab shows, its content frames and any bottom tabs, as its descendants, and `minWidth` raises the shared
+  custom-page width, which is at least 850 units. Native pages use Camelot's 673-unit layout. Selecting a tab shows
+  only its page and unchecks the client's tabs; a client tab or page takes the window back. Core shows, hides and,
+  under a skin that hides the Professions window and keeps its side tabs visible, hosts that frame above the skin's
+  window while it is selected; nothing inside it may fix a strata below the page's own. A key that is not a non-empty
+  string, or one that is already registered, is a programming error raised at the calling line.
 - `SetMinWidth(key, width)` changes the `minWidth` of a registration that is already made, then recomputes and enforces
   the shared custom-page width. `nil` clears that request, retaining the 850-unit minimum. In combat the change waits
   for combat to end with the rest of the module's frame work. An unknown key is a programming error raised at the

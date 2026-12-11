@@ -5,7 +5,9 @@ local _, ns = ...
 -- a tab; core places every tab under the client's own side tabs in registration order, and selecting one shows that
 -- page in place of the others. Native pages stay in Blizzard's ownership, so the client keeps its own page and
 -- gamepad bookkeeping; custom pages are alpha-hidden around the native page while selected. The window uses the
--- custom width only while a custom page is selected; native pages keep the client's own width.
+-- custom width only while a custom page is selected; native pages keep the client's own width. A skin that lifts the
+-- client's side tabs out of the window's alpha and strata carries our column with it, and the selected page is hosted
+-- above the skin's own window.
 
 ---@class ForeverProfessionTabEntry
 ---@field key string
@@ -40,6 +42,7 @@ local watcher
 local Queue
 local EnforceWidth
 local ApplyPages
+local ApplyPresentation
 local RecomputeWidth
 local Anchor
 
@@ -148,6 +151,7 @@ ApplyPages = function()
 	for _, entry in ipairs(order) do
 		entry.spec.page:SetShown(entry == selected)
 	end
+	ApplyPresentation()
 	if selected then
 		HideNativePages()
 	end
@@ -200,6 +204,220 @@ local function LastNativeTab()
 		end
 	end
 	return last
+end
+
+-- Our frames' own presentation, saved the first time a skin lifted the column, so undocking restores it exactly.
+---@class ForeverProfessionLifted
+---@field ignoreParentAlpha boolean
+---@field strata FrameStrata
+---@field level number the frame's own level, for a frame with no parent
+---@field offset number? the level above the parent's own
+---@type table<Frame, ForeverProfessionLifted>
+local lifted = {}
+
+-- A skin can draw its own window over the client's and lift the client's side tabs out of the window's alpha and
+-- strata. Our column follows the tab it starts under, so it stays visible and clickable there; the rest of the time
+-- it carries no change of its own.
+---@param frame Frame
+---@param native ForeverProfessionNativeTab
+local function Lift(frame, native)
+	local saved = lifted[frame]
+	if not saved then
+		local level = frame:GetFrameLevel()
+		local parent = frame:GetParent()
+		saved = {
+			ignoreParentAlpha = frame:IsIgnoringParentAlpha(),
+			strata = frame:GetFrameStrata(),
+			level = level,
+			offset = parent and level - parent:GetFrameLevel() or nil,
+		}
+		lifted[frame] = saved
+	end
+	frame:SetIgnoreParentAlpha(true)
+	frame:SetFrameStrata(native:GetFrameStrata())
+	frame:SetFrameLevel(native:GetFrameLevel())
+end
+
+---@param frame Frame
+local function Restore(frame)
+	local saved = lifted[frame]
+	if not saved then
+		return
+	end
+	lifted[frame] = nil
+	local parent = frame:GetParent()
+	local level = saved.level
+	if saved.offset and parent then
+		-- The frame's level moves with its parent's, so only the offset belongs to the frame.
+		level = parent:GetFrameLevel() + saved.offset
+	end
+	frame:SetIgnoreParentAlpha(saved.ignoreParentAlpha)
+	frame:SetFrameStrata(saved.strata)
+	frame:SetFrameLevel(level)
+end
+
+-- Naowh Forever's professions skin is the only surface that lifts the client's side tabs, and its own Render calls and
+-- window are the only signal it gives when it docks or undocks them.
+---@type ForeverNaowhProfessions?
+local skinModule
+local skinHooked = false
+---@type Frame?
+local skinFrame
+
+-- A page stays a child of the client window, so the skin's own window, drawn over that window, covers it whatever the
+-- page's strata. Hosting it on a frame outside the window puts it above the skin while it is selected.
+---@class ForeverProfessionHosted
+---@field parent Frame?
+---@field strata FrameStrata
+---@field level number the page's own level, for a page with no parent
+---@field offset number? the level above the parent's own
+---@type table<Frame, ForeverProfessionHosted>
+local hosted = {}
+---@type Frame?
+local pageHost
+
+---@param page Frame
+---@param native ForeverProfessionNativeTab
+local function Host(page, native)
+	local window = Window()
+	if not window or not skinHooked then
+		return
+	end
+	if not pageHost then
+		local host = CreateFrame("Frame", nil, UIParent)
+		pageHost = host
+		-- Our own host is unprotected, so Show/Hide stays allowed in combat; a protected one would refuse it.
+		-- A page with a secure child makes the host protected, and the window it anchors to then cannot close in
+		-- combat either; the host follows it once combat ends.
+		local function SyncHost()
+			if host:IsProtected() then
+				return
+			end
+			host:SetShown(window:IsShown() and next(hosted) ~= nil)
+		end
+		window:HookScript("OnShow", SyncHost)
+		window:HookScript("OnHide", SyncHost)
+	end
+	local saved = hosted[page]
+	if not saved then
+		local level = page:GetFrameLevel()
+		local parent = page:GetParent()
+		saved = {
+			parent = parent,
+			strata = page:GetFrameStrata(),
+			level = level,
+			offset = parent and level - parent:GetFrameLevel() or nil,
+		}
+		hosted[page] = saved
+	end
+	pageHost:ClearAllPoints()
+	pageHost:SetAllPoints(window)
+	pageHost:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
+	pageHost:SetFrameStrata(native:GetFrameStrata())
+	pageHost:SetFrameLevel(native:GetFrameLevel())
+	pageHost:SetShown(window:IsShown())
+	if page:GetParent() ~= pageHost then
+		page:SetParent(pageHost)
+	end
+	page:SetFrameStrata(native:GetFrameStrata())
+	page:SetFrameLevel(pageHost:GetFrameLevel() + 1)
+end
+
+---@param page Frame
+local function Unhost(page)
+	local saved = hosted[page]
+	if not saved then
+		return
+	end
+	hosted[page] = nil
+	local parent = saved.parent
+	local level = saved.level
+	if saved.offset and parent then
+		level = parent:GetFrameLevel() + saved.offset
+	end
+	page:SetParent(parent)
+	page:SetFrameStrata(saved.strata)
+	page:SetFrameLevel(level)
+	if pageHost and next(hosted) == nil then
+		pageHost:Hide()
+	end
+end
+
+-- Hold our tabs, and the selected page, at the presentation of the native tab they dock under, and give each frame
+-- back its own when that column is no longer lifted.
+ApplyPresentation = function()
+	if not skinHooked then
+		return
+	end
+	if Locked() then
+		Queue()
+		return
+	end
+	local native = LastNativeTab()
+	local liftedColumn = native ~= nil and native:IsIgnoringParentAlpha()
+	local selected = selectedKey and tabs[selectedKey]
+	for _, entry in ipairs(order) do
+		if liftedColumn then
+			Lift(entry.tab, native --[[@as ForeverProfessionNativeTab]])
+		else
+			Restore(entry.tab)
+		end
+		if liftedColumn and entry == selected then
+			Host(entry.spec.page, native --[[@as ForeverProfessionNativeTab]])
+		else
+			Unhost(entry.spec.page)
+		end
+	end
+end
+
+-- Re-apply after one of the skin's own renders, and hook its window once that window exists.
+local function Sync()
+	ApplyPresentation()
+	local frame = skinModule and skinModule.State.frame
+	if frame and frame ~= skinFrame then
+		skinFrame = frame
+		-- Its Deactivate hides the window before it undocks the tabs, so the next frame sees the final state.
+		frame:HookScript("OnHide", function()
+			C_Timer.After(0, ApplyPresentation)
+		end)
+	end
+end
+
+local function HookSkin()
+	if skinHooked or not C_AddOns.IsAddOnLoaded("NaowhForever_Professions") then
+		return
+	end
+	local skin = _G.NaowhForever --[[@as ForeverNaowhNamespace?]]
+	local professions = skin and skin.Professions
+	if not professions or type(professions.Window) ~= "table" or type(professions.Book) ~= "table" then
+		return
+	end
+	skinHooked = true
+	skinModule = professions
+	if type(professions.Window.Render) == "function" then
+		hooksecurefunc(professions.Window, "Render", Sync)
+	end
+	if type(professions.Book.Render) == "function" then
+		hooksecurefunc(professions.Book, "Render", Sync)
+	end
+	Sync()
+end
+
+-- Its files load in their own order, so a module read before its addon is loaded waits for that addon's own event.
+local function WatchForSkin()
+	HookSkin()
+	if skinHooked or C_AddOns.IsAddOnLoaded("NaowhForever_Professions") then
+		return
+	end
+	local loader = CreateFrame("Frame")
+	loader:RegisterEvent("ADDON_LOADED")
+	loader:SetScript("OnEvent", function(self, _, name)
+		if name ~= "NaowhForever_Professions" then
+			return
+		end
+		self:UnregisterEvent("ADDON_LOADED")
+		HookSkin()
+	end)
 end
 
 -- Whether a frame is one of the tabs this module builds. Our own tabs sit in the same column, so they are never a slot
@@ -325,6 +543,7 @@ Anchor = function()
 		tab:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -TAB_GAP)
 		above = tab
 	end
+	ApplyPresentation()
 end
 
 -- Other addons place their own side tab from the same window events this module listens to, and may run after it. The
@@ -445,6 +664,7 @@ local function Install()
 	installed = true
 	HookNativePages()
 	HookNativeTabs()
+	WatchForSkin()
 	-- The client resizes and rebuilds its own column through its own paths. Events and engine hooks tell us when the
 	-- layout is done; nothing of the client's methods is replaced or called.
 	local window = Window() --[[@as ForeverProfessionsWindow]]
@@ -459,8 +679,10 @@ end
 local api = {}
 
 -- The module's own version, raised with each member it adds. SetMinWidth arrived in minor 1; minor 2 means native
--- profession pages are hidden beneath a selected addon page, and restored when the window is handed back.
-api.minor = 2
+-- profession pages are hidden beneath a selected addon page, and restored when the window is handed back; minor 3
+-- means that under a skin which hides the client window and keeps its side tabs visible, the selected page is hosted
+-- above the skin's window, so everything it shows must be its descendant and must not fix its own strata below it.
+api.minor = 3
 
 ---@param key string
 ---@param spec ForeverProfessionTabSpec

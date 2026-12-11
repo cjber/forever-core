@@ -20,13 +20,13 @@
 ---@class ForeverProfessionTabSpec
 ---@field icon string|number the tab's icon
 ---@field tooltip string the tab's tooltip text
----@field page Frame the page the tab shows
+---@field page Frame the frame the tab shows; everything the page draws is its descendant
 ---@field minWidth? number the window's fixed width is raised to this
 ---@field onSelect? fun(key: string) runs when this tab is selected
 ---@field safeCall? fun(label: string, fn: function, ...: any): boolean, any the addon's SafeCall for its own callbacks
 
 ---@class ForeverProfessionTabsAPI
----@field minor integer raised with each member or behaviour an addon may depend on; 2 hides the native pages
+---@field minor integer raised with each member or behaviour an addon may depend on; 3 hosts the page above a skin's window
 ---@field Register fun(key: string, spec: ForeverProfessionTabSpec): ForeverProfessionTab
 ---@field SetMinWidth fun(key: string, width: number?)
 ---@field Select fun(key: string)

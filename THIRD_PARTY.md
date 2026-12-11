@@ -90,6 +90,7 @@ One row per shipped contribution: a player with five shipped items has five rows
 | [jonasherfort](https://github.com/jonasherfort) | The Forever tracker follows FlareUI's custom quest tracker | GitHub; #1154 |
 | [BulletProof187](https://github.com/BulletProof187) | The issue window fits its text in every locale | GitHub; #1158 |
 | forleong | Tracker section headers stay readable under EllesmereUI | Discord; #1182 |
+| leepeque | Addon profession tabs under a replacement Professions window | CurseForge; thread 100079215; cjber/skillup-forever#1152 |
 
 ## Inspired by
 
