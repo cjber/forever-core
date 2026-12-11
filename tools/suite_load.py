@@ -43,6 +43,8 @@ ADDONS = (
     ("gathering-guide-forever", "GatheringGuideForever"),
     ("ledger-forever", "LedgerForever"),
     ("tradewind-forever", "TradewindForever"),
+    ("chat-forever", "ChatForever"),
+    ("hud-forever", "HUDForever"),
 )
 
 
