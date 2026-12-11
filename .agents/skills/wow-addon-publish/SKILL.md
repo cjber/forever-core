@@ -114,10 +114,12 @@ A new project stays hidden until a moderator approves it; uploaded files appear 
 
 ## Store updates
 
-Run the browser work in the user's logged-in Chrome, in batches of about three images, so a slow page
-does not outlast the tool call. Confirm every change after a reload or on the public page.
+Run the browser work with fastbrowse first: the extension in the user's logged-in Chrome when they are at the
+desk, `fastbrowse --cloud --cloud-profile <ID>` signed in to CurseForge from an agent shell. Fall back to
+Claude in Chrome only when fastbrowse fails, and file that failure on agent-labs-dev/fastbrowse. Work in
+batches of about three images, so a slow page does not outlast the tool call. Confirm every change after a reload or on the public page.
 
-**Descriptions.** CurseForge has no API to write one, so paste `docs/curseforge.md` with Claude in Chrome
+**Descriptions.** CurseForge has no API to write one, so paste `docs/curseforge.md` in the browser
 after a PR that changes it merges, and whenever the `store-descriptions` workflow in forever-core is red:
 
 1. Open `https://authors.curseforge.com/#/projects/<ID>/description` in Markdown mode. Wait until
@@ -143,7 +145,7 @@ set changes, edit each one through the comment's More Options menu (Edit, then P
 1. CurseForge rejects uploads of 2 MB or more. For oversized still PNGs, stage lossless WebP
    copies under 2,000,000 bytes. Check dimensions and decoded RGBA pixels against the source
    before uploading. Keep the tracked PNG and its links; keep animated GIFs animated.
-2. In Chrome, open "Add media", arm the Playwright `filechooser` event, then click "Upload or
+2. In the browser, open "Add media", arm the Playwright `filechooser` event, then click "Upload or
    Drag Image" and call `setFiles` on the chooser with the staged absolute path. The input is
    created on click. This avoids a native picker. The ChatGPT Chrome extension needs "Allow
    access to file URLs" to attach a local file.
