@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.18.9] - 2026-12-11
+
+### Fixed
+
+- **Addon tabs and pages on the Professions window stay visible under a professions skin.** When a UI skin replaces the Professions window and keeps its side tabs, such as Naowh Forever's professions skin, the Forever addons' tabs and their pages still show. Thanks to leepeque for the report. (#1204)
+
 ## [1.18.8] - 2026-12-09
 
 ### Fixed
