@@ -52,6 +52,59 @@ function M.build(sim)
 	end
 	sim.describeRect = describe
 
+	-- The first region in frame's anchor chain with no points (itself, then each point's target, the parent when
+	-- the point names none), or nil when every region in the chain is anchored.
+	local function unanchoredRegion(frame)
+		local pending, seen, i = { frame }, {}, 1
+		while i <= #pending do
+			local current = pending[i]
+			i = i + 1
+			if not seen[current] then
+				seen[current] = true
+				local points = current:GetNumPoints()
+				if points == 0 then
+					return current
+				end
+				for index = 1, points do
+					local _, target = current:GetPoint(index)
+					target = target or current:GetParent()
+					if target and not seen[target] then
+						pending[#pending + 1] = target
+					end
+				end
+			end
+		end
+	end
+
+	-- True when frame (a frame or its global name) is drawn: shown and placed.
+	function sim.drawn(_, frame)
+		frame = resolve(frame)
+		return frame ~= nil and W.isDrawn(frame)
+	end
+
+	-- Fails unless frame is drawn: a shown region with no anchor is visible but draws nothing.
+	function sim.expectDrawn(_, frame)
+		local f = resolve(frame)
+		if not (f and W.isVisible(f)) then
+			error(describe(frame) .. " is not drawn: hidden", 2)
+		end
+		if W.isDrawn(f) then
+			return
+		end
+		local holder = unanchoredRegion(f)
+		if holder then
+			error(
+				string.format(
+					"%s is not drawn: %s has no anchor point (SetPoint or SetAllPoints)",
+					describe(frame),
+					holder:GetDebugName()
+				),
+				2
+			)
+		end
+		error(describe(frame) .. " is not placed", 2)
+	end
+
 	-- Fails when a and b (frames or global names) overlap on screen.
 	function sim.expectNoOverlap(_, a, b)
 		local area = sim:overlap(a, b)
