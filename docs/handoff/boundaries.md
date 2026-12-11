@@ -19,7 +19,7 @@ AGENTS.md says how to write code for that addon, this says which addon should ow
 | SkillUp | skillup-forever | Profession numbers: recipes, required skill, colour thresholds, skill-up chance, cheapest level path, shopping lists, trainer annotations, crafted gear | Journey selection, travel planning, other addons' UI |
 | Tweaks | tweaks-forever | Small fixes to the stock client and chores done for you: quest accept and turn-in, vendors, bags, tooltips, nameplates, camp names, entrance pins, painted dungeon and raid maps | Anything specific to levelling, professions, tracking or challenges |
 | Chat Forever | chat-forever | Optional chat fixes: short channel names, class colours and levels, item icons, folded repeats, mentions, web links, whisper tabs, unread counts, the player card, bag links and chat history | Anything outside the chat frames and the chat box |
-| Range Forever | range-forever | The range strip: which of your attacks reach your target, from melee out to your longest reach | Anything beyond that one strip |
+| HUD Forever | hud-forever | One combat HUD: the range strip (which of your attacks reach your target), the pull warning, and the swing and threat displays its design map adds (cjber/hud-forever#3) | Nameplates, unit frames, chat output |
 | Field Guide | field-guide-forever | Horizontal progression: creature cataloguing per zone, sightings, rare and variant records, zone bestiary completion, cosmetic-only rewards | Killing, looting, spawn prediction, anything the client API does not permit |
 
 ## 2. The boundary rules
@@ -76,7 +76,8 @@ AGENTS.md says how to write code for that addon, this says which addon should ow
 | Cross-container item search ("where is it?") | none in the suite | Hoard Forever is retired; Baganator covers it |
 | Painted dungeon and raid maps, opened inside or from an entrance | Tweaks | moved from Atlas Forever, which is retired |
 | Chat fixes (channel names, class colours, item icons, mentions, whisper tabs, player card, bag links, history) | Chat Forever | moved from Tweaks, which greys its copy out while Chat Forever is loaded and removes it once Chat Forever is on CurseForge (cjber/tweaks-forever#801) |
-| Range strip | Range Forever | moved from Tweaks, which greys its copy out while Range Forever is loaded and removes it once Range Forever is on CurseForge (cjber/tweaks-forever#802) |
+| Range strip | HUD Forever | moved from Tweaks, which greys its copy out while HUD Forever is loaded and removes it once HUD Forever is on CurseForge (cjber/tweaks-forever#802) |
+| Pull warning | HUD Forever | moved from Tweaks the same way (cjber/tweaks-forever#804) |
 
 ## 4. Duplicates, and the one owner each got
 
@@ -180,3 +181,4 @@ Rules that keep this file honest:
 | 2026-11-06 | The shared micro-menu button is replaced by a minimap button: one draggable rim button per addon, sharing one registry and saving its angle and hide flag in the addon's settings (cjber/forever-core#152) | owner decision |
 | 2026-11-17 | The Forever quest list is removed from the suite and moves nowhere: no addon hides, replaces, reorders or changes the game's quest tracker or quest watching. ForeverCore's column pins beside the game's tracker by naming it as an anchor only (cjber/forever-core#792) | owner decision |
 | 2026-12-11 | Chat Forever and Range Forever added: the chat fixes and the range strip move out of Tweaks into their own addons, each copying the player's Tweaks settings once (cjber/tweaks-forever#801, #802) | owner request |
+| 2026-12-11 | Range Forever renamed HUD Forever before its first release, and takes the pull warning from Tweaks; it grows into one combat HUD (cjber/hud-forever#3, cjber/tweaks-forever#804) | owner request |
