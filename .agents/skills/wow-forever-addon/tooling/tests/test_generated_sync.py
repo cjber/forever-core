@@ -101,6 +101,54 @@ class GeneratedTest(unittest.TestCase):
                 success="ok",
             )
 
+    def test_a_killed_run_leaves_scratch_that_the_next_run_sweeps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = repository(directory, {"Data/X.lua": "ns.A = {\n\t[1] = true,\n}\n", "gen.py": GENERATOR})
+            scratch = root / "tools/.cache/.scratch"
+            scratch.mkdir(parents=True)
+            holder = (
+                "import signal, sys, time\n"
+                "from pathlib import Path\n"
+                "from forever_tools import generated\n"
+                "root = Path(sys.argv[1])\n"
+                "with generated.scratch_tree(root, root / 'none', root / 'none', 'tools/.cache', 'regenerate-', "
+                "root / 'tools/.cache/.scratch'):\n"
+                "    print('ready', flush=True)\n"
+                "    time.sleep(60)\n"
+            )
+            env = {**os.environ, "PYTHONPATH": str(PACKAGE.parent)}
+            killed, alive = (
+                subprocess.Popen([sys.executable, "-c", holder, str(root)], stdout=subprocess.PIPE, text=True, env=env)
+                for _ in range(2)
+            )
+            try:
+                for process in (killed, alive):
+                    self.assertEqual(process.stdout.readline().strip(), "ready")
+                killed.kill()
+                killed.wait()
+                folders = sorted(scratch.glob("regenerate-*"))
+                self.assertEqual(len(folders), 2)
+                (folders[0] / "pack").write_text("x")
+                (folders[0] / "pack").chmod(0o444)
+                other = scratch / "other-prefix"
+                other.mkdir()
+                with patch.dict(os.environ, {"TMPDIR": "", "TEMP": "", "TMP": ""}):
+                    generated.check_generated(
+                        root,
+                        outputs=lambda r: {"Data/X.lua": (r / "Data/X.lua").read_bytes()},
+                        regenerate=lambda s, off: subprocess.run([sys.executable, "gen.py"], cwd=s, check=True),
+                        offline=True,
+                        success="ok",
+                    )
+                remaining = sorted(scratch.glob("regenerate-*"))
+                self.assertEqual(len(remaining), 1)
+                self.assertTrue(other.is_dir())
+            finally:
+                for process in (killed, alive):
+                    process.kill()
+                    process.wait()
+                    process.stdout.close()
+
     def test_gate_rejects_a_generator_whose_second_pass_differs(self):
         with self.assertRaisesRegex(SystemExit, "not byte-for-byte reproducible"):
             self.run_gate(DRIFT, offline=False)
