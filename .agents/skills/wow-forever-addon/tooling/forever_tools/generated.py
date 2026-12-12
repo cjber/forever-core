@@ -113,8 +113,10 @@ def same_tree(left: Path, right: Path) -> bool:
 SWEEP_LOCK = ".sweep.lock"
 
 
-def make_writable(function: Callable[[str], object], path: str, _error: object) -> None:
-    """Let `rmtree` remove a read-only entry (a git pack is 0444) by making its folder writable first."""
+def make_writable(function: Callable[[str], object], path: str, error: BaseException) -> None:
+    """Let `rmtree` remove what a read-only folder holds: make it writable and retry; a vanished path is done."""
+    if isinstance(error, FileNotFoundError):
+        return
     os.chmod(os.path.dirname(path), stat.S_IRWXU)
     function(path)
 
@@ -131,13 +133,16 @@ def sweep_scratch(temporary_root: Path, prefix: str) -> None:
         for folder in temporary_root.glob(f"{prefix}*"):
             if not folder.is_dir():
                 continue
-            descriptor = os.open(folder, os.O_RDONLY)
+            try:
+                descriptor = os.open(folder, os.O_RDONLY)
+            except OSError:
+                continue  # a finishing run removed it, or it is not a folder we can open
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
             else:
-                shutil.rmtree(folder, onerror=make_writable)
+                shutil.rmtree(folder, onerror=lambda function, path, info: make_writable(function, path, info[1]))
             finally:
                 os.close(descriptor)
 
