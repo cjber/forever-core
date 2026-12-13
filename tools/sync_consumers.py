@@ -20,7 +20,8 @@ is left alone and its exact step is printed for the maintainer. The same full sy
 so a release-prep PR with a stale pin fails before tagging while normal PRs stay unaffected. It also puts the bare
 version step (`forever_tools.toc_version`) above each package build in the release and CI workflows, so the zip's TOC
 never carries the tag's `v`, and removes the retired Wago store metadata, upload credential and store links from
-consumer-owned publishing files.
+consumer-owned publishing files. It also adds `CLAUDE.md` to each consumer's `.pkgmeta` ignore list, straight after
+`AGENTS.md`, because the pointer file must never ship.
 
 """
 
@@ -353,6 +354,60 @@ def sync_store_channels(root, repo, dry_run):
     return changed
 
 
+AGENTS_IGNORE = "AGENTS.md"
+CLAUDE_IGNORE = "CLAUDE.md"
+IGNORE_KEY = re.compile(r"^ignore:[ \t]*(?:#.*)?$")
+IGNORE_ITEM = re.compile(r"^(?P<indent>[ \t]*)-[ \t]+(?P<name>\S+)[ \t]*(?:#.*)?$")
+
+
+def pkgmeta_ignore_edit(text):
+    """`text` with `CLAUDE.md` added after the `ignore:` list's `AGENTS.md` item, or None to leave it alone.
+
+    Only the top-level `ignore:` list counts, and the new item keeps the indentation and line ending of `AGENTS.md`.
+    """
+    lines = text.splitlines(keepends=True)
+    start = next((index for index, line in enumerate(lines) if IGNORE_KEY.match(line.rstrip("\r\n"))), None)
+    if start is None:
+        return None
+    items = []
+    for index in range(start + 1, len(lines)):
+        line = lines[index].rstrip("\r\n")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        found = IGNORE_ITEM.match(line)
+        if found is None:
+            break
+        items.append((index, found))
+    names = {found["name"].strip("'\"") for _index, found in items}
+    if CLAUDE_IGNORE in names or AGENTS_IGNORE not in names:
+        return None
+    index, found = next(entry for entry in items if entry[1]["name"].strip("'\"") == AGENTS_IGNORE)
+    line = lines[index]
+    newline = "\r\n" if "\r\n" in text else "\n"
+    item = f"{found['indent']}- {CLAUDE_IGNORE}"
+    if line.rstrip("\r\n") == line:
+        lines[index] = line + newline
+        lines.append(item)
+    else:
+        lines.insert(index + 1, item + newline)
+    return "".join(lines)
+
+
+def sync_pkgmeta_ignore(root, repo, dry_run):
+    """Ignore `CLAUDE.md` in `repo`'s package, returning whether its `.pkgmeta` changed."""
+    path = root / consumer_path(repo, ".pkgmeta")
+    if not path.is_file():
+        return 0
+    text = path.read_bytes().decode("utf-8")
+    updated = pkgmeta_ignore_edit(text)
+    if updated is None:
+        return 0
+    print(f"{repo}: {path.relative_to(root)}: {CLAUDE_IGNORE} ignored")
+    if not dry_run:
+        path.write_bytes(updated.encode("utf-8"))
+    return 1
+
+
 def sync_tag_step(root, repo, dry_run):
     """Replace `repo`'s manual-release tag step with core's own, returning whether it changed.
 
@@ -446,6 +501,7 @@ def main(argv=None):
                 continue
             try:
                 changed += sync_store_channels(root, repo, arguments.dry_run)
+                changed += sync_pkgmeta_ignore(root, repo, arguments.dry_run)
                 changed += sync_release_gate(root, repo, arguments.dry_run)
                 changed += sync_fleet_hold(root, repo, arguments.dry_run)
                 changed += sync_pr_pin_gate(root, repo, arguments.dry_run)

@@ -885,3 +885,92 @@ class PrPinGateTest(unittest.TestCase):
         self.assertEqual(len(self.check()), 1)
         self.assertEqual(self.run_sync(), 1)
         self.assertEqual(self.check(), [])
+
+
+PKGMETA = """package-as: LegacyForever
+
+ignore:
+  - AGENTS.md
+  - docs
+  - tests
+"""
+
+
+class PkgmetaIgnoreTest(unittest.TestCase):
+    """A full sync keeps the CLAUDE.md pointer out of a consumer's package, beside AGENTS.md."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.core = base / "forever-core"
+        self.write(self.core, "tools/deadcode.py", DEADCODE)
+        self.checkouts = base / "checkouts"
+        self.root = self.checkouts / "legacy-forever"
+        self.root.mkdir(parents=True)
+
+    def write(self, root, path, data):
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+    def run_sync(self, *argv):
+        out = io.StringIO()
+        with (
+            mock.patch.object(sync, "CORE_ROOT", self.core),
+            mock.patch.object(sync, "VENDORED", {"tools/deadcode.py": ("legacy-forever",)}),
+            contextlib.redirect_stdout(out),
+        ):
+            code = sync.main([str(self.checkouts), *argv])
+        return code, out.getvalue()
+
+    def test_the_full_sync_inserts_after_agents_md_once(self):
+        self.write(self.root, ".pkgmeta", PKGMETA)
+        code, out = self.run_sync()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(
+            (self.root / ".pkgmeta").read_text(),
+            PKGMETA.replace("  - AGENTS.md\n", "  - AGENTS.md\n  - CLAUDE.md\n"),
+        )
+        code, out = self.run_sync()
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 file(s) changed", out)
+        self.assertEqual((self.root / ".pkgmeta").read_text().count("CLAUDE.md"), 1)
+
+    def test_a_dry_run_writes_nothing(self):
+        self.write(self.root, ".pkgmeta", PKGMETA)
+        code, out = self.run_sync("--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.root / ".pkgmeta").read_text(), PKGMETA)
+        self.assertIn("would change", out)
+
+    def test_an_agents_md_in_another_list_is_not_touched(self):
+        text = "package-as: LegacyForever\n\nignore:\n  - docs\n\nexclude:\n  - AGENTS.md\n"
+        self.write(self.root, ".pkgmeta", text)
+        code, out = self.run_sync()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.root / ".pkgmeta").read_text(), text)
+
+    def test_an_ignore_list_without_agents_md_is_left_alone(self):
+        text = "package-as: LegacyForever\n\nignore:\n  - docs\n"
+        self.write(self.root, ".pkgmeta", text)
+        code, out = self.run_sync()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.root / ".pkgmeta").read_text(), text)
+
+    def test_crlf_and_the_item_indentation_are_kept(self):
+        text = PKGMETA.replace("  - AGENTS.md\n  - docs\n", "    - AGENTS.md\n    - docs\n").replace("\n", "\r\n")
+        self.write(self.root, ".pkgmeta", text)
+        code, out = self.run_sync()
+        self.assertEqual(code, 0, out)
+        expected = text.replace("    - AGENTS.md\r\n", "    - AGENTS.md\r\n    - CLAUDE.md\r\n")
+        self.assertEqual((self.root / ".pkgmeta").read_bytes(), expected.encode())
+
+    def test_kiln_forevers_addon_folder_pkgmeta_is_found(self):
+        kiln = self.checkouts / "kiln-forever"
+        self.write(kiln, "addon/KilnForever/.pkgmeta", PKGMETA)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sync.sync_pkgmeta_ignore(kiln, "kiln-forever", dry_run=False), 1)
+        text = (kiln / "addon/KilnForever/.pkgmeta").read_text()
+        self.assertIn("  - AGENTS.md\n  - CLAUDE.md\n", text)
+        self.assertFalse((kiln / ".pkgmeta").exists())
