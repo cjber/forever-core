@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.18.10] - 2026-12-13
+
+### For addon authors
+
+- The simulator adds `sim:drawn(frame)` and `sim:expectDrawn(frame)`, which tell a frame the client draws from one that is shown but has no anchor point. (#1209)
+- The simulator refuses `C_Container.UseContainerItem` to tainted code out of combat, as the live client does. Addon code can still sell with it while a merchant is open.
+- A scenario can add a `sim.restrictionOverrides` entry after `Sim.new`, for a function the documentation does not restrict too.
+- The package check refuses a `CLAUDE.md` at an addon folder's top level, and `tools/sync_consumers.py` adds it to each addon's `.pkgmeta` ignore list beside `AGENTS.md`.
+- The generated-data check removes the scratch folders a killed run left in `tools/.cache/.scratch` when the next run starts; a running check keeps its own folder locked, so it is never swept.
+
 ## [1.18.9] - 2026-12-11
 
 ### Fixed
