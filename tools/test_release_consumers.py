@@ -93,6 +93,15 @@ class PendingReleaseTest(unittest.TestCase):
         self.assertFalse(release.has_pending_release(runs()))
 
 
+class ReleaseStartedTest(unittest.TestCase):
+    def test_a_finished_release_without_its_tag_has_started_nothing(self):
+        with (
+            mock.patch.object(release, "release_runs", return_value=runs(release_run("completed", "success"))),
+            mock.patch.object(release, "tag_exists", return_value=False),
+        ):
+            self.assertIsNone(release.release_started("legacy-forever", "1.4.3"))
+
+
 class FailedReleaseTest(unittest.TestCase):
     """A release that already failed at the head commit is never dispatched a second time."""
 
@@ -565,6 +574,7 @@ class MainTest(unittest.TestCase):
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
             mock.patch.object(release, "plan", side_effect=lambda repo: decisions[repo]),
             mock.patch.object(release, "embeds_at", return_value=False),
+            mock.patch.object(release, "release_started", return_value=None),
             mock.patch.object(release, "dispatch") as dispatched,
             contextlib.redirect_stdout(out),
         ):
@@ -573,6 +583,40 @@ class MainTest(unittest.TestCase):
         dispatched.assert_called_once_with("skillup-forever", "1.4.3", SHA, skip_visual_proof=False)
         self.assertIn("legacy-forever: waiting: v1.4.3 is already released", out.getvalue())
         self.assertIn(f"skillup-forever: dispatched release.yml for v1.4.3 at {SHA}", out.getvalue())
+
+    def test_a_tag_pushed_after_the_plan_stops_the_dispatch(self):
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
+            mock.patch.object(release, "consumer_repos", return_value=["legacy-forever"]),
+            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
+            mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
+            mock.patch.object(release, "embeds_at", return_value=False),
+            mock.patch.object(release, "release_runs", return_value=runs(release_run("completed", "success"))),
+            mock.patch.object(release, "tag_exists", return_value=True),
+            mock.patch.object(release, "dispatch") as dispatched,
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(release.main(), 0)
+        dispatched.assert_not_called()
+        self.assertIn("legacy-forever: waiting: v1.4.3 is already released", out.getvalue())
+
+    def test_a_release_that_started_after_the_plan_stops_the_dispatch(self):
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
+            mock.patch.object(release, "consumer_repos", return_value=["legacy-forever"]),
+            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
+            mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
+            mock.patch.object(release, "embeds_at", return_value=False),
+            mock.patch.object(release, "release_runs", return_value=runs(release_run("queued", None))),
+            mock.patch.object(release, "tag_exists", return_value=False),
+            mock.patch.object(release, "dispatch") as dispatched,
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(release.main(), 0)
+        dispatched.assert_not_called()
+        self.assertIn("legacy-forever: waiting: release.yml is queued or running", out.getvalue())
 
     def test_a_failed_release_is_reported_and_fails_the_run_without_a_dispatch(self):
         detail = "release.yml failed at 0123456; fix it and dispatch by hand"
@@ -610,6 +654,7 @@ class MainTest(unittest.TestCase):
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
             mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
             mock.patch.object(release, "embeds_at", return_value=False),
+            mock.patch.object(release, "release_started", return_value=None),
             mock.patch.object(release, "dispatch", side_effect=release.SyncError("gh: Resource not accessible")),
             contextlib.redirect_stdout(out),
         ):
@@ -624,6 +669,7 @@ class MainTest(unittest.TestCase):
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
             mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
             mock.patch.object(release, "embeds_at", return_value=False),
+            mock.patch.object(release, "release_started", return_value=None),
             mock.patch.object(
                 release,
                 "dispatch",
@@ -674,6 +720,7 @@ class EmbedFleetTest(unittest.TestCase):
             mock.patch.object(release, "plan", return_value=self.READY),
             mock.patch.object(release, "main_head", side_effect=lambda repo: heads[repo]),
             mock.patch.object(release, "embeds_at", side_effect=embeds_at),
+            mock.patch.object(release, "release_started", return_value=None),
             mock.patch.object(release, "dispatch") as dispatched,
             contextlib.redirect_stdout(out),
         ):
@@ -712,6 +759,7 @@ class EmbedFleetTest(unittest.TestCase):
             mock.patch.object(release, "main_head", side_effect=lambda repo: f"head-{repo}"),
             mock.patch.object(release, "embeds_at", return_value=True),
             mock.patch.object(release, "latest_release_embeds", side_effect=lambda repo: repo in released),
+            mock.patch.object(release, "release_started", return_value=None),
             mock.patch.object(release, "dispatch") as dispatched,
             contextlib.redirect_stdout(out),
         ):
@@ -730,6 +778,34 @@ class EmbedFleetTest(unittest.TestCase):
         code, out, dispatched = self.run_batch(ready, {"tweaks-forever"})
         self.assertEqual(code, 0, out)
         self.assertEqual(dispatched.call_count, len(ready))
+
+    def test_each_batch_addon_is_read_again_right_before_its_dispatch(self):
+        # The second addon's plan is already cached from the first one's batch check; its own state is still re-read.
+        log = []
+
+        def started(repo, version):
+            log.append(("read", repo))
+            return "v1.4.3 is already released" if repo == "skillup-forever" else None
+
+        def dispatcher(repo, version, commit, *, skip_visual_proof=False):
+            log.append(("dispatch", repo))
+
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
+            mock.patch.object(release, "consumer_repos", return_value=["legacy-forever", "skillup-forever"]),
+            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
+            mock.patch.object(release, "plan", return_value=self.READY),
+            mock.patch.object(release, "main_head", side_effect=lambda repo: f"head-{repo}"),
+            mock.patch.object(release, "embeds_at", return_value=True),
+            mock.patch.object(release, "latest_release_embeds", return_value=True),
+            mock.patch.object(release, "release_started", side_effect=started),
+            mock.patch.object(release, "dispatch", side_effect=dispatcher),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(release.main(), 0, out.getvalue())
+        self.assertEqual(log, [("read", "legacy-forever"), ("dispatch", "legacy-forever"), ("read", "skillup-forever")])
+        self.assertIn("skillup-forever: waiting: v1.4.3 is already released", out.getvalue())
 
     def test_embeds_at_without_package_as_reads_the_listed_root_toc(self):
         files = {".pkgmeta": "ignore:\n  - tools\n", "MacroAssistForever.toc": "## X-Forever-Core-Embed: 1\n"}
