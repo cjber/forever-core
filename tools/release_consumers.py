@@ -35,7 +35,8 @@ here. The run dispatches only, never tags or writes, so it is idempotent and saf
 whose release is queued, running or published is reported as waiting, and one whose release already failed at main's
 head is reported as failed and turns the job red, so the cron does not retry that failure every 20 minutes. `main`'s
 head is read first and the changelog at that exact commit, then the same commit is dispatched, so a merge landing
-mid-run cannot release notes it does not carry.
+mid-run cannot release notes it does not carry. The release runs and the tag are read again immediately before each
+dispatch, so a release that started since the plan is reported as waiting instead of started twice.
 
     python3 tools/release_consumers.py
 
@@ -83,6 +84,9 @@ SMOKE_CONTEXT = "headless-smoke"
 # that addon rolls core back under the others (cjber/forever-core#448).
 EMBED_FLEET = fleet.EMBED_FLEET
 HEADING = re.compile(r"^## \[(?P<version>\d+\.\d+\.\d+)\][^\r\n]*$", re.MULTILINE)
+# The waiting reasons for a release that already started, shared by the plan and the re-read before its dispatch.
+PENDING_REASON = f"{RELEASE_WORKFLOW} is queued or running"
+RELEASED_REASON = "v{version} is already released"
 
 
 class DispatchForbidden(SyncError):
@@ -191,7 +195,7 @@ def decide(
     if changes_pending:
         return Decision(reason=f"change notes in changes/ sit above v{version}; its own release ships them")
     if release_pending:
-        return Decision(reason=f"{RELEASE_WORKFLOW} is queued or running")
+        return Decision(reason=PENDING_REASON)
     if release_failed and head is not None:
         # Before the tag: a release tags its commit before it uploads, so a failed upload leaves a tag behind.
         return Decision(
@@ -199,7 +203,7 @@ def decide(
             failed=True,
         )
     if tag_exists:
-        return Decision(reason=f"v{version} is already released")
+        return Decision(reason=RELEASED_REASON.format(version=version))
     if head is None:
         return Decision(reason="main has no head commit")
     if ci_state != "completed/success":
@@ -295,6 +299,20 @@ def tag_exists(repo: str, tag: str) -> bool:
 def release_runs(repo: str) -> dict:
     """The consumer's recent `release.yml` runs, newest first."""
     return api_json(f"repos/{OWNER}/{repo}/actions/workflows/{RELEASE_WORKFLOW}/runs?per_page=20")
+
+
+def release_started(repo: str, version: str) -> str | None:
+    """Why `version`'s release already started, or None when neither its run nor its tag exists yet.
+
+    A plan can be a minute old by the time its consumer is dispatched, and a sweep can push the version's tag in
+    between, so both reads are made again right before the dispatch: a started release waits instead of being
+    started twice.
+    """
+    if has_pending_release(release_runs(repo)):
+        return PENDING_REASON
+    if tag_exists(repo, f"v{version}"):
+        return RELEASED_REASON.format(version=version)
+    return None
 
 
 def main_head(repo: str) -> str:
@@ -508,6 +526,10 @@ def main() -> int:
                 if hold:
                     print(f"{repo}: waiting: {hold}")
                     continue
+            started = release_started(repo, decision.version)
+            if started:
+                print(f"{repo}: waiting: {started}")
+                continue
             dispatch(repo, decision.version, decision.commit, skip_visual_proof=decision.skip_visual_proof)
         except DispatchForbidden:
             forbidden += 1
