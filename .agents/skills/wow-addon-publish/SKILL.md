@@ -114,30 +114,53 @@ A new project stays hidden until a moderator approves it; uploaded files appear 
 
 ## Store updates
 
-Run the browser work with fastbrowse first: the extension in the user's logged-in Chrome when they are at the
+Run the browser work with fastbrowse first (text edits use the SDK route below): the extension in the user's logged-in Chrome when they are at the
 desk, `fastbrowse --cloud --cloud-profile <ID>` signed in to CurseForge from an agent shell. Fall back to
 Claude in Chrome only when fastbrowse fails, and file that failure on agent-labs-dev/fastbrowse. Work in
 batches of about three images, so a slow page does not outlast the tool call. Confirm every change after a reload or on the public page.
 
+**Editing through the extension.** Edit descriptions and comments with the fastbrowse Python SDK, which works in a
+background tab of its own group and takes no focus. An agent run (`fastbrowse --authorize`) is refused the description
+edit (agent-labs-dev/fastbrowse#1717). The SDK route needs Chrome open with the extension connected and CurseForge signed in, and a
+fastbrowse build that includes agent-labs-dev/fastbrowse#1714: without it `observe()` fails on the comments page and a
+description fill reports failure although the text is there.
+
+```python
+# record: full path of the connected browser's JSON file in /run/user/<uid>/fastbrowse-hosts/ (a killed host can leave one)
+async with connect_cdp(cdp_url=f"fastbrowse-extension:{record}#CurseForge", attach=False) as page:
+    await page.navigate(url)
+    seen = await page.observe()  # seen.title, seen.viewport_text, seen.controls; repeat until the page is ready
+    box, = [c for c in seen.controls if c.role == "textbox"]  # controls also have id, label, value and context
+    await page.act(Action(operation=Operation.FILL, target_id=box.id, text=text), seen)  # then observe again
+```
+
+`connect_cdp` comes from `fastbrowse`, `Action` from `fastbrowse.page` and `Operation` from `fastbrowse.models`.
+
 **Descriptions.** CurseForge has no API to write one, so paste `docs/curseforge.md` in the browser
 after a PR that changes it merges, and whenever the `store-descriptions` workflow in forever-core is red:
 
-1. Open `https://authors.curseforge.com/#/projects/<ID>/description` in Markdown mode. Wait until
-   `textarea.mde-text` exists **and** `document.title` starts with the addon's name: hash navigation keeps the
-   previous project's editor for a moment, and writing then overwrites the wrong project.
-2. In page JS, fetch `https://raw.githubusercontent.com/cjber/<repo>/main/docs/curseforge.md`, drop lines containing
-   `forever-family`, set the textarea through `Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,
-   'value').set` and dispatch a bubbling `input` event.
-3. Press `ctrl+End` then `Return` in the editor with real key input; without it Save stores nothing.
-4. Click Save (find it by ref; its position moves with the viewport) and wait for "Changes saved successfully".
+1. Navigate to `https://authors.curseforge.com/#/projects/<ID>/description` and observe until the only `textbox` has
+   a value **and** the page title starts with the addon's name: hash navigation keeps the previous project's editor
+   for a moment, and writing then overwrites the wrong project. Check that the mode combobox reads `Markdown`.
+2. Take `docs/curseforge.md` from `origin/main` and drop lines containing `forever-family`.
+3. `FILL` the textbox, observe again and compare its value with the text. The editor draws each line as a paragraph,
+   so compare without blank lines.
+4. `CLICK` the Save button from that observation and wait for "Changes saved successfully".
 5. About 90 s later run `python3 tools/sync_curseforge.py <wow folder> --only <repo>` from forever-core with
    `CURSEFORGE_CORE_API_KEY` (pass `dev/CURSEFORGE_CORE_API_KEY`). The toast also shows for edits CurseForge did
-   not store, so only this read-back proves the save.
+   not store, so only this read-back proves the save. The API can lag by several minutes: repeat the read before
+   saving again.
 
 **Pinned comment.** Each published addon has one pinned author comment on its CurseForge comments page, written
 with normal capitalisation: thanks, the Discord invite, then "<Name> works alongside my other free Forever addons:"
-naming every other published addon, and `https://www.curseforge.com/members/cjber/projects`. When the published
-set changes, edit each one through the comment's More Options menu (Edit, then Pin if it lost its pin).
+naming every other published addon, and `https://www.curseforge.com/members/cjber/projects`. Edit one
+through its More Options menu (Edit, then Pin if it lost its pin), and open that menu only on the comment whose
+context is `Pinned by Author`.
+
+CurseForge shows URLs in new and edited comments as plain text. Pins posted before 24 November 2026 still have clickable
+links and lose them when edited, and posting a fresh comment does not bring links back. So never delete a pin to
+replace it, and when the published set changes, ask the user before editing a pin that still has links. Read pins back from `https://www.curseforge.com/api/v1/mods/<ID>/comments?page=<N>&pageSize=20` (`page` from
+0; `isPinned`, and `renderedHtml` for links).
 
 **CurseForge gallery.** Upload from the current `origin/main` render. Take the title from
 `docs/curseforge.md` first, then `docs/gallery.md`. The media title limit is 128 characters.
