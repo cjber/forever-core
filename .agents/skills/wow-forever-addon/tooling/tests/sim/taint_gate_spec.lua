@@ -254,6 +254,75 @@ test("C_UI.Reload needs a hardware event", function()
 	end
 end)
 
+-- The live client refused a tainted bag use out of combat (cjber/skillup-forever#1201).
+test("UseContainerItem blocks addon execution and allows secure execution", function()
+	local sim = fixtureSim("SimRestrictionProbe")
+	local uses = 0
+	sim.impl["C_Container.UseContainerItem"] = function()
+		uses = uses + 1
+	end
+	local before = #sim.actions
+	sim:runAs("SimRestrictionProbe", "SimRestrictionProbeUseContainerItem(0, 1)")
+	local block = sim.actions[before + 1]
+	assert(block and block.event == "ADDON_ACTION_BLOCKED", "the addon call did not record a taint block")
+	assert(block.addon == "SimRestrictionProbe" and block.func == "C_Container.UseContainerItem()")
+	assert(uses == 0, "the blocked call reached the implementation")
+
+	local quiet = #sim.actions
+	sim:input(function()
+		sim:runAs("SimRestrictionProbe", "SimRestrictionProbeUseContainerItem(0, 1)")
+	end)
+	local inputBlock = sim.actions[quiet + 1]
+	assert(inputBlock and inputBlock.event == "ADDON_ACTION_BLOCKED", "the input call was not blocked")
+	assert(inputBlock.func == "C_Container.UseContainerItem()")
+	assert(uses == 0, "the blocked input call reached the implementation")
+
+	sim.G.C_Container.UseContainerItem(0, 1)
+	assert(uses == 1, "the secure call did not reach the implementation")
+	assert(#sim.actions == quiet + 1, "the secure call recorded a taint block")
+end)
+
+test("UseContainerItem sells from tainted code while the merchant is open", function()
+	local sim = fixtureSim("SimRestrictionProbe")
+	sim:putInBag(0, 2, 39, 1)
+	sim:openMerchant()
+	local money = sim.G.GetMoney()
+	local before = #sim.actions
+	sim:runAs("SimRestrictionProbe", "SimRestrictionProbeUseContainerItem(0, 2)")
+	assert(sim.G.C_Container.GetContainerItemInfo(0, 2) == nil, "the merchant sale did not empty the slot")
+	assert(sim.G.GetMoney() == money + 1, "the merchant sale did not pay the sell price")
+	assert(#sim.actions == before, "the merchant sale recorded a taint block")
+
+	sim:closeMerchant()
+	sim:putInBag(0, 2, 39, 1)
+	sim:runAs("SimRestrictionProbe", "SimRestrictionProbeUseContainerItem(0, 2)")
+	local block = sim.actions[before + 1]
+	assert(
+		block and block.event == "ADDON_ACTION_BLOCKED" and block.func == "C_Container.UseContainerItem()",
+		"the closed-merchant call was not blocked"
+	)
+	local held = sim.G.C_Container.GetContainerItemInfo(0, 2)
+	assert(held and held.itemID == 39, "the refused call sold the item")
+end)
+
+-- The stub reads the override per call, so a scenario can add one for a function the docs do not restrict.
+test("an override added after Sim.new is honoured", function()
+	local sim = fixtureSim("SimRestrictionProbe")
+	local calls = 0
+	sim.impl["C_Container.GetContainerNumSlots"] = function()
+		calls = calls + 1
+		return 16
+	end
+	sim.restrictionOverrides["C_Container.GetContainerNumSlots"] =
+		{ class = "always", issue = "cjber/forever-core#1220" }
+	local before = #sim.actions
+	sim:runAs("SimRestrictionProbe", "C_Container.GetContainerNumSlots(0)")
+	local block = sim.actions[before + 1]
+	assert(block and block.event == "ADDON_ACTION_BLOCKED", "the late override did not block the call")
+	assert(block.func == "C_Container.GetContainerNumSlots()")
+	assert(calls == 0, "the blocked call reached the implementation")
+end)
+
 -- A widget method's observed override is keyed by the method's own name, not the documentation's system name.
 test("an observed widget-method override is refused out of combat", function()
 	local sim = fixtureSim("SimRestrictionProbe")

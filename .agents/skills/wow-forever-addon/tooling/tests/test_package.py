@@ -81,6 +81,14 @@ class PackageTest(unittest.TestCase):
             self.assertIn(f"Addon/{name}: shipped", problems)
         self.assertIn("Lib/.styluaignore: shipped", problems)
 
+    def test_a_claude_md_pointer_at_an_addon_root_is_refused(self):
+        files = self.good()
+        files["Addon/CLAUDE.md"] = "@AGENTS.md\n"
+        self.assertEqual(
+            package.check(self.make(files), POLICY),
+            ["Addon/CLAUDE.md: shipped; add it to .pkgmeta's ignore list"],
+        )
+
     def test_credits_and_every_folders_licence_must_ship(self):
         files = self.good()
         del files["Lib/LICENSE.txt"]
