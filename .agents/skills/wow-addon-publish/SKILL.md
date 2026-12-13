@@ -114,7 +114,7 @@ A new project stays hidden until a moderator approves it; uploaded files appear 
 
 ## Store updates
 
-Run the browser work with fastbrowse first: the extension in the user's logged-in Chrome when they are at the
+Run the browser work with fastbrowse first (text edits use the SDK route below): the extension in the user's logged-in Chrome when they are at the
 desk, `fastbrowse --cloud --cloud-profile <ID>` signed in to CurseForge from an agent shell. Fall back to
 Claude in Chrome only when fastbrowse fails, and file that failure on agent-labs-dev/fastbrowse. Work in
 batches of about three images, so a slow page does not outlast the tool call. Confirm every change after a reload or on the public page.
@@ -126,10 +126,11 @@ fastbrowse build that includes agent-labs-dev/fastbrowse#1714: without it `obser
 description fill reports failure although the text is there.
 
 ```python
-# record: the one JSON file in /run/user/<uid>/fastbrowse-hosts/
+# record: full path of the connected browser's JSON file in /run/user/<uid>/fastbrowse-hosts/ (a killed host can leave one)
 async with connect_cdp(cdp_url=f"fastbrowse-extension:{record}#CurseForge", attach=False) as page:
     await page.navigate(url)
-    seen = await page.observe()  # controls with id, role, label, value and context; repeat until the page is ready
+    seen = await page.observe()  # seen.title, seen.viewport_text, seen.controls; repeat until the page is ready
+    box, = [c for c in seen.controls if c.role == "textbox"]  # controls also have id, label, value and context
     await page.act(Action(operation=Operation.FILL, target_id=box.id, text=text), seen)  # then observe again
 ```
 
@@ -152,13 +153,13 @@ after a PR that changes it merges, and whenever the `store-descriptions` workflo
 
 **Pinned comment.** Each published addon has one pinned author comment on its CurseForge comments page, written
 with normal capitalisation: thanks, the Discord invite, then "<Name> works alongside my other free Forever addons:"
-naming every other published addon, and `https://www.curseforge.com/members/cjber/projects`. When the published
-set changes, edit each one through the comment's More Options menu (Edit, then Pin if it lost its pin). Act only on
-controls whose context is `Pinned by Author`.
+naming every other published addon, and `https://www.curseforge.com/members/cjber/projects`. Edit one
+through its More Options menu (Edit, then Pin if it lost its pin), and open that menu only on the comment whose
+context is `Pinned by Author`.
 
 CurseForge shows URLs in new and edited comments as plain text. Pins posted before 24 November 2026 still have clickable
-links and lose them when edited, and posting a fresh comment does not bring links back, so never delete a pin to
-replace it. Read pins back from `https://www.curseforge.com/api/v1/mods/<ID>/comments?page=<N>&pageSize=20` (`page` from
+links and lose them when edited, and posting a fresh comment does not bring links back. So never delete a pin to
+replace it, and when the published set changes, ask the user before editing a pin that still has links. Read pins back from `https://www.curseforge.com/api/v1/mods/<ID>/comments?page=<N>&pageSize=20` (`page` from
 0; `isPinned`, and `renderedHtml` for links).
 
 **CurseForge gallery.** Upload from the current `origin/main` render. Take the title from
