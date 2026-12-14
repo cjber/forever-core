@@ -13,6 +13,7 @@ local M = {}
 
 local Clock = require("clock")
 local getinfo = debug.getinfo
+local getmetatable_ = debug.getmetatable
 
 M.current = nil -- the addon tainting the running code, or nil when secure
 M.origin = nil -- how the current taint was picked up: { addon, kind, write = {file,line}, read = {file,line}, ... }
@@ -27,6 +28,10 @@ M.onHook = nil -- a successful object-form hooksecurefunc, for the separate WFA-
 -- nothing is written into the table itself: next, # and pairs see exactly what they did without the sim.
 M.slots = setmetatable({}, { __mode = "k" })
 M.owners = setmetatable({}, { __mode = "k" }) -- table -> "blizzard" or "addon", from its first field write
+-- (table) -> the one-node state noteNode keeps: EMPTY, or the single string key the node holds. A table enters it
+-- from an empty constructor; the rest of the rule is in noteNode.
+M.nodes = setmetatable({}, { __mode = "k" })
+local EMPTY = {}
 local tableCreators = setmetatable({}, { __mode = "k" }) -- table -> addon name, false for client, nil if untracked
 M.parents = setmetatable({}, { __mode = "k" }) -- table -> { parent table, key } it was first stored under
 M.globalObjects = setmetatable({}, { __mode = "k" }) -- table-valued global -> its global name
@@ -72,6 +77,7 @@ function M.reset()
 	M.globalTaint, M.globalInfo = {}, {}
 	M.addonFolders, M.secureFolders = {}, {}
 	M.slots, M.owners = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+	M.nodes = setmetatable({}, { __mode = "k" })
 	tableCreators = setmetatable({}, { __mode = "k" })
 	M.parents, M.globalObjects = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 	M.hits = {}
@@ -335,6 +341,26 @@ function M.readSlotAt(t, k, info, file, line)
 	M.set(info.addon, { addon = info.addon, kind = "field", write = info, read = read, key = k, table = t })
 end
 
+-- A table node's taint outlives the field it held (cjber/forever-core#1224): `t.A = nil` keeps A insecure, and
+-- the next string key reuses A's one node, so `t.B = 1` then makes A secure. A larger table reuses by string hash,
+-- and native code can fill one without a field write, so any write that finds another live key stops tracking and
+-- keeps the taint; `node` is M.nodes[t].
+local function noteNode(t, k, node)
+	local mt = getmetatable_(t)
+	if type(k) ~= "string" or (mt and rawget(mt, "__newindex") ~= nil) then
+		M.nodes[t] = nil
+	elseif node ~= k then
+		if next(t) == nil then
+			if node ~= EMPTY then
+				M.writeSlot(t, node, nil)
+			end
+			M.nodes[t] = k
+		else
+			M.nodes[t] = nil
+		end
+	end
+end
+
 -- t.k / t[k] as an expression.
 function M.fieldGet(t, k)
 	local map = M.slots[t]
@@ -350,6 +376,10 @@ end
 -- t.k = v / t[k] = v / rawset.
 function M.fieldSet(t, k, v)
 	recordParent(t, k, v)
+	local node = M.nodes[t]
+	if node then
+		noteNode(t, k, node)
+	end
 	M.writeSlot(t, k, M.writer())
 	t[k] = v
 end
@@ -393,8 +423,9 @@ function M.tableCreator(t)
 end
 
 -- A table constructor `{ ... }` writes every field it names. The table's own fields are fresh, so each (table, key)
--- slot carries the taint of the execution that built it, exactly as `t.k = v` does.
-function M.constructor(t, creator)
+-- slot carries the taint of the execution that built it, exactly as `t.k = v` does. `empty` is true only for `{}`:
+-- a literal with fields, even nil ones, may reserve hash nodes the one-node rule cannot see, so it is not tracked.
+function M.constructor(t, empty, creator)
 	if creator ~= nil then
 		M.markTableCreation(t, creator)
 	end
@@ -405,6 +436,9 @@ function M.constructor(t, creator)
 			wrote, info = true, M.writer()
 		end
 		M.writeSlot(t, k, info)
+	end
+	if empty then
+		M.nodes[t] = EMPTY
 	end
 	return t
 end
@@ -585,6 +619,10 @@ function M.install(G, env)
 			env[k] = v
 			return t
 		end
+		local node = M.nodes[t]
+		if node then
+			noteNode(t, k, node)
+		end
 		recordParent(t, k, v)
 		M.writeSlot(t, k, M.writer())
 		return rawset_(t, k, v)
@@ -643,22 +681,26 @@ function M.install(G, env)
 			else
 				result = insert_(t, first)
 			end
+			M.nodes[t] = nil
 			M.writeSlot(t, position, M.writer())
 			return result
 		end
 		G.table.remove = function(t, position)
 			local result = remove_(t, position)
+			M.nodes[t] = nil
 			M.writeSlot(t, position or #t + 1, M.writer())
 			return result
 		end
 		G.table.sort = function(t, comparator)
 			local result = sort_(t, comparator)
+			M.nodes[t] = nil
 			markRange(t)
 			return result
 		end
 		local wipe_ = G.table.wipe
 		if wipe_ then
 			G.table.wipe = function(t)
+				M.nodes[t] = nil
 				local map = M.slots[t]
 				if map then
 					for k in next, map do
@@ -672,6 +714,7 @@ function M.install(G, env)
 	if G.wipe and G.table and G.wipe ~= G.table.wipe then
 		local wipe_ = G.wipe
 		G.wipe = function(t)
+			M.nodes[t] = nil
 			local map = M.slots[t]
 			if map then
 				for k in next, map do
