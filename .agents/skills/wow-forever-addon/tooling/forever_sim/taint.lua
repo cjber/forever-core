@@ -203,6 +203,10 @@ end
 
 -- Records (or clears) the taint of one (table, key) slot.
 function M.writeSlot(t, k, info)
+	-- A nil or NaN key is not a table key; a write through __newindex can still be valid, so leave it to Lua.
+	if k == nil or k ~= k then
+		return
+	end
 	local map = M.slots[t]
 	if info then
 		if not map then
@@ -740,6 +744,16 @@ function M.install(G, env)
 			return wipe_(t)
 		end
 	end
+	-- setfenv(f, t) hands f bare global writes into t, where no field helper sees them.
+	local setfenv_ = G.setfenv
+	if setfenv_ then
+		G.setfenv = function(f, t)
+			if type(t) == "table" then
+				M.nodes[t] = nil
+			end
+			return setfenv_(f, t)
+		end
+	end
 
 	G.issecure = function()
 		return M.current == nil
@@ -816,10 +830,12 @@ function M.install(G, env)
 			M.set(after, M.origin)
 			return unpack(result, 1, table.maxn(result))
 		end
-		-- The client writes the hook itself, so the field keeps its old (secure) taint.
+		-- The client writes the hook itself, so the field keeps its old (secure) taint. A raw write fills the table
+		-- outside any field helper.
 		if t == env then
 			G[name] = hooked
 		else
+			M.nodes[t] = nil
 			rawset_(t, name, hooked)
 		end
 		-- A separate policy ledger, not taint: the object form's method slot stays secure, so only this hook's own
@@ -829,6 +845,33 @@ function M.install(G, env)
 		end
 	end
 	M.installHelpers(G)
+end
+
+-- Wraps the table library's mutators that natives.lua and stubgen.lua install or replace after M.install runs, so
+-- the one-node rule cannot follow a table whose entries moved or went away.
+function M.wrapTableMutators(library)
+	local function wrap(name, destination)
+		local fn = library[name]
+		if type(fn) ~= "function" then
+			return
+		end
+		-- `destination` is the argument holding the mutated table when it is not the first; move writes its
+		-- fifth argument, or its first when the fifth is absent.
+		library[name] = function(first, ...)
+			local target = first
+			if destination > 1 then
+				target = select(destination - 1, ...) or first
+			end
+			if type(target) == "table" then
+				M.nodes[target] = nil
+			end
+			return fn(first, ...)
+		end
+	end
+	wrap("removemulti", 1)
+	wrap("removeunordered", 1)
+	wrap("removevalue", 1)
+	wrap("move", 5)
 end
 
 -- The field helpers the instrumented chunks call.

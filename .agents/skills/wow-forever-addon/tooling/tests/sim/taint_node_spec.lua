@@ -144,6 +144,36 @@ test("the table library stops the table's tracking", function()
 	assert(not sim.G.issecurevariable(t, "A"), "A was cleared after table.insert")
 end)
 
+local mutations = {
+	{
+		name = "move",
+		prepare = [[
+			table.move({ 1, 2 }, 1, 2, 1, t)
+			table.move(t, 3, 4, 1)
+		]],
+	},
+	{ name = "removemulti", prepare = "Mixin(t, { 1, 2 }) table.removemulti(t, 1, 2)" },
+	{
+		name = "removeunordered",
+		prepare = "Mixin(t, { 1, 2 }) table.removeunordered(t, 1) table.removeunordered(t, 1)",
+	},
+	{ name = "removevalue", prepare = "Mixin(t, { 1, 1 }) table.removevalue(t, 1)" },
+}
+
+for _, mutation_ in ipairs(mutations) do
+	test("table." .. mutation_.name .. " stops the table's tracking", function()
+		local t = chunk([[
+			local t = {}
+			]] .. mutation_.prepare .. [[
+			t.A = 1
+			t.A = nil
+			t.B = 1
+			return t
+		]])
+		assert(not sim.G.issecurevariable(t, "A"), "A was cleared after table." .. mutation_.name)
+	end)
+end
+
 test("a table built with fields is not tracked", function()
 	local t = chunk([[
 		local t = { A = 1 }
@@ -264,6 +294,48 @@ test("a nil write to another key stops the table's tracking", function()
 	assert(not sim.G.issecurevariable(t, "A"), "A was cleared by a nil write to another key")
 	chunk("local t = ...\nt.C = 1\nreturn t", t)
 	assert(not sim.G.issecurevariable(t, "A"), "A was cleared by a later write")
+end)
+
+test("setfenv onto a table stops the table's tracking", function()
+	local t = chunk([[
+		local t = {}
+		setfenv(loadstring("X = 1 Y = 2 X = nil Y = nil"), t)()
+		t.A = 1
+		t.A = nil
+		t.B = 1
+		return t
+	]])
+	assert(not sim.G.issecurevariable(t, "A"), "A was cleared after setfenv filled the table")
+end)
+
+test("hooksecurefunc on a table stops the table's tracking", function()
+	local t = chunk([[
+		local t = {}
+		t.go = function() end
+		hooksecurefunc(t, "go", function() end)
+		t.go = nil
+		t.A = 1
+		t.A = nil
+		t.B = 1
+		return t
+	]])
+	assert(not sim.G.issecurevariable(t, "A"), "A was cleared after hooksecurefunc wrote the table")
+end)
+
+test("a nil or NaN key is left to the table's __newindex", function()
+	local result = chunk([[
+		local hits = 0
+		local u = setmetatable({}, {
+			__newindex = function(_, k)
+				assert(k == nil or k ~= k, "unexpected key")
+				hits = hits + 1
+			end,
+		})
+		u[nil] = 42
+		u[0 / 0] = 42
+		return { u, hits }
+	]])
+	assert(result[2] == 2, "the metamethod did not see both writes")
 end)
 
 print(string.format("taint_node_spec: %d passed, %d failed", passed, failed))

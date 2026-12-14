@@ -191,6 +191,8 @@ function Sim.new(opts)
 	require("client").build(sim)
 	require("natives").build(sim)
 	require("stubgen").build(sim)
+	-- natives and stubgen install or replace these table mutators after taint's install wrapped G.table.
+	Taint.wrapTableMutators(sim.G.table)
 	sim.locale = opts.locale or "enUS"
 	require("clientdata").build(sim)
 	require("widgets").build(sim)
