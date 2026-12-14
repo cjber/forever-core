@@ -12,6 +12,8 @@ local function assertSize(sim, width, height, label)
 	assert(G.UIParent:GetRight() == width and G.UIParent:GetTop() == height, label .. ": UIParent edges")
 	local ww, wh = G.WorldFrame:GetSize()
 	assert(ww == width and wh == height, label .. ": WorldFrame:GetSize")
+	local wl, wb, wrWidth, wrHeight = G.WorldFrame:GetRect()
+	assert(wl == 0 and wb == 0 and wrWidth == width and wrHeight == height, label .. ": WorldFrame:GetRect")
 	local rx, ry, rw, rh = sim:rect(G.UIParent)
 	assert(rx == 0 and ry == 0 and rw == width and rh == height, label .. ": sim:rect(UIParent)")
 	local wx, wy, wrw, wrh = sim:rect(G.WorldFrame)
@@ -105,7 +107,8 @@ assert(G.BankFrame:IsShown(), "the native bank opens on default screen")
 assert(not G.ProfessionsFrame:IsShown(), "opening the bank hides Professions on the default 1366x768 screen")
 closeBank(sim)
 
--- Widening after login fires DISPLAY_SIZE_CHANGED, attributes no addon taint, and lets both panels stay open.
+-- Widening after login fires DISPLAY_SIZE_CHANGED and both roots' OnSizeChanged untainted, and lets both panels
+-- stay open.
 local displayEvents = 0
 local listener = G.CreateFrame("Frame")
 listener:RegisterEvent("DISPLAY_SIZE_CHANGED")
@@ -113,23 +116,56 @@ listener:SetScript("OnEvent", function()
 	displayEvents = displayEvents + 1
 end)
 
+local sizeCalls = { UIParent = {}, WorldFrame = {} }
+for _, name in ipairs({ "UIParent", "WorldFrame" }) do
+	G[name]:SetScript("OnSizeChanged", function(_, width, height)
+		sizeCalls[name][#sizeCalls[name] + 1] = {
+			width = width,
+			height = height,
+			taint = sim.taint.current,
+		}
+	end)
+end
+-- Record sizePass's baseline for the anchored WorldFrame before resizing.
+sim:advance(0.1)
+assert(#sizeCalls.UIParent == 0 and #sizeCalls.WorldFrame == 0, "baseline tick fires no OnSizeChanged")
+
 sim.taint.set("ForeignAddon", { addon = "ForeignAddon", kind = "execution" })
 local returned = sim:setScreen(2200, 1200)
 sim.taint.set(nil)
 assert(returned == sim, "setScreen returns sim")
 assertSize(sim, 2200, 1200, "widened after login")
 assert(displayEvents == 1, "widening after login fires DISPLAY_SIZE_CHANGED once")
-assert(sim.taint.globalTaint.UIParent == nil, "UIParent global stays untainted")
-assert(sim.taint.globalTaint.WorldFrame == nil, "WorldFrame global stays untainted")
-assert(not sim.taint.slots[G.UIParent] or next(sim.taint.slots[G.UIParent]) == nil, "UIParent slots stay untainted")
+assert(#sizeCalls.UIParent == 1, "UIParent OnSizeChanged fires once during setScreen")
 assert(
-	not sim.taint.slots[G.WorldFrame] or next(sim.taint.slots[G.WorldFrame]) == nil,
-	"WorldFrame slots stay untainted"
+	sizeCalls.UIParent[1].width == 2200 and sizeCalls.UIParent[1].height == 1200,
+	"UIParent OnSizeChanged receives the new size"
+)
+assert(
+	sizeCalls.UIParent[1].taint == nil,
+	"UIParent OnSizeChanged runs untainted, got " .. tostring(sizeCalls.UIParent[1].taint)
+)
+assert(#sizeCalls.WorldFrame == 0, "WorldFrame OnSizeChanged waits for the next sizePass")
+
+sim:advance(0.1)
+assert(#sizeCalls.UIParent == 1, "UIParent OnSizeChanged does not re-fire on the next frame")
+assert(#sizeCalls.WorldFrame == 1, "WorldFrame OnSizeChanged fires once on the next frame")
+assert(
+	sizeCalls.WorldFrame[1].width == 2200 and sizeCalls.WorldFrame[1].height == 1200,
+	"WorldFrame OnSizeChanged receives the new size"
+)
+assert(
+	sizeCalls.WorldFrame[1].taint == nil,
+	"WorldFrame OnSizeChanged runs untainted, got " .. tostring(sizeCalls.WorldFrame[1].taint)
 )
 
--- Calling setScreen with the same size is a no-op for DISPLAY_SIZE_CHANGED.
+-- Calling setScreen with the same size is a no-op for DISPLAY_SIZE_CHANGED and OnSizeChanged.
 sim:setScreen(2200, 1200)
+sim:advance(0.1)
 assert(displayEvents == 1, "unchanged setScreen does not re-fire DISPLAY_SIZE_CHANGED")
+for _, name in ipairs({ "UIParent", "WorldFrame" }) do
+	assert(#sizeCalls[name] == 1, name .. " OnSizeChanged does not re-fire when size is unchanged")
+end
 
 local farRight = G.CreateFrame("Frame", "ScreenSizeSpecFarRight", G.UIParent)
 farRight:SetSize(100, 100)

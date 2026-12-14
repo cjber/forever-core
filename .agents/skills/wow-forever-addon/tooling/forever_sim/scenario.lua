@@ -38,8 +38,6 @@ function M.install(Sim)
 		self.screenWidth, self.screenHeight = width, height
 		self.run(function()
 			self.widgets.root():SetSize(width, height)
-			local world = self.widgets.state[self.G.WorldFrame]
-			world.width, world.height = width, height
 		end)
 		if changed and self.loggedIn then
 			self.events.fire("DISPLAY_SIZE_CHANGED")

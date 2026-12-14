@@ -210,18 +210,60 @@ test("table.sort stops the table's tracking", function()
 	assert(not sim.G.issecurevariable(t, "A"), "A was cleared after table.sort")
 end)
 
-test("a nil write to an absent key takes the node", function()
+test("a table used as another table's __newindex is not tracked", function()
+	-- Each form lets p's writes fill t without ever calling a field helper for t.
+	local forms = chunk([[
+		local function fill(t, p)
+			p.X = 1
+			p.Y = 2
+			p.X = nil
+			p.Y = nil
+			t.A = 1
+			t.A = nil
+			t.B = 1
+		end
+
+		local assigned = {}
+		local p1 = setmetatable({}, {})
+		getmetatable(p1).__newindex = assigned
+		fill(assigned, p1)
+
+		local raw = {}
+		local p2 = setmetatable({}, {})
+		rawset(getmetatable(p2), "__newindex", raw)
+		fill(raw, p2)
+
+		local constructed = {}
+		local p3 = setmetatable({}, { __newindex = constructed })
+		fill(constructed, p3)
+
+		return { assigned, raw, constructed }
+	]])
+	for i = 1, 3 do
+		assert(not sim.G.issecurevariable(forms[i], "A"), "A was cleared for __newindex form " .. i)
+	end
+end)
+
+test("a live key the rule did not write stops the table's tracking", function()
+	local t = chunk("local t = {}\nt.A = 1\nreturn t")
+	rawset(t, "X", 1)
+	chunk("local t = ...\nt.A = nil\nreturn t", t)
+	rawset(t, "X", nil)
+	chunk("local t = ...\nt.B = 1\nreturn t", t)
+	assert(not sim.G.issecurevariable(t, "A"), "A was cleared after a live key only native code wrote")
+end)
+
+test("a nil write to another key stops the table's tracking", function()
 	local t = chunk([[
 		local t = {}
 		t.A = 1
 		t.A = nil
 		t.B = nil
-		t.C = 1
 		return t
 	]])
-	assert(sim.G.issecurevariable(t, "A"), "A stayed tainted after its node moved to B")
-	assert(sim.G.issecurevariable(t, "B"), "B stayed tainted after its node moved to C")
-	assert(not sim.G.issecurevariable(t, "C"), "C did not keep its writer's taint")
+	assert(not sim.G.issecurevariable(t, "A"), "A was cleared by a nil write to another key")
+	chunk("local t = ...\nt.C = 1\nreturn t", t)
+	assert(not sim.G.issecurevariable(t, "A"), "A was cleared by a later write")
 end)
 
 print(string.format("taint_node_spec: %d passed, %d failed", passed, failed))

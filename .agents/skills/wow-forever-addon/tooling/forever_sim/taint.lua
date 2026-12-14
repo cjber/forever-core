@@ -250,7 +250,15 @@ end
 -- Records where a table value is stored, so a report can name it without walking the globals. The first name
 -- wins, unless a later store gives the table a shorter path (the walk preferred the shortest one).
 local function recordParent(t, k, v)
-	if type(v) ~= "table" or (type(k) ~= "string" and type(k) ~= "number") then
+	if type(v) ~= "table" then
+		return
+	end
+	-- A table stored as another table's __newindex is filled by that table's writes, which pass no field helper, so
+	-- its one-node state is no longer certain.
+	if k == "__newindex" then
+		M.nodes[v] = nil
+	end
+	if type(k) ~= "string" and type(k) ~= "number" then
 		return
 	end
 	if M.globalObjects[v] then
@@ -343,21 +351,29 @@ end
 
 -- A table node's taint outlives the field it held (cjber/forever-core#1224): `t.A = nil` keeps A insecure, and
 -- the next string key reuses A's one node, so `t.B = 1` then makes A secure. A larger table reuses by string hash,
--- and native code can fill one without a field write, so any write that finds another live key stops tracking and
--- keeps the taint; `node` is M.nodes[t].
-local function noteNode(t, k, node)
+-- and native code can fill one without a field helper, so a write that finds another live key, or a nil write to a
+-- key that does not hold the node, stops tracking and keeps the taint; `node` is M.nodes[t].
+-- Not seen: native code that fills and empties the table between two instrumented writes.
+local function noteNode(t, k, v, node)
 	local mt = getmetatable_(t)
-	if type(k) ~= "string" or (mt and rawget(mt, "__newindex") ~= nil) then
+	if type(k) ~= "string" or (mt and rawget(mt, "__newindex") ~= nil) or (v == nil and node ~= k) then
 		M.nodes[t] = nil
-	elseif node ~= k then
-		if next(t) == nil then
-			if node ~= EMPTY then
-				M.writeSlot(t, node, nil)
-			end
-			M.nodes[t] = k
-		else
-			M.nodes[t] = nil
+		return
+	end
+	-- The one node is only certain while no other live key may have taken one: one next, two when the first is k.
+	local live = next(t)
+	if live == k then
+		live = next(t, live)
+	end
+	if live ~= nil then
+		M.nodes[t] = nil
+		return
+	end
+	if node ~= k then
+		if node ~= EMPTY then
+			M.writeSlot(t, node, nil)
 		end
+		M.nodes[t] = k
 	end
 end
 
@@ -378,7 +394,7 @@ function M.fieldSet(t, k, v)
 	recordParent(t, k, v)
 	local node = M.nodes[t]
 	if node then
-		noteNode(t, k, node)
+		noteNode(t, k, v, node)
 	end
 	M.writeSlot(t, k, M.writer())
 	t[k] = v
@@ -621,7 +637,7 @@ function M.install(G, env)
 		end
 		local node = M.nodes[t]
 		if node then
-			noteNode(t, k, node)
+			noteNode(t, k, v, node)
 		end
 		recordParent(t, k, v)
 		M.writeSlot(t, k, M.writer())
