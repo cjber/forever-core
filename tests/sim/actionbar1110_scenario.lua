@@ -78,8 +78,7 @@ scenario("actionbar1110: a long tracker column clears the action bar and its gry
 	stubs = { Questie = { height = 120 } },
 }, function(sim)
 	local G = sim.G
-	sim.screenWidth, sim.screenHeight = 1920, 804
-	G.UIParent:SetSize(1920, 804)
+	sim:setScreen(1920, 804)
 	sim:loadBlizzard("Blizzard_ActionBar")
 	sim:loadBlizzard("Blizzard_MainMenuBarBagButtons")
 	sim:login({ savedVariables = { ForeverCoreDB = { trackerHost = { placement = "under", stayUnder = true } } } })

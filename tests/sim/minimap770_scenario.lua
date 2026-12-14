@@ -1,8 +1,7 @@
 -- luacheck: read globals scenario
 local function setup(sim, placement, savedPosition)
 	local G = sim.G
-	sim.screenWidth = 1920
-	G.UIParent:SetSize(1920, 768)
+	sim:setScreen(1920, 768)
 	local settings = savedPosition or { placement = placement }
 	sim:login({ savedVariables = { ForeverCoreDB = { trackerHost = settings } } })
 	local tracker = sim:openObjectiveTracker()

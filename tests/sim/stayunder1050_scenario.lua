@@ -33,8 +33,7 @@ end
 
 local function setup(sim, trackerHost, listHeight)
 	local G = sim.G
-	sim.screenWidth = 1920
-	G.UIParent:SetSize(1920, 768)
+	sim:setScreen(1920, 768)
 	sim:login({ savedVariables = { ForeverCoreDB = { trackerHost = trackerHost } } })
 	sim:advance(1)
 	local section = G.ForeverCore.TrackerSection.Create("StayUnder1050", {

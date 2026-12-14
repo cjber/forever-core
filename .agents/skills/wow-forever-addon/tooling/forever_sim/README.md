@@ -57,6 +57,7 @@ means something; the walk still covers only the repository's own widgets.
 | Call | Does |
 |---|---|
 | `sim:login{ savedVariables = path or table }` | every addon loads with its saved variables, then VARIABLES_LOADED, PLAYER_LOGIN, PLAYER_ENTERING_WORLD |
+| `sim:setScreen(width, height)` | sets the simulated screen size in UIParent units (callable before or after `sim:login`, and kept across `sim:reload`), updating `UIParent`, `WorldFrame`, `GetScreenWidth`/`GetScreenHeight` and layout checks, and firing `DISPLAY_SIZE_CHANGED` after login when the size changes. The default 1366x768 screen is too narrow for two wide windows (such as Professions and the bank) side by side, so the client's panel manager hides the first; a scenario about both windows must widen the screen and assert both are shown |
 | `sim:savedState()` | what `/reload` would write, for replaying into a new client |
 | `sim:openProfessions(skillLineID)`, `sim:recipeRows()`, `sim:hoverRecipe(i or name)` | the real Professions window from `sim.world.professions` |
 | `sim:openWorldMap(mapID)`, `sim:zoomMap(n)`, `sim:panMap(dx, dy)`, `sim:closeWorldMap()` | the real world map |

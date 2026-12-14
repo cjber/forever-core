@@ -275,6 +275,11 @@ function Sim.new(opts)
 	if editMode and tracker then
 		local onEvent = editMode:GetScript("OnEvent")
 		editMode:SetScript("OnEvent", function(frame, event, ...)
+			-- EditModeManagerFrameMixin:UpdateRightActionBarPositions reads MultiBarRight from the unbooted action bars.
+			if event == "DISPLAY_SIZE_CHANGED" and not sim.G.MultiBarRight then
+				sim.G.EditModeMagnetismManager:UpdateTopLevelParentPoints()
+				return
+			end
 			if event ~= "EDIT_MODE_LAYOUTS_UPDATED" then
 				return onEvent(frame, event, ...)
 			end
