@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.11] - 2026-12-15
+
+### For addon authors
+
+- The simulator clears a field's taint when the client does: setting a field to nil keeps it, and the next string key written to a table that has only ever held one key at a time clears it. Any other table keeps the taint. (#1224)
+- The simulator adds `sim:setScreen(width, height)`, which sets the simulated screen size in UIParent units (before or after login, kept across `sim:reload`) so scenarios can open wide windows such as Professions and the bank side by side. (#1226)
+
 ## [1.18.10] - 2026-12-13
 
 ### For addon authors
