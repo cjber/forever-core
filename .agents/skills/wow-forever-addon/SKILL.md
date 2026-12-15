@@ -245,7 +245,8 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   tools.forever_tools.specs` runs them in parallel and names every failure), StyLua `--check`,
   lua-language-server, ruff for the Python tools, actionlint and zizmor, and gitleaks over the full
   history. Every pull-request workflow cancels a PR's superseded runs (top-level `concurrency` grouped on
-  the PR number, `cancel-in-progress` only for `pull_request`, so `main` keeps a run per commit) and every
+  the PR number with a `-draft` suffix for draft runs, so a skipped draft run never cancels the ready one,
+  `cancel-in-progress` only for `pull_request`, so `main` keeps a run per commit) and every
   job sets `timeout-minutes`. Extra checks (shellcheck) are welcome. Downloaded binaries are pinned by sha256. LuaJIT,
   the PUC Lua 5.1.5 compiler and interpreter, luacheck, LuaLS, StyLua and gitleaks come from
   `cjber/forever-core/.github/actions/toolchain@<sha>` at the commit the repo's other core tooling comes from, never
