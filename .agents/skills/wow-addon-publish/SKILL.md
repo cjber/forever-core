@@ -144,8 +144,10 @@ after a PR that changes it merges, and whenever the `store-descriptions` workflo
    for a moment, and writing then overwrites the wrong project. Check that the mode combobox reads `Markdown`.
 2. Take `docs/curseforge.md` from `origin/main` and drop lines containing `forever-family`.
 3. `FILL` the textbox, observe again and compare its value with the text. The editor draws each line as a paragraph,
-   so compare without blank lines.
-4. `CLICK` the Save button from that observation and wait for "Changes saved successfully".
+   so compare without blank lines. The fill does not mark the form changed, so Save stays disabled
+   (agent-labs-dev/fastbrowse#1735): `PRESS` `End`, `Space`, `Backspace` on the textbox, observe and compare again.
+4. Check Save is enabled, `CLICK` it and wait for "Changes saved successfully". A click can do nothing
+   (agent-labs-dev/fastbrowse#1723): when Save is still enabled a few seconds later, `PRESS` `Enter` on it.
 5. About 90 s later run `python3 tools/sync_curseforge.py <wow folder> --only <repo>` from forever-core with
    `CURSEFORGE_CORE_API_KEY` (pass `dev/CURSEFORGE_CORE_API_KEY`). The toast also shows for edits CurseForge did
    not store, so only this read-back proves the save. The API can lag by several minutes: repeat the read before
