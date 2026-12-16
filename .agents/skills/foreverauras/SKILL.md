@@ -7,7 +7,7 @@ description: "Builds and decodes ForeverAuras (WoW Forever WeakAuras fork) impor
 
 ForeverAuras (`cf:1703325`, installed through `wowaddon`) is the fork of WeakAuras for WoW Forever.
 
-The user's auras live in the dev addon `DevAuras` in `~/drive/proj/wow/forever-dev` (private repo cjber/forever-dev), linked
+The user's auras live in the dev addon `DevAuras` in `~/drive/mods/wow/forever-dev` (private repo cjber/forever-dev), linked
 into the client as `DevAuras`. Each file in its `Auras/` declares specs with `ns.Aura({d = data, c =
 {children}})`, the shape of an import payload. At every login or `/reload` the addon adds or updates each
 spec through ForeverAuras' own `WeakAuras.Add`, which runs the same upgrade and defaults as an import, and

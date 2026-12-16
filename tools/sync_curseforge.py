@@ -7,8 +7,8 @@ site's "Changes saved successfully" toast also shows for edits it did not store,
 `store-descriptions` workflow runs it daily and goes red on a stale page:
 
     export CURSEFORGE_CORE_API_KEY=$(pass show dev/CURSEFORGE_CORE_API_KEY)
-    python3 tools/sync_curseforge.py ~/drive/proj/wow                      # every addon checkout in the folder
-    python3 tools/sync_curseforge.py ~/drive/proj/wow --only tweaks-forever
+    python3 tools/sync_curseforge.py ~/drive/mods/wow                      # every addon checkout in the folder
+    python3 tools/sync_curseforge.py ~/drive/mods/wow --only tweaks-forever
 
 The key is from https://console.curseforge.com/. The Core API lags a save by a minute or two. cfwidget is not used:
 its cached copy lags further.
