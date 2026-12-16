@@ -9,6 +9,8 @@
   <a href="https://github.com/cjber/forever-core/releases"><img src="https://img.shields.io/github/v/release/cjber/forever-core" alt="Latest release"></a>
 </p>
 
+<p align="center"><a href="https://www.curseforge.com/wow/addons/forevercore"><b>Download on CurseForge</b></a></p>
+
 **Interface:** 16001 (WoW: Forever, live client folder `_forever_`, beta `_classic_beta_`)
 
 ## What it is
