@@ -30,7 +30,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 REGRESSION_DIR = HERE / "regression"
 PAGE_TEMPLATE = HERE / "page.html"
-HANDOFF = Path(os.environ.get("CHECKLIST_HOME", Path.home() / "drive/proj/wow/wow-handoff"))
+HANDOFF = Path(os.environ.get("CHECKLIST_HOME", Path.home() / "drive/mods/wow/wow-handoff"))
 # The client's !BugGrabber.lua SavedVariables file; unset means no error log is read.
 BUGGRABBER = Path(os.environ["CHECKLIST_BUGGRABBER"]) if os.environ.get("CHECKLIST_BUGGRABBER") else None
 HOST = "127.0.0.1"

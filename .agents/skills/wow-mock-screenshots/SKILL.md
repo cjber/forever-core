@@ -22,7 +22,7 @@ Never launch, focus or send input to the game client to do this.
 | Per-addon scenes | The repo's existing `tools/screenshots.py` or `tools/mockups.py`; read its loader before running |
 | Output | `docs/screenshots/*.png`, referenced from `README.md` and `docs/curseforge.md` |
 | Cache | `~/.cache/wowmock/<build>/` (DB2 CSVs, files by fdid, path lookups) |
-| Blizzard UI source for layout numbers | `~/drive/proj/wow/wow-handoff/blizzard-ui/Interface/AddOns` |
+| Blizzard UI source for layout numbers | `~/drive/mods/wow/wow-handoff/blizzard-ui/Interface/AddOns` |
 
 Use Python 3 and Pillow 12 or newer, respecting the repo's exact Pillow pin. If no pin exists, check Core's renderer requirements
 before rendering and record the version used. Read `wow-retail-ui-style` (`../wow-retail-ui-style/SKILL.md`),

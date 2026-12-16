@@ -126,7 +126,7 @@ replaced (`git show <rev>:<path> > /tmp/x.png`):
   At scale 1.2 its text is centred on the font's full ascent + descent: "Create" caps are rows 763-772 in an
   inner 757-780, and "Filter" caps 185-194 in an inner 182-197.
 
-Blizzard's UI source for layout numbers: `~/drive/proj/wow-handoff/blizzard-ui/Interface/AddOns`.
+Blizzard's UI source for layout numbers: `~/drive/mods/wow/wow-handoff/blizzard-ui/Interface/AddOns`.
 
 ## Legacy Forever scenes (world map, tracker)
 

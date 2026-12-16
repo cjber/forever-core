@@ -31,9 +31,9 @@ behind one line, and expected pictures (`--picture`, repeatable) open on a click
 
 - `regression/<addon>.yaml`: the addon's standing checks, which join every round in which that addon has a build. They
   live here so a change to them is reviewed.
-- `~/drive/proj/wow/wow-handoff/rounds/<date>-<n>.yaml`: one round: `builds` (addon, SHA, the PRs it carries, how it was
+- `~/drive/mods/wow/wow-handoff/rounds/<date>-<n>.yaml`: one round: `builds` (addon, SHA, the PRs it carries, how it was
   built) and `checks` (addon, title, setup, steps, pass, picture, minutes, pr, optional).
-- `~/drive/proj/wow/wow-handoff/results/<round>.json`: every answer with its note, the build SHA it was given against
+- `~/drive/mods/wow/wow-handoff/results/<round>.json`: every answer with its note, the build SHA it was given against
   and the pasted screenshots under `results/<round>/`. Finishing the round adds `bugs`: the BugGrabber errors logged
   since the page was first opened (the client writes them on /reload or logout).
 
