@@ -100,7 +100,7 @@ from check_consumers import (
 from check_core_shared import VENDORED, consumer_path
 from forever_tools import core_pin
 from forever_tools.visual_proof import input_digest, requires_proof
-from sync_consumers import TOOLING_MANIFESTS
+from sync_consumers import TOOLING_MANIFESTS, tooling_packages
 
 OWNER = "cjber"
 CORE_REPO = "forever-core"
@@ -767,11 +767,6 @@ def discover_tooling_repos(*, strict: bool = False) -> set[str]:
         and item["name"] != CORE_REPO
         and repo_vendors_tooling(item["name"], strict=strict)
     }
-
-
-def tooling_packages(root: Path) -> list[str]:
-    """The tooling packages this checkout carries, in a stable order."""
-    return [path.split("/")[1] for path in TOOLING_MANIFESTS if (root / path).is_file()]
 
 
 def clone(repo: str, workspace: Path) -> Path:

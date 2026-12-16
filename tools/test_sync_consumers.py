@@ -200,6 +200,21 @@ class SyncConsumersTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual((mapped / "tools/deadcode.py").read_bytes(), DEADCODE)
 
+    def test_discovered_addon_takes_only_regular_checkout_files(self):
+        root = self.consumer("new-addon")
+        self.write(root, "tools/forever_sim/MANIFEST.json", b"{}")
+        self.write(self.core, "tools/core-shared-drift.yml", b"new workflow")
+        shared = Path(self.tmp.name) / "external"
+        self.write(shared, "core-shared-drift.yml", b"old workflow")
+        self.write(shared, "checker", b"old checker")
+        (root / "tools/check_core_shared.py").symlink_to(shared / "checker")
+        (root / ".github").mkdir()
+        (root / ".github/workflows").symlink_to(shared, target_is_directory=True)
+        code, out = self.run_sync("--consumer", root.name, only=())
+        self.assertEqual(code, 0, out)
+        self.assertEqual((shared / "core-shared-drift.yml").read_bytes(), b"old workflow")
+        self.assertEqual((shared / "checker").read_bytes(), b"old checker")
+
     def test_core_and_outside_checkout_paths_are_rejected_even_with_manifest(self):
         for name in ("forever-core", "../outside"):
             with self.subTest(name=name):

@@ -75,13 +75,35 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def warning_toc_edit(root, repo):
+def carries_file(root, relative):
+    """An existing regular copy reached entirely through this checkout."""
+    relative = Path(relative)
+    if relative.is_absolute() or ".." in relative.parts:
+        return False
+    path = root
+    for part in relative.parts:
+        path = path / part
+        if path.is_symlink():
+            return False
+    return path.is_file()
+
+
+def tooling_packages(root: Path) -> list[str]:
+    """The tooling packages this checkout carries, in a stable order."""
+    return [path.split("/")[1] for path in TOOLING_MANIFESTS if carries_file(root, path)]
+
+
+def warning_toc_edit(root, repo, *, discovered=False):
     """Return the package TOC and its new contents, or None when it already loads the warning."""
     pkgmeta = root / consumer_path(repo, ".pkgmeta")
+    if discovered and not carries_file(root, ".pkgmeta"):
+        raise ValueError(f"{pkgmeta} must be a regular checkout file")
     package = pkgmeta_field(pkgmeta.read_text(encoding="utf-8"), "package-as")
     if not package:
         raise ValueError(f"{pkgmeta} does not name the addon in package-as")
     toc = root / consumer_path(repo, f"{package}.toc")
+    if discovered and not carries_file(root, f"{package}.toc"):
+        raise ValueError(f"{toc} must be a regular checkout file")
     text = toc.read_bytes().decode("utf-8")
     lines = text.splitlines(keepends=True)
     entries = [line.strip().replace("\\", "/") for line in lines]
@@ -440,7 +462,10 @@ def main(argv=None):
         "--consumer",
         action="append",
         metavar="REPO",
-        help="sync only this consumer repository; may be repeated, and one consumer's error then stays its own",
+        help=(
+            "select a consumer (repeatable). Mapped repositories receive their required files. "
+            "Other checkouts with a tooling manifest refresh only the shared files they already carry."
+        ),
     )
     arguments = parser.parse_args(argv)
 
@@ -454,7 +479,7 @@ def main(argv=None):
             and repo not in ("", ".", "..")
             and Path(repo).name == repo
             and not root.is_symlink()
-            and any((root / manifest).is_file() for manifest in TOOLING_MANIFESTS)
+            and tooling_packages(root)
         ):
             discovered.add(repo)
     unknown = wanted - known_consumers - discovered
@@ -468,7 +493,7 @@ def main(argv=None):
         # Manifest-discovered addons opt in to each shared file by carrying a copy.
         consumers = (
             *VENDORED[path],
-            *(repo for repo in sorted(discovered) if (arguments.checkouts / repo / path).is_file()),
+            *(repo for repo in sorted(discovered) if carries_file(arguments.checkouts / repo, path)),
         )
         origin = CORE_ROOT / source(path)
         for repo in consumers:
@@ -481,14 +506,18 @@ def main(argv=None):
                 continue
             content = origin.read_bytes()
             try:
-                toc_edit = warning_toc_edit(root, repo) if path == WARNING_MODULE else None
+                toc_edit = (
+                    warning_toc_edit(root, repo, discovered=repo in discovered) if path == WARNING_MODULE else None
+                )
                 if not (target.exists() and digest(target.read_bytes()) == digest(content)):
                     changed += 1
                     print(f"{repo}: {path}")
                     if not arguments.dry_run:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(origin, target)
-                refreshed = font_digest_edit(root, repo, path, content)
+                refreshed = None
+                if repo not in discovered or carries_file(root, FONT_MANIFEST):
+                    refreshed = font_digest_edit(root, repo, path, content)
                 if refreshed is not None:
                     font_manifest, font_text = refreshed
                     changed += 1
