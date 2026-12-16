@@ -190,6 +190,14 @@ def consumer_paths(root, repo):
     return [path for path in VENDORED if (root / consumer_path(repo, path)).is_file()]
 
 
+def repo_name(value):
+    """Return a normalized owner-free GitHub repository name, or None for a malformed or core repo."""
+    if not value or "/" in value or any(character.isspace() for character in value):
+        return None
+    repo = value.lower()
+    return None if repo == CORE_REPO else repo
+
+
 def repo_from_git():
     """Return the GitHub repo name, independent of the checkout directory or worktree name."""
     result = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True, check=False)
@@ -207,8 +215,9 @@ def repo_from_git():
     if name.lower().endswith(".git"):
         name = name[:-4]
     owner, separator, repo = name.partition("/")
-    repo = repo.lower()
-    return repo if separator and owner.lower() == "cjber" and repo != CORE_REPO else None
+    if not separator or owner.lower() != "cjber":
+        return None
+    return repo_name(repo)
 
 
 def changed_since(base):
@@ -287,22 +296,24 @@ def main(argv=None, fetch=core_main):
     arguments = parser.parse_args(argv)
 
     root = Path.cwd()
-    if arguments.repo == CORE_REPO:
-        raise SystemExit(f"Unknown consumer repo: {arguments.repo}")
-    repo = arguments.repo or repo_from_git()
-    if repo is None:
-        raise SystemExit("Cannot identify a known cjber consumer from git remote; pass --repo explicitly.")
+    if arguments.repo is not None:
+        repo = repo_name(arguments.repo)
+        if repo is None:
+            raise SystemExit(f"Unknown consumer repo: {arguments.repo}")
+    else:
+        repo = repo_from_git()
+        if repo is None:
+            raise SystemExit("Cannot identify a known cjber consumer from git remote; pass --repo explicitly.")
     available = consumer_paths(root, repo)
+    if not arguments.base and repo not in KNOWN_CONSUMERS and not available:
+        raise SystemExit(f"No vendored files found for consumer repo: {repo}")
     paths = available
     touched = None
     if arguments.base:
         touched = changed_since(arguments.base)
-        if repo in KNOWN_CONSUMERS:
-            paths = [path for path in available if consumer_path(repo, path) in touched]
-        else:
-            # Without a map entry there is no list of paths the repo must have, so a touched vendored path is checked
-            # even when the change deletes it.
-            paths = [path for path in VENDORED if consumer_path(repo, path) in touched]
+        # An unmapped consumer has no required-path list, so any touched vendored path is checked, including deletions.
+        candidates = available if repo in KNOWN_CONSUMERS else VENDORED
+        paths = [path for path in candidates if consumer_path(repo, path) in touched]
         if not paths and consumer_path(repo, "tools/typecheck.sh") not in touched:
             print(f"No vendored file changed since {arguments.base}.")
             return 0

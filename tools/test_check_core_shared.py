@@ -226,6 +226,40 @@ class CheckCoreSharedTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Unknown consumer repo: forever-core"):
             self.run_check("--repo", "forever-core")
 
+    def test_explicit_repo_normalizes_case_for_known_consumers(self):
+        (self.root / "docs/discord-button.png").unlink()
+        code, out = self.run_check("--repo", "FIELD-GUIDE-FOREVER")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/discord-button.png: missing here", out)
+
+    def test_mixed_case_core_repo_is_rejected(self):
+        for repo in ("FOREVER-CORE", "Forever-Core"):
+            with self.subTest(repo=repo), self.assertRaisesRegex(SystemExit, "Unknown consumer repo"):
+                self.run_check("--repo", repo)
+
+    def test_rejects_malformed_explicit_repo_names(self):
+        for repo in ("cjber/ground-aoe-forever", "/ground-aoe-forever", "ground-aoe-forever/extra"):
+            with self.subTest(repo=repo), self.assertRaisesRegex(SystemExit, "Unknown consumer repo"):
+                self.run_check("--repo", repo)
+
+    def test_repo_from_git_rejects_malformed_repository_paths(self):
+        for remote in (
+            "git@github.com:cjber/ground-aoe-forever/extra.git",
+            "https://github.com/cjber/owner/ground-aoe-forever.git",
+            "https://github.com/cjber/ground-aoe-forever/extra/",
+        ):
+            with self.subTest(remote=remote):
+                git(self.root, "remote", "set-url", "origin", remote)
+                self.assertIsNone(check_core_shared.repo_from_git())
+
+    def test_unmapped_consumer_full_check_rejects_no_vendored_files(self):
+        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/ground-aoe-forever.git")
+        for path in check_core_shared.paths_for(self.root.name):
+            (self.root / path).unlink()
+        self.commit("no vendored files")
+        with self.assertRaisesRegex(SystemExit, "No vendored files"):
+            self.run_check()
+
     def test_unmapped_cjber_consumer_is_inferred_from_git(self):
         git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/ground-aoe-forever.git")
         code, out = self.run_check()
