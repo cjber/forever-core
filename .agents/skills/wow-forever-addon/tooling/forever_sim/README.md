@@ -203,8 +203,35 @@ end)
   the rest nil.
   Placeholders that Blizzard code reads for undocumented enums, constants and LE_* values are listed in
   `sim.gaps`.
-- FrameXML proper, action bars, unit frames, chat and the shop are not booted (`loader.lua` SKIP_DEPS); a scenario
-  can load one by name. The gamepad action bars and the action-button templates they inherit are booted.
+- FrameXML proper, action bars, unit frames, chat and the shop are not booted (`loader.lua` SKIP_DEPS). Single files
+  and lighter addons load by name (`sim:loadBlizzard("Blizzard_ActionBar")`), but `sim:loadBlizzard("Blizzard_UnitFrame")`
+  does not give real unit frames. `UnitGetIncomingHeals`, `UnitGetTotalAbsorbs` and `UnitGetTotalHealAbsorbs` carry
+  `SecretReturns`, and Lua 5.1 cannot compare a plain number with the secret proxy
+  (`Blizzard_UnitFrame/Mainline/UnitFrame.lua:263: attempt to compare number with userdata`).
+  `Blizzard_FrameXML/Mainline/CombatFeedback.lua` and the `Blizzard_FrameXML/Mainline/ReadyCheck.xml` and
+  `Blizzard_FrameXML/PetHappiness.xml` templates are not loaded, so `CombatFeedback_Initialize` is nil at
+  `PlayerFrame.lua:51`. TargetFrame then needs the `<AuraContainer>`
+  frame type and `Blizzard_AuraContainer` mixins, which are not modelled (`TargetFrame.xml:331: unknown element
+  <AuraContainer>`, leaving `Auras` nil at `TargetFrame.lua:69`). Scenarios that position the game's unit frames use
+  synthetic frames with the client names instead, created before `sim:login()`:
+
+  ```lua
+  for _, name in ipairs({ "PlayerFrame", "TargetFrame", "PetFrame", "PartyFrame", "BossTargetFrameContainer" }) do
+      local frame = sim.G.CreateFrame("Frame", name, sim.G.UIParent)
+      frame:SetSize(240, 80)
+      frame:SetPoint("TOPLEFT", sim.G.UIParent, "TOPLEFT", 40, -40)
+  end
+  local player = sim.G.PlayerFrame
+  player:ClearAllPoints()
+  player:SetPoint("TOPLEFT", sim.G.UIParent, "TOPLEFT", 60, -260)
+  local target = sim.G.TargetFrame
+  target:ClearAllPoints()
+  target:SetPoint("LEFT", player, "RIGHT", 12, 0)
+  sim:login()
+  ```
+
+  Layout checks (`sim:rect`, `sim:drawn`, `sim:expectOnScreen`, `sim:expectNoOverlap`) work on those frames. The
+  gamepad action bars and the action-button templates they inherit are booted.
 - `secret == x` is always false, and a secret used as a table key is not caught.
 - Units, recipes and maps are scenario data, not the game's databases.
 - Scenario code must not call `debug.sethook`: the virtual CPU clock owns the VM's one hook, so the runner refuses
