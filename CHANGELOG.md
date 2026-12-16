@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.12] - 2026-12-16
+
+### For addon authors
+
+- Simulator scenarios can click addon buttons that inherit Blizzard's secure macro handler and verify the macro they run. (#1237)
+- Data refreshes select the newest build from the live Forever product on Wago. (#1240)
+
 ## [1.18.11] - 2026-12-15
 
 ### For addon authors
