@@ -6,6 +6,7 @@
 
 - Simulator scenarios can click addon buttons that inherit Blizzard's secure macro handler and verify the macro they run. (#1237)
 - Data refreshes select the newest build from the live Forever product on Wago. (#1240)
+- Data refreshes can select the live Forever build from a Wago catalogue they already fetched, so one response serves several products. (#1244)
 
 ## [1.18.11] - 2026-12-15
 
