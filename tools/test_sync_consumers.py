@@ -182,6 +182,33 @@ class SyncConsumersTest(unittest.TestCase):
         self.assertIn(f"{broken.name}: {sync.RELEASE_WORKFLOW}:", err.getvalue())
         self.assertEqual((later / "README.md").read_bytes(), b"CurseForge")
 
+    def test_discovered_addons_refresh_only_shared_files_they_carry(self):
+        mapped = self.consumer()
+        for package in ("forever_tools", "forever_sim"):
+            with self.subTest(package=package):
+                root = self.consumer(f"{package}-addon")
+                self.write(root, f"tools/{package}/MANIFEST.json", b"{}")
+                self.write(root, "tools/check_core_shared.py", b"stale")
+                self.write(root, ".pkgmeta", b"ignore:\n  - AGENTS.md\n")
+                code, out = self.run_sync("--consumer", root.name, only=())
+                self.assertEqual(code, 0, out)
+                self.assertEqual((root / "tools/check_core_shared.py").read_bytes(), CHECKER)
+                self.assertFalse((root / "tools/deadcode.py").exists())
+                self.assertEqual((root / ".pkgmeta").read_bytes(), b"ignore:\n  - AGENTS.md\n")
+
+        code, out = self.run_sync("--consumer", mapped.name)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((mapped / "tools/deadcode.py").read_bytes(), DEADCODE)
+
+    def test_core_and_outside_checkout_paths_are_rejected_even_with_manifest(self):
+        for name in ("forever-core", "../outside"):
+            with self.subTest(name=name):
+                root = self.consumer(name)
+                self.write(root, "tools/forever_tools/MANIFEST.json", b"{}")
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                    self.run_sync("--consumer", name)
+                self.assertEqual(raised.exception.code, 2)
+
     def test_unknown_consumer_is_rejected(self):
         self.consumer()
         self.consumer("legacy-forevr")

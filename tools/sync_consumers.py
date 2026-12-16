@@ -51,6 +51,7 @@ from check_core_shared import CONSUMER_ROOT, VENDORED, source
 from forever_tools import fleet
 
 CORE_ROOT = Path(__file__).resolve().parent.parent
+TOOLING_MANIFESTS = ("tools/forever_tools/MANIFEST.json", "tools/forever_sim/MANIFEST.json")
 WARNING_MODULE = "Core/ForeverRequire.lua"
 FONT_MANIFEST = "tools/font_bindings.json"
 LOAD_GUARD = "Core/Require.lua"
@@ -445,7 +446,18 @@ def main(argv=None):
 
     known_consumers = {repo for consumers in VENDORED.values() for repo in consumers}
     wanted = set(arguments.consumer or ())
-    unknown = wanted - known_consumers
+    discovered = set()
+    for repo in wanted - known_consumers:
+        root = arguments.checkouts / repo
+        if (
+            repo.lower() != "forever-core"
+            and repo not in ("", ".", "..")
+            and Path(repo).name == repo
+            and not root.is_symlink()
+            and any((root / manifest).is_file() for manifest in TOOLING_MANIFESTS)
+        ):
+            discovered.add(repo)
+    unknown = wanted - known_consumers - discovered
     if unknown:
         parser.error(f"unknown consumer(s): {', '.join(sorted(unknown))}")
 
@@ -453,7 +465,11 @@ def main(argv=None):
     failures = []
     selected = arguments.only or VENDORED.keys()
     for path in selected:
-        consumers = VENDORED[path]
+        # Manifest-discovered addons opt in to each shared file by carrying a copy.
+        consumers = (
+            *VENDORED[path],
+            *(repo for repo in sorted(discovered) if (arguments.checkouts / repo / path).is_file()),
+        )
         origin = CORE_ROOT / source(path)
         for repo in consumers:
             if wanted and repo not in wanted:
