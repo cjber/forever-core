@@ -28,14 +28,17 @@ SPONSOR = (
     f" For help and each day's release notes, [join me on Discord]({DISCORD})."
 )
 AI_LINE = "Built with AI assistance."
-# The line under the gallery says what the images are: generated previews, real client captures, or a captured lead
-# followed by previews, which it names one by one.
+# The line under the gallery says what the images are: generated previews, real client captures, a captured lead
+# followed by previews, which it names one by one, or a generated lead followed by captures.
 CAPTION_LINE = re.compile(
     r"These images are generated previews of the .+ UI\."
     r"|These images are captures from the game client\."
     r"|The first image is an in-game capture\. The (?P<previews>.+) images are generated previews of the .+ UI\."
+    r"|The first image is a (?P<preview_lead>generated preview) of the .+ UI\."
+    r" The others are captures from the game client\."
 )
 CAPTURED = "Captured in game: "  # opens the lead's caption on a page that mixes the two
+PREVIEW = "Generated preview: "  # opens a generated lead's caption on a page whose other images are captures
 FAMILY = re.compile(r"<!-- forever-family:start -->.*?<!-- forever-family:end -->", re.DOTALL)
 FAMILY_TOKEN = "<!-- forever-family -->"
 CREDITS = re.compile(rf"{re.escape(CREDITS_START)}.*?{re.escape(CREDITS_END)}", re.DOTALL)
@@ -171,6 +174,8 @@ def check(root: Path) -> list[str]:
         named = len(re.split(r", | and ", previews))
         if named != len(shots) - 1:
             problems.append(f"{FILE}: the images line names {named} generated previews; the page has {len(shots) - 1}")
+    if line and line["preview_lead"] and shots and not blocks[shots[0][0] + 1].startswith(PREVIEW):
+        problems.append(f"{FILE}: the images line calls the lead a preview; open its caption with {PREVIEW!r}")
     if shots and features is not None and shots[-1][0] > features:
         problems.append(f"{FILE}: every screenshot goes above `## Features`")
 
