@@ -1242,15 +1242,22 @@ local function LayoutPass(width, available)
 		end
 	end
 	local floorsMoved = false
+	local laidOut = {}
 	local function LayOut(index, cap)
 		local module = modules[index]
-		local laterMinimum = 0
-		for later = index + 1, #modules do
-			laterMinimum = laterMinimum + (minimums[later] or 0) + ((minimums[later] or 0) > 0 and GAP or 0)
+		laidOut[index] = true
+		-- Reserve the floors of sections not laid out yet other than this one, wherever they sit in the order: a
+		-- remaining section laid out last reserves nothing already counted, and earlier sections reserve its floor.
+		local unlaidMinimum = 0
+		for other = 1, #modules do
+			local floor = minimums[other]
+			if not laidOut[other] and floor > 0 then
+				unlaidMinimum = unlaidMinimum + floor + GAP
+			end
 		end
 		local room = math.max(0, available - total - GAP)
-		if laterMinimum > 0 then
-			cap = math.min(cap, math.max(0, room - laterMinimum))
+		if unlaidMinimum > 0 then
+			cap = math.min(cap, math.max(0, room - unlaidMinimum))
 		end
 		module:SetWidth(width)
 		-- The native header template starts at 260 units; it does not stretch with its module. The viewport
@@ -1274,7 +1281,7 @@ local function LayoutPass(width, available)
 		end
 		if cap > 0 and minimum > cap then
 			-- The cap is the room left after sections above this one. Never borrow from their accounting or make the
-			-- column taller than the room it was given. A later layout reserves this measured floor before earlier caps.
+			-- column taller than the room it was given. Sections not yet laid out reserve this measured floor.
 			module.trackerCap = cap
 			module:UpdateHeight()
 		end

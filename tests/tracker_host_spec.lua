@@ -678,6 +678,48 @@ orderedThree.check(
 )
 orderedThree.check(not orderedThird:IsShown(), "the third section hides first when only two headers fit")
 
+-- A "remaining" section laid out last still keeps its floor in order, and reserves only sections not yet laid out.
+local restOrder = harness.new()
+restOrder.first.contentHeight, restOrder.second.contentHeight = 0, 0
+local restFirstSection = restOrder.scrollModule(3, 1, 40, "remaining")
+local restLaterSection = restOrder.scrollModule(4, 1, 40)
+local restLastSection = restOrder.scrollModule(5, 1, 40)
+restOrder.host:MarkDirty()
+restOrder.drain()
+restOrder.drain()
+restOrder.room(90)
+restOrder.drain()
+restOrder.check(
+	restFirstSection:IsShown() and restFirstSection:GetContentsHeight() >= 25,
+	"the remaining section earlier in order keeps its header when two headers fit"
+)
+restOrder.check(
+	restLaterSection:IsShown() and restLaterSection:GetContentsHeight() >= 25,
+	"the second section keeps its header when two headers fit"
+)
+restOrder.check(not restLastSection:IsShown(), "the third section hides first when only two headers fit")
+
+-- The remaining section laid out last does not reserve floors of later sections already counted in the room.
+local restRoom = harness.new()
+restRoom.first.contentHeight, restRoom.second.contentHeight = 0, 0
+local restFirst = restRoom.scrollModule(3, 1, 40, "remaining")
+local restAfter = restRoom.scrollModule(4, 1, 40)
+restRoom.host:MarkDirty()
+restRoom.drain()
+restRoom.drain()
+restRoom.room(180)
+restRoom.drain()
+local restAfterUsed = restAfter:GetContentsHeight()
+restRoom.check(
+	restFirst:IsShown() and restFirst:GetContentsHeight() == 75,
+	"both sections show their full content when the room fits both"
+)
+restRoom.check(restAfter:IsShown() and restAfterUsed == 75, "the later section lays out first at its full content")
+restRoom.check(
+	restFirst.available == 180 - restAfterUsed - 20,
+	"the remaining section gets the room left after the later section's height and gaps, not less"
+)
+
 local function AddObjectiveRows(ctx, section, titleHeight, rowHeights)
 	local updateHeight = section.baseUpdateHeight
 	section.baseUpdateHeight = function(self)
@@ -825,6 +867,8 @@ local runs = {
 	cramped,
 	ordered,
 	orderedThree,
+	restOrder,
+	restRoom,
 	scaledRows,
 	paging,
 }
