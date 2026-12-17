@@ -19,9 +19,10 @@ is left alone and its exact step is printed for the maintainer. The same full sy
 (`forever_tools.core_pin --latest-if-release-prep`) into each consumer's CI workflow right after its changelog check,
 so a release-prep PR with a stale pin fails before tagging while normal PRs stay unaffected. It also puts the bare
 version step (`forever_tools.toc_version`) above each package build in the release and CI workflows, so the zip's TOC
-never carries the tag's `v`, and removes the retired Wago store metadata, upload credential and store links from
-consumer-owned publishing files. It also adds `CLAUDE.md` to each consumer's `.pkgmeta` ignore list, straight after
-`AGENTS.md`, because the pointer file must never ship.
+never carries the tag's `v`, wraps each package build in the Addon Gazette steps when the root TOC sets
+`## X-AddonGazette: 1` (and unwraps it when the TOC drops the line), and removes the retired Wago store metadata,
+upload credential and store links from consumer-owned publishing files. It also adds `CLAUDE.md` to each consumer's
+`.pkgmeta` ignore list, straight after `AGENTS.md`, because the pointer file must never ship.
 
 """
 
@@ -41,6 +42,7 @@ from check_consumers import (
     TAG_STEP,
     VERSION_COMMAND,
     changelog_check_step,
+    gazette_edit,
     has_pr_pin_gate,
     missing_version_steps,
     pkgmeta_field,
@@ -48,7 +50,7 @@ from check_consumers import (
     workflow_step,
 )
 from check_core_shared import CONSUMER_ROOT, VENDORED, source
-from forever_tools import fleet
+from forever_tools import fleet, gazette
 
 CORE_ROOT = Path(__file__).resolve().parent.parent
 TOOLING_MANIFESTS = ("tools/forever_tools/MANIFEST.json", "tools/forever_sim/MANIFEST.json")
@@ -332,6 +334,29 @@ def sync_fleet_hold(root, repo, dry_run):
     return 1
 
 
+def sync_gazette(root, repo, dry_run):
+    """Wrap `repo`'s package builds in the Addon Gazette steps when its root TOC opts in, and unwrap them when it does
+    not, counting edited files. A checkout with no root TOC to read is left alone; its other checks name that."""
+    try:
+        opted = gazette.enabled(root)
+    except ValueError:
+        return 0
+    changed = 0
+    for workflow in (RELEASE_WORKFLOW, CI_WORKFLOW):
+        path = root / workflow
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        updated = gazette_edit(text, workflow == RELEASE_WORKFLOW, opted)
+        if updated == text:
+            continue
+        changed += 1
+        print(f"{repo}: {workflow}: the Addon Gazette steps {'added' if opted else 'removed'}")
+        if not dry_run:
+            path.write_text(updated, encoding="utf-8")
+    return changed
+
+
 def sync_release_gate(root, repo, dry_run):
     """Insert the release gate into `repo`'s release workflow, returning whether it changed."""
     path, updated, notice = release_gate_edit(root, repo)
@@ -552,6 +577,8 @@ def main(argv=None):
                 changed += sync_pr_pin_gate(root, repo, arguments.dry_run)
                 changed += sync_tag_step(root, repo, arguments.dry_run)
                 changed += sync_version_step(root, repo, arguments.dry_run)
+                # Last: the Gazette steps go directly above each package build, after the version and embed steps.
+                changed += sync_gazette(root, repo, arguments.dry_run)
             except (OSError, ValueError) as error:
                 print(f"{repo}: {RELEASE_WORKFLOW}: {error}", file=sys.stderr)
                 failures.append(repo)

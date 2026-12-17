@@ -35,6 +35,8 @@ drifts the same way:
 - A consumer whose root TOC opts in with `## X-Forever-Core-Embed: 1` must run `python3 -m tools.forever_tools.embed`
   before every BigWigs packager step in its `release.yml` and `ci.yml`, so the zip it uploads and the package CI
   checks both carry `Libs/ForeverCore/` (docs/dependency-transition.md).
+- A consumer whose root TOC opts in with `## X-AddonGazette: 1` must wrap each package build in its `release.yml` and
+  `ci.yml` in core's Addon Gazette steps (`gazette_edit`), and one that does not must carry none of them.
 
 
 Those shared copies are compared by `forever_tools.core_pin`, the same function the vendored package check runs in each
@@ -59,7 +61,7 @@ CORE_ROOT = Path(__file__).resolve().parent.parent
 TOOLING = CORE_ROOT / ".agents/skills/wow-forever-addon/tooling"
 sys.path.insert(0, str(TOOLING))
 
-from forever_tools import core_pin  # noqa: E402
+from forever_tools import core_pin, gazette  # noqa: E402
 from forever_tools import pkgmeta as pkgmeta_reader  # noqa: E402
 from forever_tools import sync as tooling_sync  # noqa: E402
 
@@ -685,6 +687,147 @@ def check_embed(repo, revision, local):
     return failures
 
 
+# Addon Gazette (cjber/forever-core#1278): an addon opts in with `## X-AddonGazette: 1` in its root TOC, and the sync
+# puts these steps around each workflow's package build. The action is pinned by its full commit SHA.
+GAZETTE_ACTION = "simonjacknine/addongazette@99f4c6d2fff8d401f26451861b38f3d7a125c053 # v1.4.1"
+GAZETTE_COMMAND = "tools.forever_tools.gazette"
+GAZETTE_PREPARE = "Prepare the Addon Gazette notes"
+GAZETTE_GENERATE = "Generate the Addon Gazette provider"
+GAZETTE_VERIFY = "Check the Addon Gazette provider in the ZIP"
+
+
+def gazette_steps(indent):
+    """The steps that go before a package build and the one that goes after it, as `(before, after)`.
+
+    A release build reads its version from the tag on HEAD and the untagged CI build from the notes, in
+    `forever_tools.gazette` and in Gazette's action alike, so both workflows carry the same steps.
+    """
+
+    def action(name, mode, inputs):
+        return (
+            f"{indent}- name: {name}\n"
+            f"{indent}  if: steps.gazette.outputs.run == 'true'\n"
+            f"{indent}  uses: {GAZETTE_ACTION}\n"
+            f"{indent}  with:\n"
+            f"{indent}    mode: {mode}\n"
+            f"{indent}    packager: bigwigs\n"
+            # CurseForge relations stay as the store pages set them by hand.
+            f"{indent}    optional-dependency: 'false'\n"
+            f"{inputs}"
+        )
+
+    prepare = (
+        f"{indent}- name: {GAZETTE_PREPARE}\n"
+        f"{indent}  id: gazette\n"
+        f'{indent}  run: python3 -m {GAZETTE_COMMAND} prepare "$RUNNER_TEMP/gazette-changelog.md"\n'
+    )
+    generate = action(
+        GAZETTE_GENERATE,
+        "generate",
+        f"{indent}    source: changelog\n"
+        f"{indent}    changelog: ${{{{ runner.temp }}}}/gazette-changelog.md\n"
+        f"{indent}    # The provider stays in memory for players without Gazette, so it carries recent releases\n"
+        f"{indent}    # only; the full history stays in CHANGELOG.md and on the store page.\n"
+        f"{indent}    history-limit: '20'\n",
+    )
+    return prepare + generate, action(GAZETTE_VERIFY, "verify-zip", "")
+
+
+def _step_end(lines, start):
+    """The index after the last line of the step that starts on `lines[start]` (the comment above the next step is not
+    the step's)."""
+    indent = len(lines[start]) - len(lines[start].lstrip(" \t"))
+    end = start + 1
+    while end < len(lines):
+        body = lines[end].lstrip(" \t")
+        if body.strip() and len(lines[end]) - len(body) <= indent:
+            break
+        end += 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    return end
+
+
+def _zip_flag(line, skip):
+    """A packager `args:` line with its `-z` flag (skip the ZIP) when `skip`, and without it otherwise."""
+    head, _, value = line.rstrip("\r\n").partition("args:")
+    flags = [flag for flag in value.split() if flag != "-z"] + (["-z"] if skip else [])
+    return f"{head}args: {' '.join(flags)}{line[len(line.rstrip(chr(13) + chr(10))) :]}"
+
+
+def gazette_edit(text, release, opted):
+    """`text` with the Gazette steps around each package build when `opted`, and without them otherwise.
+
+    The CI package build skips its ZIP (`-z`); with Gazette it builds one, since `verify-zip` reads the ZIP. Raises
+    ValueError when an opted-in workflow has no package build to wrap.
+    """
+    names = (GAZETTE_PREPARE, GAZETTE_GENERATE, GAZETTE_VERIFY)
+    had = GAZETTE_VERIFY in text
+    while span := next(filter(None, (workflow_step(text, name) for name in names)), None):
+        text = text[: span[0]] + text[span[1] :]
+    lines = text.splitlines(keepends=True)
+    builds = [
+        step
+        for steps in workflow_steps(text)
+        for step in steps
+        if step_packages(step) and not {"-c", "-z"}.issubset(step.get("args", "").split())
+    ]
+    if opted and not builds:
+        raise ValueError("opts in to Addon Gazette but runs no BigWigs package build")
+    if not opted and not (had and not release):
+        return text
+    for build in reversed(builds):
+        start, end = build["line"], _step_end(lines, build["line"])
+        if not release:
+            for index in range(start, end):
+                if lines[index].lstrip(" \t-").startswith("args:"):
+                    lines[index] = _zip_flag(lines[index], skip=not opted)
+        if not opted:
+            continue
+        indent = lines[start][: len(lines[start]) - len(lines[start].lstrip(" \t"))]
+        before, after = gazette_steps(indent)
+        if end > 0 and not lines[end - 1].endswith("\n"):
+            lines[end - 1] += "\n"
+        lines.insert(end, after)
+        # Comments above the build describe it, so the new steps go above them.
+        while start > 0 and lines[start - 1].lstrip().startswith("#"):
+            start -= 1
+        lines.insert(start, before)
+    return "".join(lines)
+
+
+def check_gazette(repo, revision, local):
+    """Each consumer's release and CI package builds carry the Gazette steps exactly when its root TOC opts in."""
+    _path, pkgmeta, error = read_pkgmeta(repo, revision, local)
+    if error or pkgmeta is None:
+        return []
+    _package, toc, _failure = root_toc(repo, pkgmeta, revision, local)
+    if toc is None:
+        return []
+    opted = gazette.opted_in(toc)
+    failures = []
+    for workflow in (RELEASE_WORKFLOW, CI_WORKFLOW):
+        path = consumer_path(repo, workflow)
+        data, error = read_consumer(repo, path, revision, local)
+        if error:
+            failures.append(f"{repo}: {path}: {error}")
+            continue
+        if data is None:
+            continue
+        text = data.decode("utf-8", "replace")
+        try:
+            canonical = gazette_edit(text, workflow == RELEASE_WORKFLOW, opted)
+        except ValueError as problem:
+            failures.append(f"{repo}: {path}: {problem}")
+            continue
+        if canonical != text:
+            wanted = (
+                "the Addon Gazette steps core's" if opted else "no Addon Gazette steps; its TOC does not opt in, so"
+            )
+            failures.append(f"{repo}: {path}: must carry {wanted} tools/sync_consumers.py writes")
+    return failures
+
+
 # A step that never runs: GitHub evaluates `if:` and skips the step on a false literal.
 NEVER = {"false", "${{ false }}", "${{false}}"}
 
@@ -1075,6 +1218,7 @@ def main(argv=None):
     for repo, revision in revisions.items():
         failures += check_consumer_gates(repo, revision, arguments.local)
         failures += check_embed(repo, revision, arguments.local)
+        failures += check_gazette(repo, revision, arguments.local)
         failures += check_version_step(repo, revision, arguments.local)
 
     if failures:

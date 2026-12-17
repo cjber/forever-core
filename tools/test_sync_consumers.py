@@ -798,6 +798,49 @@ class VersionStepTest(unittest.TestCase):
         self.assertEqual(self.check(), [])
 
 
+class GazetteSyncTest(unittest.TestCase):
+    """The sync wraps the package builds in the Addon Gazette steps while the root TOC opts in, and unwraps them."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.checkouts = Path(self.tmp.name)
+        self.root = self.checkouts / "legacy-forever"
+        (self.root / ".github/workflows").mkdir(parents=True)
+        (self.root / ".pkgmeta").write_text("package-as: LegacyForever\n", encoding="utf-8")
+        (self.root / sync.RELEASE_WORKFLOW).write_text(VersionStepTest.NAMED, encoding="utf-8")
+        (self.root / sync.CI_WORKFLOW).write_text(
+            VersionStepTest.CI.replace("args: -d", "args: -d -z"), encoding="utf-8"
+        )
+        self.original = {path: (self.root / path).read_text() for path in (sync.RELEASE_WORKFLOW, sync.CI_WORKFLOW)}
+
+    def opt(self, opted):
+        field = "## X-AddonGazette: 1\n" if opted else ""
+        (self.root / "LegacyForever.toc").write_text(f"## Interface: 16001\n{field}\nMain.lua\n", encoding="utf-8")
+
+    def run_sync(self, dry_run=False):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return sync.sync_gazette(self.root, "legacy-forever", dry_run=dry_run)
+
+    def check(self):
+        return check_consumers.check_gazette("legacy-forever", "main", self.checkouts)
+
+    def test_the_sync_follows_the_toc_switch(self):
+        self.opt(False)
+        self.assertEqual(self.run_sync(), 0)
+        self.opt(True)
+        self.assertEqual(len(self.check()), 2)
+        self.assertEqual(self.run_sync(dry_run=True), 2)
+        self.assertEqual(len(self.check()), 2)
+        self.assertEqual(self.run_sync(), 2)
+        self.assertEqual(self.check(), [])
+        self.assertEqual(self.run_sync(), 0)
+        self.opt(False)
+        self.assertEqual(self.run_sync(), 2)
+        self.assertEqual({path: (self.root / path).read_text() for path in self.original}, self.original)
+        self.assertEqual(self.check(), [])
+
+
 class PrPinGateTest(unittest.TestCase):
     """The sync inserts the release-prep ForeverCore pin gate into consumers' CI workflows."""
 
