@@ -147,6 +147,9 @@ def load(root: Path, repo: str, curseforge_id: str = "", modrinth_id: str = "") 
                 f"{store} project id: the repository variable says {given}, the store copy {file_ids[store]}"
             )
         ids[store] = given or file_ids[store]
+        # The id goes into an API path that carries the Modrinth token, so it must be a plain id.
+        if ids[store] and not re.fullmatch(r"[A-Za-z0-9]+", ids[store]):
+            raise StoreError(f"{store} project id {ids[store]!r} is not a plain id")
     if not ids["curseforge"] and not ids["modrinth"]:
         raise StoreError(f"{root}: no CurseForge or Modrinth project id")
     store_md, curseforge_md = root / "docs/store.md", root / "docs/curseforge.md"
@@ -452,7 +455,7 @@ def check(copy: Copy, root: Path, stores: Stores, sync_modrinth: bool = False) -
 # Report
 
 
-def report(copy: Copy, found: list[Drift], run_url: str = "") -> str:
+def report(copy: Copy, found: list[Drift]) -> str:
     pages = [f"CurseForge project {copy.curseforge_id}"] if copy.curseforge_id else []
     pages += [f"Modrinth project {copy.modrinth_id}"] if copy.modrinth_id else []
     lines = [
@@ -471,10 +474,8 @@ def report(copy: Copy, found: list[Drift], run_url: str = "") -> str:
         "syncs the name, summary, description and links once the project is approved, and the coordinator uploads the",
         "icon and gallery through the Modrinth API.",
         "",
-        "The store-drift workflow rewrites this issue on every run and closes it once the pages match.",
+        "The store-drift workflow updates this issue when the drift changes and closes it once the pages match.",
     ]
-    if run_url:
-        lines += ["", f"Last checked by {run_url}"]
     return "\n".join(lines) + "\n"
 
 
@@ -545,7 +546,8 @@ def main() -> int:
     stores = Stores(os.environ.get("CURSEFORGE_CORE_API_KEY", ""), os.environ.get("MODRINTH_TOKEN", ""))
     try:
         copy = load(args.root, repo, args.curseforge_id, args.modrinth_id)
-        found, synced = check(copy, args.root, stores, args.sync_modrinth)
+        # Without a token Modrinth is only read, so its drift is reported instead of failing the sync.
+        found, synced = check(copy, args.root, stores, args.sync_modrinth and bool(stores.modrinth_token))
     except StoreError as error:
         print(f"store-drift: {error}", file=sys.stderr)
         return 2
@@ -556,11 +558,7 @@ def main() -> int:
     else:
         print("\n".join(f"{d.store} {d.field}: {d.detail}" for d in found) or f"{repo}: the store pages match")
     if args.issue:
-        run = os.environ.get("GITHUB_RUN_ID")
-        run_url = (
-            f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run}" if run else ""
-        )
-        print(update_issue(GitHub(repo, os.environ["GITHUB_TOKEN"]), report(copy, found, run_url) if found else None))
+        print(update_issue(GitHub(repo, os.environ["GITHUB_TOKEN"]), report(copy, found) if found else None))
         return 0
     return 1 if found else 0
 

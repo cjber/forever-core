@@ -144,6 +144,11 @@ class LoadTest(unittest.TestCase):
         root = repo({"docs/store.json": json.dumps({"name": "M", "summary": "S"}), "docs/store.md": "B\n"})
         self.assertEqual(load(root, "cjber/x", modrinth_id="AbC").modrinth_id, "AbC")
 
+    def test_an_id_that_is_not_plain_is_an_error(self):
+        root = repo({"docs/store.json": json.dumps({"name": "M", "summary": "S"}), "docs/store.md": "B\n"})
+        with self.assertRaisesRegex(StoreError, "not a plain id"):
+            load(root, "cjber/x", modrinth_id="x/../other")
+
     def test_no_store_id_is_an_error(self):
         root = repo({"docs/store.json": json.dumps({"name": "M", "summary": "S"}), "docs/store.md": "B\n"})
         with self.assertRaisesRegex(StoreError, "no CurseForge or Modrinth project id"):
@@ -194,7 +199,7 @@ class FakeStores:
 
 
 class ModrinthTest(unittest.TestCase):
-    def copy(self, root):
+    def copy(self):
         return Copy("cjber/x", "Mod", "Does one thing.", "", "Body.\n", "media/icon.png", [], "", "AbC")
 
     def project(self, status):
@@ -218,12 +223,12 @@ class ModrinthTest(unittest.TestCase):
 
     def test_an_approved_project_is_synced_and_then_matches(self):
         stores = FakeStores(self.project("approved"))
-        found, synced = check_modrinth(self.copy(self.root), self.root, stores, sync=True)
+        found, synced = check_modrinth(self.copy(), self.root, stores, sync=True)
         self.assertEqual((found, synced, stores.patches), ([], ["title"], [{"title": "Mod"}]))
 
     def test_a_project_in_review_is_reported_not_written(self):
         stores = FakeStores(self.project("processing"))
-        found, synced = check_modrinth(self.copy(self.root), self.root, stores, sync=True)
+        found, synced = check_modrinth(self.copy(), self.root, stores, sync=True)
         self.assertEqual((synced, stores.patches), ([], []))
         self.assertEqual([(d.store, d.field) for d in found], [("Modrinth", "title")])
 
