@@ -174,8 +174,8 @@ ForeverCore.OpenSettingsPanel(categoryID?, element?) --> boolean
 ```
 
 Opens the client's settings panel, at `categoryID` and `element` when given. It runs the client's restricted
-`SettingsPanel.OpenToCategory` through `securecallfunction`, preserving the client's taint boundary: true when the
-client opened it, and false in combat or when the panel's secure method is missing. Call this instead of opening
+`C_SettingsUtil.OpenSettingsPanel` through `securecallfunction`, preserving the client's taint boundary: true when
+the client opened it, and false in combat or when that opener or `securecallfunction` is missing. Call this instead of opening
 the settings panel directly.
 
 ## `ForeverCore.Credits`
