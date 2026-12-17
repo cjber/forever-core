@@ -212,10 +212,9 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   pin to core's latest release when it lags (one API read per run, and a failed read leaves the pins alone). Every run
   also rewrites that consumer's `.pkgmeta` ForeverCore external and `## X-Forever-Core:`, moves a TOC that still names
   ForeverCore in `## Dependencies` to `## OptionalDeps` beside its other names, and, when the consumer ships
-  core and its latest released tag bundles a core different from the pin, adds a marked `changes/forever-core-sync.md`
-  fragment when pending fragments exist. With none, it adds a marked release entry above the newest release;
-  for a consumer still carrying notes under `## [Unreleased]`, the shared bullet joins those notes instead.
-  A marked entry whose tag is already released gets a new entry above it. The run signs a local commit and pushes it with a
+  core and its latest released tag bundles a core different from the pin, adds `changes/forever-core-sync.md`,
+  never a dated pin-only release entry; for a consumer still carrying notes under `## [Unreleased]`, the shared bullet
+  joins those notes instead. The run signs a local commit and pushes it with a
   lease on the observed branch head before opening or updating an auto-merging PR. It appends to an open sync-only PR
   that contains main and rebuilds a sync-only branch from main when it falls behind. A PR with other commits, such as
   a recorded visual proof, is held. Without `CONSUMER_SYNC_TOKEN` the job prints a notice and stays green.
@@ -228,7 +227,9 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   with the token in an environment-backed header.
 - `tools/release_consumers.py`: the automatic consumer release behind `.github/workflows/release-consumers.yml`, on a
   20-minute schedule. For each consumer it reads main's head, that commit's `CHANGELOG.md`, and its `changes/`
-  directory; pending fragments skip dispatch because their own release ships them. When the newest
+  directory; pending fragments skip dispatch because their own release ships them, and a consumer whose only fragment is
+  `forever-core-sync.md` waits for its next player-facing release. A consumer whose newest CurseForge file (Core API
+  `GET /v1/mods/<id>/files`, `CF_API_KEY`) is under 24 hours old also waits. When the newest
   `## [X.Y.Z]` entry carries `<!-- forever-core-sync -->`, its tag does not exist, no `release.yml` run is queued or
   running, no `release.yml` run at that head has already failed, `ci.yml` on that head is green and the newest
   `headless-smoke` status on that head is `success`, it dispatches the consumer's `release.yml` with the version and

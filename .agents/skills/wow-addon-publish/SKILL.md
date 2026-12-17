@@ -83,10 +83,10 @@ copy its runtime files into the addon.
 
 Every core release re-releases every addon, because each carries its own copy. Without an installed standalone the
 highest embedded copy runs. An installed older standalone (1.15.0 and earlier) is adopted for the session instead,
-and the player sees a notice once per standalone version to update or disable it. Core's sync PR moves `tools/forever-core.txt` and the TOC field. When the consumer has no pending `changes/*.md`, sync adds a release entry above the newest version: the
-next patch, dated today, with the marker `<!-- forever-core-sync -->` and the plain bullet about the shared code. When
-fragments already exist, it adds `changes/forever-core-sync.md` under `### Changed`, so the core ships in the addon's
-own next release. `tools/release_consumers.py` then dispatches the addon's own
+and the player sees a notice once per standalone version to update or disable it. Core's sync PR moves `tools/forever-core.txt` and the TOC field and adds `changes/forever-core-sync.md` under
+`### Changed`, never a dated pin-only release entry, so the core ships in the addon's own next player-facing release (CurseForge
+Fair Play: at most one release per addon per 24 hours, none for a pin-only change). `tools/release_consumers.py` skips a
+consumer whose only pending change is that fragment, and one whose newest CurseForge file is under 24 hours old. It then dispatches the addon's own
 `release.yml` once full CI on main is green, skipping it while the tag exists, a release is queued or running,
 or pending fragments remain in `changes/`. A consumer whose `CHANGELOG.md` still has notes under
 `## [Unreleased]` also defers the release; the shared bullet joins those notes. Do not delete or edit a marked entry

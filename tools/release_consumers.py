@@ -11,6 +11,10 @@ minutes by `.github/workflows/release-consumers.yml`, reads each consumer's `mai
 - the newest `## [X.Y.Z]` entry carries the marker, so it is the sync's, not a hand-written release;
 - no pending fragments sit in `changes/`: notes merged after the sync PR opened are that addon's
   own release notes, and this release would ship them under a maintenance line;
+- the pending changes are not only the sync's own `changes/forever-core-sync.md` fragment: a release whose only
+  change is the ForeverCore pin waits for the addon's next player-facing release (CurseForge Fair Play);
+- the addon's newest CurseForge file (Core API `GET /v1/mods/<id>/files`, `CF_API_KEY`) is at least 24 hours old, so no
+  addon gets more than one upload a day;
 - the tag `vX.Y.Z` does not exist yet;
 - no `release.yml` run is queued or in progress;
 - no `release.yml` run for `main`'s head already finished with a failure, which the cron would otherwise dispatch
@@ -53,7 +57,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Run as a script, nothing has put the addon skill pack's tooling on the path yet.
@@ -73,6 +79,7 @@ from sync_consumer_prs import (  # noqa: E402
 
 MARKER = "<!-- forever-core-sync -->"
 CHANGELOG = "CHANGELOG.md"
+SYNC_FRAGMENT = "forever-core-sync.md"
 RELEASE_WORKFLOW = "release.yml"
 CI_WORKFLOW = "ci.yml"
 # The one CI job `release.yml` waives under `skip_visual_proof`, since a sync merge's proof is bound to the PR head.
@@ -83,6 +90,10 @@ SMOKE_CONTEXT = "headless-smoke"
 # release also runs). While any of them still ships the shared top-level ForeverCore folder, removing or downgrading
 # that addon rolls core back under the others (cjber/forever-core#448).
 EMBED_FLEET = fleet.EMBED_FLEET
+CF_FILES = "https://api.curseforge.com/v1/mods/{project}/files?index={index}&pageSize=50"
+# At most one CurseForge release per addon in this window (the cjber/mods `## Store safety` rule).
+CF_MIN_AGE = timedelta(hours=24)
+PROJECT_ID = re.compile(r"^##\s*X-Curse-Project-ID\s*:\s*(\d+)\s*$", re.MULTILINE)
 HEADING = re.compile(r"^## \[(?P<version>\d+\.\d+\.\d+)\][^\r\n]*$", re.MULTILINE)
 # The waiting reasons for a release that already started, shared by the plan and the re-read before its dispatch.
 PENDING_REASON = f"{RELEASE_WORKFLOW} is queued or running"
@@ -173,6 +184,7 @@ def decide(
     release_failed: bool = False,
     smoke: str = "success",
     changes_pending: bool = False,
+    sync_only: bool = False,
 ) -> Decision:
     """The release decision for one consumer, from what main holds and what its workflows report.
 
@@ -192,6 +204,10 @@ def decide(
     if (unreleased_notes(changelog) or "").strip():
         # The addon's own next release carries those notes; this one would publish them under a maintenance line.
         return Decision(reason=f"unreleased notes sit above v{version}; its own release ships them")
+    if changes_pending and sync_only:
+        return Decision(
+            reason=f"only the ForeverCore pin changed since v{version}; it waits for the addon's next release"
+        )
     if changes_pending:
         return Decision(reason=f"change notes in changes/ sit above v{version}; its own release ships them")
     if release_pending:
@@ -267,22 +283,75 @@ def embed_hold(opted: dict[str, bool]) -> str | None:
     return "its embedded ForeverCore release waits until every Forever addon opts in; not yet: " + ", ".join(missing)
 
 
-def has_change_fragments(repo: str, ref: str) -> bool:
-    """Whether `changes/` at `ref` contains markdown fragments."""
+def change_fragments(repo: str, ref: str) -> list[str]:
+    """The names of the markdown fragments in `changes/` at `ref`."""
     result = gh("api", f"repos/{OWNER}/{repo}/contents/changes?ref={ref}", check=False)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         if "404" in detail or "Not Found" in detail:
-            return False
+            return []
         raise SyncError(f"could not read {repo}'s changes/: {detail}")
     try:
         entries = json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise SyncError(f"could not read {repo}'s changes/: invalid response") from error
-    return any(
-        isinstance(entry, dict) and entry.get("type") == "file" and str(entry.get("name", "")).endswith(".md")
+    return [
+        str(entry["name"])
         for entry in entries
-    )
+        if isinstance(entry, dict) and entry.get("type") == "file" and str(entry.get("name", "")).endswith(".md")
+    ]
+
+
+def curseforge_projects(repo: str, ref: str) -> list[str]:
+    """The CurseForge project ids the consumer's root TOCs name at `ref`; none for an addon only on GitHub."""
+    listing = api_json(f"repos/{OWNER}/{repo}/contents?ref={ref}")
+    projects = set()
+    for entry in listing:
+        if entry.get("name", "").endswith(".toc"):
+            projects.update(PROJECT_ID.findall(read_file(repo, entry["name"], ref) or ""))
+    return sorted(projects)
+
+
+def curseforge_get(url: str, key: str) -> dict:
+    """One Core API read; the only place this script speaks to CurseForge."""
+    request = urllib.request.Request(url, headers={"x-api-key": key, "Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.load(response)
+
+
+def newest_file_date(project: str, key: str, get=curseforge_get) -> datetime | None:
+    """When the project's newest file was uploaded, or None when it has no file. Reads every page of the listing."""
+    newest = None
+    index = seen = 0
+    while True:
+        page = get(CF_FILES.format(project=project, index=index), key)
+        items = page["data"]
+        seen += len(items)
+        for item in items:
+            uploaded = datetime.fromisoformat(item["fileDate"].replace("Z", "+00:00"))
+            newest = uploaded if newest is None or uploaded > newest else newest
+        if not items or seen >= page["pagination"]["totalCount"]:
+            return newest
+        index = seen
+
+
+def too_recent(repo: str, ref: str, now: datetime | None = None, get=curseforge_get) -> str | None:
+    """Why the consumer's release waits for a CurseForge file under 24 hours old, or None when it may go.
+
+    A missing `CF_API_KEY` is a SyncError, never a pass, so the 24 hour rule fails closed.
+    """
+    projects = curseforge_projects(repo, ref)
+    if not projects:
+        return None
+    key = os.environ.get("CF_API_KEY")
+    if not key:
+        raise SyncError("CF_API_KEY is not set; cannot check the newest CurseForge file's age")
+    now = now or datetime.now(timezone.utc)
+    for project in projects:
+        uploaded = newest_file_date(project, key, get)
+        if uploaded is not None and now - uploaded < CF_MIN_AGE:
+            return f"CurseForge project {project} has a file from {uploaded:%Y-%m-%d %H:%M} UTC, under 24 hours ago"
+    return None
 
 
 def tag_exists(repo: str, tag: str) -> bool:
@@ -425,8 +494,11 @@ def plan(repo: str) -> Decision:
     entry = newest_entry(changelog) if changelog else None
     if entry is None or MARKER not in entry[1]:
         return decide(changelog, None, False, False, "none")
-    if has_change_fragments(repo, head):
-        return decide(changelog, None, False, False, "none", changes_pending=True)
+    fragments = change_fragments(repo, head)
+    if fragments:
+        return decide(
+            changelog, None, False, False, "none", changes_pending=True, sync_only=fragments == [SYNC_FRAGMENT]
+        )
     version = entry[0]
     runs = release_runs(repo)
     if has_pending_release(runs):
@@ -442,6 +514,8 @@ def plan(repo: str) -> Decision:
         state = "completed/success"
     smoke = build_evidence(repo, head) if state == "completed/success" else "missing"
     decision = decide(changelog, head, False, False, state, smoke=smoke)
+    if decision.release and (recent := too_recent(repo, head)):
+        return Decision(reason=recent)
     return replace(decision, skip_visual_proof=True) if decision.release and skip_visual_proof else decision
 
 
