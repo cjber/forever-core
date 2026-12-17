@@ -13,6 +13,8 @@ Where each field comes from:
 - Description: `docs/curseforge.md` on CurseForge when it exists, else `docs/store.md`; `docs/store.md` on Modrinth.
   Lines containing `forever-family` are sync markers, not text.
 - Icon: `docs/store.json`'s `icon`, else `media/icon-400.png`.
+- Description check: a description that shows a repository path such as `docs/screenshots/a.png` or `media/a.png` as
+  text, outside an image or link URL, is an error, because that reads as tooling output on the store page.
 - Gallery: `docs/store.json`'s `gallery` list (`file`, `title`, optional `description`) when it has one, else the
   `docs/screenshots/` images the description shows, in order, titled by their alt text, then any more that
   `docs/gallery.md` shows.
@@ -50,6 +52,13 @@ IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
 TOC_FIELD = re.compile(r"^## ([\w-]+):\s*(.*?)\s*$", re.M)
 COLOUR = re.compile(r"\|c[0-9a-fA-F]{8}|\|r")
 SCREENSHOTS = "docs/screenshots/"
+# A repository path in a description's text. Image and link URLs are removed first, and a path inside a URL is
+# preceded by a slash, so only a path a reader would see on the store page matches.
+BARE_PATH = re.compile(r"(?<![\w/.:-])(?:\.{1,2}/)*(?:docs/screenshots|media)/[\w-]+(?:/[\w-]+)*\.\w+")
+URL_TARGET = re.compile(
+    r"\]\([^)]*\)|^\s*\[[^\]]+\]:\s*\S+|\b(?:src|href)=(?:\"[^\"]*\"|'[^']*'|[^\s>]+)|<https?://[^>]*>|https?://\S+",
+    re.M,
+)
 ISSUE_LABEL = "store-drift"
 ISSUE_TITLE = "Store pages differ from the repository"
 # Modrinth moderators review a project's text while it is a draft or in review, so CI only edits approved projects.
@@ -124,6 +133,11 @@ def shown_images(markdown: str, repo: str) -> list[Image]:
     return found
 
 
+def bare_paths(markdown: str) -> list[str]:
+    """Repository paths such as `docs/screenshots/a.png` shown as text: a store page has no use for them."""
+    return BARE_PATH.findall(URL_TARGET.sub(" ", markdown))
+
+
 def load(root: Path, repo: str, curseforge_id: str = "", modrinth_id: str = "") -> Copy:
     """Read the store copy from a checkout; ids passed in (the repo's variables) must agree with the files."""
     store_json = root / "docs/store.json"
@@ -155,6 +169,12 @@ def load(root: Path, repo: str, curseforge_id: str = "", modrinth_id: str = "") 
     store_md, curseforge_md = root / "docs/store.md", root / "docs/curseforge.md"
     modrinth_text = read(store_md) if store_md.exists() else ""
     curseforge_text = read(curseforge_md) if curseforge_md.exists() else modrinth_text
+    for description in (store_md, curseforge_md):
+        if description.exists() and (paths := bare_paths(read(description))):
+            raise StoreError(
+                f"{description} shows repository paths as text ({', '.join(sorted(set(paths)))}); "
+                "embed each image as ![alt](raw GitHub URL) with a caption instead"
+            )
     if ids["curseforge"] and not curseforge_text:
         raise StoreError(f"{root}: a CurseForge project but no docs/curseforge.md or docs/store.md")
     if ids["modrinth"] and not modrinth_text:
