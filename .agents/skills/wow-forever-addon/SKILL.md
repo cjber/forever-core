@@ -275,7 +275,9 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   folder. `tools/doctor.py`
   (`forever_tools.doctor`) checks a machine against every pin in the vendored `tools/toolchain.json` and
   `tools/pyproject.toml` and prints a fix for each problem; AGENTS.md lists it under Commands.
-- **WFA-16** Releases: a signed `v*` tag runs `release.yml` (BigWigs packager, pinned) with this
+- **WFA-16** Releases: a published mod's first public release is 1.0.0 and nothing ships below 1.x;
+  `release_check.py` refuses a `v0.*` tag, so choose 1.0.0 or later when running `tools/changelog.py release` (a major bump is
+  a feature release and needs its hero image). A signed `v*` tag runs `release.yml` (BigWigs packager, pinned) with this
   version's CHANGELOG entry as notes (`tools/changelog.py`), uploading to GitHub and
   CurseForge; the TOC carries `X-Curse-Project-ID`. Setup is in `wow-addon-publish`.
   Release prep starts by translating every phrase added since the last tag into each shipped locale (WFA-34):
