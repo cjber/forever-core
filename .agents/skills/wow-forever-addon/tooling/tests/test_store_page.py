@@ -62,6 +62,18 @@ class StorePageTest(unittest.TestCase):
         for caption in ("These images are screenshots.", "These images are captures from the game client"):
             self.assertTrue(any("images line" in p for p in self.check(page(caption=caption))))
 
+    def test_mixed_page_names_every_preview_and_captions_the_capture(self):
+        line = "The first image is an in-game capture. The {} images are generated previews of the Demo UI."
+        mixed = page(shots=5, caption=line.format("dungeon map, chat, nameplate and tooltip"))
+        text = mixed.replace("Caption 0.", "Captured in game: your target is outlined.")
+        self.assertEqual(self.check(text), [])
+        self.assertTrue(any("open its caption with" in p for p in self.check(mixed)))
+        unnamed = text.replace("dungeon map, chat, nameplate and tooltip", "dungeon map, chat and nameplate")
+        self.assertTrue(any("names 3 generated previews; the page has 4" in p for p in self.check(unnamed)))
+        self.assertTrue(any("no caption" in p for p in self.check(text.replace("\n\nCaption 4.", ""))))
+        lead_only = text.replace(line.format("dungeon map, chat, nameplate and tooltip"), line.split(" The {}")[0])
+        self.assertTrue(any("images line" in p for p in self.check(lead_only)))
+
     def test_image_count_bounds(self):
         self.assertTrue(any("2 screenshots" in p for p in self.check(page(shots=2))))
         self.assertTrue(any("7 screenshots" in p for p in self.check(page(shots=7))))
