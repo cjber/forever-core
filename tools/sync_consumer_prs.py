@@ -47,18 +47,15 @@ v1.4.1 is repaired even when the pin does not move. Every run also moves a TOC t
 `## Dependencies` to `## OptionalDeps`, keeping every other name on the line, so the addon loads when core is missing
 and can say what is. The changelog decision is that same fact rather than whether this run moved the pin: the run reads
 the consumer's newest released tag on `origin` and the core that release bundles (its `.pkgmeta` ForeverCore external,
-or its root TOC's `## X-Forever-Core:` field) and adds a release entry when that core differs from the pin, so a re-run
-repairs a consumer whose `main` already pins the new core while its last release still ships an older one. A consumer
-that neither ships the external nor embeds core (kiln-forever) gets only the CI pin update.
+or its root TOC's `## X-Forever-Core:` field) and adds the sync fragment when that core differs from the pin, so a
+re-run repairs a consumer whose `main` already pins the new core while its last release still ships an older one. A
+consumer that neither ships the external nor embeds core (kiln-forever) gets only the CI pin update.
 A consumer whose `## [Unreleased]`
-section holds notes gets no release entry: the plain shared-code bullet joins those notes, so the core ships in that
-addon's own next release. Pending `changes/*.md` fragments instead get a `changes/forever-core-sync.md` fragment. With
-no pending fragments or Unreleased notes, the consumer gets a marked release entry above the newest release, that patch
-raised by one and carrying the `<!-- forever-core-sync -->` marker, and `tools/release_consumers.py` releases every
-consumer whose newest entry carries it. A consumer whose newest `## [X.Y.Z]` entry, marked or not, has no `vX.Y.Z` tag
-on the consumer's remote gets no entry: that pending version ships the bump. Once that entry is released, a newer core
-gets a new entry above it, the patch raised by one. A consumer with no `CHANGELOG.md` or no release entry gets a notice
-and no entry.
+section holds notes gets the plain shared-code bullet joined to those notes instead. Every other consumer gets a
+`changes/forever-core-sync.md` fragment, so the core ships in the addon's own next player-facing release and the sync
+never adds a dated pin-only entry (CurseForge Fair Play). A consumer whose newest `## [X.Y.Z]` entry has no `vX.Y.Z`
+tag on the consumer's remote gets nothing: that pending version ships the bump. A consumer with no `CHANGELOG.md` or no
+release entry gets a notice and no fragment.
 
     python3 tools/sync_consumer_prs.py
 
@@ -84,7 +81,6 @@ import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
 from functools import cache
 from pathlib import Path
 
@@ -111,7 +107,7 @@ PIN_PATH = "tools/forever-core.txt"
 # The only pin form this can compare and move; anything else is a maintainer's decision, not a bump.
 RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 # The consumer-side bundle a moved pin rewrites: the shipped core's `.pkgmeta` external, the TOC field naming it, and
-# the changelog release entry that `tools/release_consumers.py` finds by this marker.
+# the legacy changelog sync entry (still in flight) that `tools/release_consumers.py` finds by this marker.
 PKGMETA = ".pkgmeta"
 # The two TOC dependency headers. Consumers name ForeverCore in `## OptionalDeps`, so the addon still loads without
 # core; a leftover `## Dependencies:` name makes the client skip the addon entirely.
@@ -366,7 +362,7 @@ def released_core_tag(root: Path, tag: str) -> str | None:
     return toc_core_tag(toc) if toc is not None else None
 
 
-def bump_pin(root: Path, latest: str | None, today: date | None = None) -> str | None:
+def bump_pin(root: Path, latest: str | None) -> str | None:
     """Move the consumer's ForeverCore pin up to `latest`, returning the tag it moved from.
 
     `root` is the consumer repository clone. The CI pin lives at its root even when the addon lives in a
@@ -375,10 +371,10 @@ def bump_pin(root: Path, latest: str | None, today: date | None = None) -> str |
     For consumers that ship Core, every run points the bundle at the pin, moved or not. The `.pkgmeta` external and
     the root TOC's
     `## X-Forever-Core:` field name the release the pin ships, so a consumer that pins v1.5.0 while its zip still
-    downloads v1.4.1 is repaired. `CHANGELOG.md` is touched when the consumer's latest released tag bundles a core
-    other than `pinned`, whether this run moved the pin or a re-run found it already moved. Pending fragments get
-    `changes/forever-core-sync.md`; with none, a marked release entry goes above the newest release. Notes still under
-    `## [Unreleased]` get the shared bullet and no entry. A consumer that has never released falls back to whether
+    downloads v1.4.1 is repaired. The changelog is touched when the consumer's latest released tag bundles a core
+    other than `pinned`, whether this run moved the pin or a re-run found it already moved: the consumer gets
+    `changes/forever-core-sync.md`, never a dated release entry. Notes still under `## [Unreleased]` get the shared
+    bullet and no fragment. A consumer that has never released falls back to whether
     this run changed its local bundle.
     """
     path = root / PIN_PATH
@@ -396,7 +392,7 @@ def bump_pin(root: Path, latest: str | None, today: date | None = None) -> str |
         pinned = latest
         bumped = current
         path.write_text(f"{latest}\n", encoding="utf-8")
-    update_bundle(root, pinned, today, current)
+    update_bundle(root, pinned, current)
     return bumped
 
 
@@ -572,15 +568,6 @@ def rewrite_toc_core_field(root: Path, pin: str) -> bool:
     return True
 
 
-def next_version(text: str) -> str | None:
-    """The newest `## [X.Y.Z]` heading with its patch incremented, or None when the changelog has no release."""
-    versions = [tuple(int(part) for part in match["version"].split(".")) for match in RELEASED.finditer(text)]
-    if not versions:
-        return None
-    major, minor, patch = max(versions)
-    return f"{major}.{minor}.{patch + 1}"
-
-
 def newest_entry(text: str) -> tuple[str, str] | None:
     """The newest `## [X.Y.Z]` entry's version and body, or None when the changelog has no release."""
     matches = list(RELEASED.finditer(text))
@@ -621,26 +608,8 @@ def with_sync_note(text: str) -> str | None:
     return body.rstrip("\n") + "\n"
 
 
-def with_sync_entry(text: str, version: str, day: str) -> str | None:
-    """`text` with a marked release entry immediately above its newest released section."""
-    release = RELEASED.search(text)
-    if not release:
-        return None
-    entry = f"## [{version}] - {day}\n\n{SYNC_MARKER}\n\n{SYNC_BULLET}\n"
-    # Everything below the new entry stays byte-identical, including the file's own trailing newlines: a consumer's
-    # changelog check compares the text after its newest released heading with the base, so reflowing the end of the
-    # file rejects the whole sync PR on a diff that only added a section.
-    return f"{text[: release.start()]}{entry}\n{text[release.start() :]}"
-
-
-def fragment_paths(root: Path) -> list[Path]:
-    """Pending changelog fragments, in stable filename order."""
-    directory = root / "changes"
-    return sorted((path for path in directory.glob("*.md") if path.is_file()), key=lambda path: path.name)
-
-
 def with_sync_fragment(root: Path) -> bool:
-    """Write the idempotent shared-code fragment for a consumer with pending fragments."""
+    """Write the idempotent shared-code fragment, so the core ships in the addon's own next release."""
     path = root / "changes" / "forever-core-sync.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     content = f"### Changed\n\n{SYNC_BULLET}\n"
@@ -650,8 +619,8 @@ def with_sync_fragment(root: Path) -> bool:
     return True
 
 
-def add_changelog_entry(root: Path, today: date | None = None) -> bool:
-    """Record a bundled core change as a fragment, or as a release-shaped entry during rollout."""
+def add_changelog_entry(root: Path) -> bool:
+    """Record a bundled core change as `changes/forever-core-sync.md`, never as a dated release entry."""
     path = root / CHANGELOG
     if not path.is_file():
         print(f"{root.name}: no {CHANGELOG}; no release entry added for the core sync.")
@@ -672,22 +641,10 @@ def add_changelog_entry(root: Path, today: date | None = None) -> bool:
             path.write_text(updated, encoding="utf-8")
         print(f"{root.name}: {CHANGELOG} has unreleased notes; the core ships in its next release")
         return False
-    pending = fragment_paths(root)
-    if pending:
-        changed = with_sync_fragment(root)
-        print(f"{root.name}: change notes in changes/; {'wrote' if changed else 'kept'} the ForeverCore sync fragment")
-        return changed
-    version = next_version(text)
-    if version is None:
-        print(f"{root.name}: {CHANGELOG} has no `## [X.Y.Z]` release to raise; no release entry added.")
-        return False
-    day = (today or datetime.now(timezone.utc).date()).isoformat()
-    updated = with_sync_entry(text, version, day)
-    if updated is None:
-        print(f"{root.name}: {CHANGELOG} has no `## [X.Y.Z]` release; no release entry added.")
-        return False
-    path.write_text(updated, encoding="utf-8")
-    return True
+    changed = with_sync_fragment(root)
+    verb = "wrote" if changed else "kept"
+    print(f"{root.name}: {verb} the ForeverCore sync fragment; the core ships in its next release")
+    return changed
 
 
 def bundle_tag(root: Path) -> str | None:
@@ -712,7 +669,7 @@ def embeds_core(root: Path) -> bool:
     return path is not None and path.is_file() and core_pin.embeds(path.read_text(encoding="utf-8-sig"))
 
 
-def update_bundle(root: Path, pin: str, today: date | None = None, previous_pin: str | None = None) -> None:
+def update_bundle(root: Path, pin: str, previous_pin: str | None = None) -> None:
     """Point the bundle at `pin`, touching the changelog when the consumer's latest release ships another core.
 
     A consumer that ships no Core copy only needs its CI pin, which bump_pin handles before this call.
@@ -733,10 +690,10 @@ def update_bundle(root: Path, pin: str, today: date | None = None, previous_pin:
     released = latest_release_tag(root)
     if released is None:
         if dependency_changed or (bundle_tag(root) or pin) != before:
-            add_changelog_entry(root, today)
+            add_changelog_entry(root)
         return
     if dependency_changed or released_core_tag(root, released) != pin:
-        add_changelog_entry(root, today)
+        add_changelog_entry(root)
 
 
 def repo_vendors_tooling(repo: str, *, strict: bool = False) -> bool:

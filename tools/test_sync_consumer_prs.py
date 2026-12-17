@@ -1210,7 +1210,7 @@ class BundleTest(unittest.TestCase):
     def bump(self, latest="v1.4.0"):
         """`bump_pin`, with its notices kept out of the test output."""
         with contextlib.redirect_stdout(io.StringIO()):
-            return sync.bump_pin(self.root, latest, self.DAY)
+            return sync.bump_pin(self.root, latest)
 
     EMBEDDED_PKGMETA = "package-as: LegacyForever\n\nembedded-libraries:\n  - forevercore\n"
     EMBEDDED_TOC = (
@@ -1352,7 +1352,7 @@ class BundleTest(unittest.TestCase):
     def test_unreleased_notes_leave_the_core_for_the_next_release_with_a_notice(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            sync.bump_pin(self.root, "v1.4.0", self.DAY)
+            sync.bump_pin(self.root, "v1.4.0")
         self.assertIn("CHANGELOG.md has unreleased notes; the core ships in its next release", out.getvalue())
         text = self.changelog.read_text(encoding="utf-8")
         self.assertNotIn(sync.SYNC_MARKER, text)
@@ -1360,62 +1360,52 @@ class BundleTest(unittest.TestCase):
 
     def test_a_second_run_adds_no_duplicate_shared_bullet(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertFalse(sync.add_changelog_entry(self.root, self.DAY))
+            self.assertFalse(sync.add_changelog_entry(self.root))
         once = self.changelog.read_text(encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertFalse(sync.add_changelog_entry(self.root, self.DAY))
+            self.assertFalse(sync.add_changelog_entry(self.root))
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), once)
         self.assertEqual(once.count(sync.SYNC_BULLET), 1)
         self.assertIn("CHANGELOG.md has unreleased notes; the core ships in its next release", out.getvalue())
 
-    def test_an_empty_unreleased_section_still_gets_the_marked_entry(self):
-        self.changelog.write_text(
-            "# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-11-01\n\n- An older entry.\n", encoding="utf-8"
-        )
-        self.assertTrue(sync.add_changelog_entry(self.root, self.DAY))
+    def test_an_empty_unreleased_section_gets_the_sync_fragment_and_no_dated_entry(self):
+        original = "# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-11-01\n\n- An older entry.\n"
+        self.changelog.write_text(original, encoding="utf-8")
+        self.assertTrue(sync.add_changelog_entry(self.root))
+        self.assertEqual(self.changelog.read_text(encoding="utf-8"), original)
         self.assertEqual(
-            self.changelog.read_text(encoding="utf-8"),
-            "# Changelog\n\n"
-            "## [Unreleased]\n\n"
-            "## [1.2.4] - 2026-11-11\n\n"
-            f"{sync.SYNC_MARKER}\n\n"
-            f"{sync.SYNC_BULLET}\n\n"
-            "## [1.2.3] - 2026-11-01\n\n"
-            "- An older entry.\n",
+            (self.root / "changes" / "forever-core-sync.md").read_text(encoding="utf-8"),
+            f"### Changed\n\n{sync.SYNC_BULLET}\n",
         )
 
-    def test_a_release_entry_leaves_the_consumers_own_tail_byte_identical(self):
-        """A consumer's changelog check compares everything below its newest released heading with the base.
-
-        `check_base` in the shared changelog tool accepts a pull request only when the inserted sections sit above
-        text that is otherwise unchanged, so the sync must not reflow the end of the file while adding its entry.
-        """
-        self.changelog.write_text("# Changelog\n\n## [1.2.3] - 2026-11-01\n\n- An older entry.\n\n", encoding="utf-8")
-        self.assertTrue(sync.add_changelog_entry(self.root, self.DAY))
-        text = self.changelog.read_text(encoding="utf-8")
-        self.assertTrue(text.endswith("- An older entry.\n\n"), repr(text[-30:]))
-        self.assertEqual(
-            text,
-            "# Changelog\n\n"
-            "## [1.2.4] - 2026-11-11\n\n"
-            f"{sync.SYNC_MARKER}\n\n"
-            f"{sync.SYNC_BULLET}\n\n"
-            "## [1.2.3] - 2026-11-01\n\n"
-            "- An older entry.\n\n",
-        )
+    def test_the_sync_leaves_the_consumers_changelog_byte_identical(self):
+        original = "# Changelog\n\n## [1.2.3] - 2026-11-01\n\n- An older entry.\n\n"
+        self.changelog.write_text(original, encoding="utf-8")
+        self.assertTrue(sync.add_changelog_entry(self.root))
+        self.assertEqual(self.changelog.read_text(encoding="utf-8"), original)
 
     def test_the_newest_release_is_compared_numerically(self):
         self.changelog.write_text("## [Unreleased]\n\n## [1.10.0] - 2026-11-01\n\n- Older.\n", encoding="utf-8")
-        self.bump()
-        self.assertIn("## [1.10.1] - 2026-11-11\n", self.changelog.read_text(encoding="utf-8"))
+        with mock.patch.object(sync, "remote_tag_exists", return_value=False):
+            self.bump()
+        self.assertFalse(
+            (self.root / "changes" / "forever-core-sync.md").exists(), "1.10.0 is unreleased, so it ships the bump"
+        )
 
-    def test_a_changelog_without_unreleased_is_left_alone_with_a_notice(self):
-        self.changelog.write_text("## [1.2.3] - 2026-11-01\n\n- An older entry.\n", encoding="utf-8")
+    def test_a_released_newest_entry_gets_the_sync_fragment(self):
+        self.changelog.write_text("## [Unreleased]\n\n## [1.10.0] - 2026-11-01\n\n- Older.\n", encoding="utf-8")
+        self.bump()
+        self.assertTrue((self.root / "changes" / "forever-core-sync.md").exists())
+
+    def test_a_changelog_without_unreleased_gets_the_sync_fragment(self):
+        original = "## [1.2.3] - 2026-11-01\n\n- An older entry.\n"
+        self.changelog.write_text(original, encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            sync.bump_pin(self.root, "v1.4.0", self.DAY)
-        self.assertIn("## [1.2.4] - 2026-11-11", self.changelog.read_text(encoding="utf-8"))
+            sync.bump_pin(self.root, "v1.4.0")
+        self.assertEqual(self.changelog.read_text(encoding="utf-8"), original)
+        self.assertTrue((self.root / "changes" / "forever-core-sync.md").is_file())
         self.assertNotIn("has no `## [Unreleased]` heading", out.getvalue())
         self.assertEqual(self.pin.read_text(encoding="utf-8"), "v1.4.0\n")
 
@@ -1437,12 +1427,12 @@ class BundleTest(unittest.TestCase):
         self.changelog.unlink()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            sync.bump_pin(self.root, "v1.4.0", self.DAY)
+            sync.bump_pin(self.root, "v1.4.0")
         self.assertIn("no CHANGELOG.md; no release entry added", out.getvalue())
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), [".pkgmeta", "LegacyForever.toc", "tools"])
 
     def test_a_pin_that_does_not_move_still_repairs_the_toc(self):
-        self.assertIsNone(sync.bump_pin(self.root, "v1.3.2", self.DAY))
+        self.assertIsNone(sync.bump_pin(self.root, "v1.3.2"))
         self.assertEqual(self.pkgmeta.read_text(encoding="utf-8"), self.PKGMETA)
         self.assertEqual(self.toc.read_text(encoding="utf-8"), self.TOC_WITH_FIELD)
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), self.CHANGELOG)
@@ -1487,7 +1477,7 @@ class BundleTest(unittest.TestCase):
         self.changelog.write_text(marked, encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), mock.patch.object(sync, "remote_tag_exists", return_value=False):
-            sync.bump_pin(self.root, "v1.4.0", self.DAY)
+            sync.bump_pin(self.root, "v1.4.0")
         self.assertIn("v1.4.0/ForeverCore-v1.4.0-forever.zip", self.pkgmeta.read_text(encoding="utf-8"))
         self.assertIn("## X-Forever-Core: v1.4.0\n", self.toc.read_text(encoding="utf-8"))
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), marked)
@@ -1503,22 +1493,17 @@ class BundleTest(unittest.TestCase):
         "- An older entry.\n"
     )
 
-    def test_an_already_released_marked_entry_gets_a_new_marked_entry_above_it(self):
+    def test_an_already_released_marked_entry_gets_the_sync_fragment_not_a_new_entry(self):
         self.changelog.write_text(self.MARKED_RELEASED, encoding="utf-8")
         with mock.patch.object(sync, "remote_tag_exists", return_value=True):
-            self.assertTrue(sync.add_changelog_entry(self.root, self.DAY))
-        text = self.changelog.read_text(encoding="utf-8")
-        self.assertIn(
-            f"## [1.2.5] - 2026-11-11\n\n{sync.SYNC_MARKER}\n\n{sync.SYNC_BULLET}\n",
-            text,
-        )
-        self.assertIn("## [1.2.4] - 2026-11-11\n", text)
-        self.assertEqual(text.count(sync.SYNC_MARKER), 2)
+            self.assertTrue(sync.add_changelog_entry(self.root))
+        self.assertEqual(self.changelog.read_text(encoding="utf-8"), self.MARKED_RELEASED)
+        self.assertTrue((self.root / "changes" / "forever-core-sync.md").is_file())
 
     def test_an_unreleased_marked_entry_gets_no_second_entry(self):
         self.changelog.write_text(self.MARKED_RELEASED, encoding="utf-8")
         with mock.patch.object(sync, "remote_tag_exists", return_value=False):
-            self.assertFalse(sync.add_changelog_entry(self.root, self.DAY))
+            self.assertFalse(sync.add_changelog_entry(self.root))
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), self.MARKED_RELEASED)
 
     def test_an_unreleased_unmarked_entry_ships_the_bump_with_no_entry_above_it(self):
@@ -1532,12 +1517,12 @@ class BundleTest(unittest.TestCase):
             contextlib.redirect_stdout(out),
             mock.patch.object(sync, "remote_tag_exists", return_value=False) as exists,
         ):
-            self.assertFalse(sync.add_changelog_entry(self.root, self.DAY))
+            self.assertFalse(sync.add_changelog_entry(self.root))
         exists.assert_called_once_with(self.root, "v1.2.4")
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), pending)
         self.assertIn("unreleased entry [1.2.4]; no second entry added", out.getvalue())
 
-    def test_a_pin_that_already_matches_still_gets_an_entry_when_the_release_bundles_an_older_core(self):
+    def test_a_pin_that_already_matches_still_gets_the_fragment_when_the_release_bundles_an_older_core(self):
         self.pin.write_text("v1.4.0\n", encoding="utf-8")
         self.pkgmeta.write_text(self.PKGMETA.replace("v1.3.2", "v1.4.0"), encoding="utf-8")
         self.toc.write_text(self.TOC_WITH_FIELD.replace("v1.3.2", "v1.4.0"), encoding="utf-8")
@@ -1547,10 +1532,9 @@ class BundleTest(unittest.TestCase):
             mock.patch.object(sync, "released_core_tag", return_value="v1.3.2"),
             mock.patch.object(sync, "remote_tag_exists", return_value=True),
         ):
-            self.assertIsNone(sync.bump_pin(self.root, "v1.4.0", self.DAY))
-        text = self.changelog.read_text(encoding="utf-8")
-        self.assertIn("## [1.2.5] - 2026-11-11\n", text)
-        self.assertEqual(text.count(sync.SYNC_MARKER), 2)
+            self.assertIsNone(sync.bump_pin(self.root, "v1.4.0"))
+        self.assertEqual(self.changelog.read_text(encoding="utf-8"), self.MARKED_RELEASED)
+        self.assertTrue((self.root / "changes" / "forever-core-sync.md").is_file())
 
     def test_a_latest_release_that_already_bundles_the_pin_gets_no_entry(self):
         self.pin.write_text("v1.4.0\n", encoding="utf-8")
@@ -1562,7 +1546,7 @@ class BundleTest(unittest.TestCase):
             mock.patch.object(sync, "released_core_tag", return_value="v1.4.0"),
             mock.patch.object(sync, "remote_tag_exists", return_value=True),
         ):
-            self.assertIsNone(sync.bump_pin(self.root, "v1.4.0", self.DAY))
+            self.assertIsNone(sync.bump_pin(self.root, "v1.4.0"))
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), self.MARKED_RELEASED)
 
     def test_a_consumer_without_a_pkgmeta_moves_its_pin_and_gets_no_entry(self):
@@ -1589,7 +1573,7 @@ class BundleTest(unittest.TestCase):
         self.toc.write_text("## Interface: 16001\n## Title: Legacy Forever\n", encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            sync.bump_pin(self.root, "v1.4.0", self.DAY)
+            sync.bump_pin(self.root, "v1.4.0")
         self.assertEqual(self.toc.read_text(encoding="utf-8"), "## Interface: 16001\n## Title: Legacy Forever\n")
         self.assertIn("has no `## OptionalDeps:` or `## Dependencies:` line", out.getvalue())
 
@@ -1602,7 +1586,7 @@ class BundleTest(unittest.TestCase):
         toc.parent.mkdir(parents=True)
         required = "## OptionalDeps: Blizzard_ObjectiveTracker\n## Dependencies: ForeverCore\n"
         toc.write_text(required, encoding="utf-8")
-        self.assertEqual(sync.bump_pin(root, "v1.4.0", self.DAY), "v1.0.0")
+        self.assertEqual(sync.bump_pin(root, "v1.4.0"), "v1.0.0")
         self.assertEqual(pin.read_text(encoding="utf-8"), "v1.4.0\n")
         self.assertEqual(toc.read_text(encoding="utf-8"), required)
 
@@ -1617,7 +1601,7 @@ class BundleTest(unittest.TestCase):
         (root / "CHANGELOG.md").write_text(self.CHANGELOG, encoding="utf-8")
 
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(sync.bump_pin(root, "v1.4.0", self.DAY), "v1.3.2")
+            self.assertEqual(sync.bump_pin(root, "v1.4.0"), "v1.3.2")
 
         self.assertIn("v1.4.0/ForeverCore-v1.4.0-forever.zip", (addon / ".pkgmeta").read_text(encoding="utf-8"))
         self.assertIn("## X-Forever-Core: v1.4.0\n", (addon / "KilnForever.toc").read_text(encoding="utf-8"))

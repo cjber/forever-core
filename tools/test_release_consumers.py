@@ -151,8 +151,9 @@ class DecideTest(unittest.TestCase):
         failed=False,
         smoke="success",
         changes_pending=False,
+        sync_only=False,
     ):
-        return release.decide(changelog, head, tag_exists, pending, state, failed, smoke, changes_pending)
+        return release.decide(changelog, head, tag_exists, pending, state, failed, smoke, changes_pending, sync_only)
 
     def test_a_marked_entry_with_a_missing_tag_idle_release_and_green_ci_is_released(self):
         decision = self.decide()
@@ -176,6 +177,11 @@ class DecideTest(unittest.TestCase):
         decision = self.decide(changes_pending=True)
         self.assertFalse(decision.release)
         self.assertEqual(decision.reason, "change notes in changes/ sit above v1.4.3; its own release ships them")
+
+    def test_a_pin_only_fragment_waits_for_the_addons_next_player_facing_release(self):
+        decision = self.decide(changes_pending=True, sync_only=True)
+        self.assertFalse(decision.release)
+        self.assertIn("only the ForeverCore pin changed", decision.reason)
 
     def test_a_changelog_is_required(self):
         self.assertEqual(self.decide(changelog=None).reason, "main has no CHANGELOG.md")
@@ -230,6 +236,65 @@ class DecideTest(unittest.TestCase):
         decision = self.decide(smoke="success")
         self.assertTrue(decision.release)
         self.assertEqual(decision.commit, SHA)
+
+
+class FakeCurseForge:
+    """A fake Core API: files per project id, served in pages of the requested size, recording every read."""
+
+    def __init__(self, files):
+        self.files = files
+        self.reads = []
+
+    def __call__(self, url, key):
+        self.reads.append((url, key))
+        project = int(url.split("/mods/")[1].split("/")[0])
+        index = int(url.split("index=")[1].split("&")[0])
+        everything = [{"fileDate": date} for date in self.files.get(project, [])]
+        return {"data": everything[index : index + 50], "pagination": {"totalCount": len(everything)}}
+
+
+NOW = release.datetime(2026, 11, 12, 12, 0, tzinfo=release.timezone.utc)
+
+
+class CurseForgeAgeTest(unittest.TestCase):
+    def too_recent(self, files, key="secret", projects=("1796337",)):
+        fake = FakeCurseForge(files)
+        env = {"CF_API_KEY": key} if key else {}
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(release, "curseforge_projects", return_value=list(projects)),
+        ):
+            return release.too_recent("legacy-forever", SHA, NOW, fake), fake
+
+    def test_a_file_under_24_hours_old_holds_the_release(self):
+        reason, fake = self.too_recent({1796337: ["2026-11-10T09:00:00.5Z", "2026-11-12T01:00:00.5Z"]})
+        self.assertIn("under 24 hours ago", reason)
+        self.assertEqual(fake.reads[0][1], "secret")
+        self.assertTrue(fake.reads[0][0].startswith("https://api.curseforge.com/v1/mods/1796337/files"))
+
+    def test_a_file_a_day_old_or_older_lets_the_release_go(self):
+        reason, _ = self.too_recent({1796337: ["2026-11-11T12:00:00Z", "2026-11-01T00:00:00Z"]})
+        self.assertIsNone(reason)
+
+    def test_the_newest_file_on_a_later_page_counts(self):
+        old = ["2026-10-01T00:00:00Z"] * 50
+        reason, fake = self.too_recent({1796337: [*old, "2026-11-12T11:00:00Z"]})
+        self.assertIsNotNone(reason)
+        self.assertEqual(len(fake.reads), 2)
+
+    def test_any_project_with_a_recent_file_holds_the_release(self):
+        reason, _ = self.too_recent({1: ["2026-11-01T00:00:00Z"], 2: ["2026-11-12T11:00:00Z"]}, projects=("1", "2"))
+        self.assertIn("project 2", reason)
+
+    def test_a_project_with_no_file_or_an_addon_without_a_project_is_not_recent(self):
+        self.assertIsNone(self.too_recent({})[0])
+        reason, fake = self.too_recent({}, projects=())
+        self.assertIsNone(reason)
+        self.assertEqual(fake.reads, [])
+
+    def test_a_missing_key_fails_closed(self):
+        with self.assertRaises(release.SyncError):
+            self.too_recent({1796337: []}, key=None)
 
 
 class SmokeStatusTest(unittest.TestCase):
@@ -363,9 +428,12 @@ class BuildEvidenceTest(unittest.TestCase):
 
 class PlanTest(unittest.TestCase):
     def setUp(self):
-        fragments = mock.patch.object(release, "has_change_fragments", return_value=False)
+        fragments = mock.patch.object(release, "change_fragments", return_value=[])
         self.fragments = fragments.start()
         self.addCleanup(fragments.stop)
+        recent = mock.patch.object(release, "too_recent", return_value=None)
+        recent.start()
+        self.addCleanup(recent.stop)
 
     def plan_with_ci_jobs(self, jobs, run=None):
         run = run or ci_run("completed", "failure")
@@ -432,7 +500,7 @@ class PlanTest(unittest.TestCase):
                 )
 
     def test_pending_fragments_skip_a_marked_entry_before_any_workflow_read(self):
-        self.fragments.return_value = True
+        self.fragments.return_value = ["751.md"]
         with (
             mock.patch.object(release, "main_head", return_value=SHA),
             mock.patch.object(release, "read_changelog", return_value=SYNC_ENTRY),
@@ -443,6 +511,32 @@ class PlanTest(unittest.TestCase):
         runs_read.assert_not_called()
         self.assertFalse(decision.release)
         self.assertIn("changes/", decision.reason)
+
+    def test_a_consumer_whose_only_change_is_the_sync_fragment_is_skipped(self):
+        self.fragments.return_value = [release.SYNC_FRAGMENT]
+        with (
+            mock.patch.object(release, "main_head", return_value=SHA),
+            mock.patch.object(release, "read_changelog", return_value=SYNC_ENTRY),
+            mock.patch.object(release, "release_runs") as runs_read,
+        ):
+            decision = release.plan("legacy-forever")
+        runs_read.assert_not_called()
+        self.assertFalse(decision.release)
+        self.assertIn("only the ForeverCore pin changed", decision.reason)
+
+    def test_a_consumer_with_a_file_under_24_hours_old_is_skipped(self):
+        with (
+            mock.patch.object(release, "main_head", return_value=SHA),
+            mock.patch.object(release, "read_changelog", return_value=SYNC_ENTRY),
+            mock.patch.object(release, "tag_exists", return_value=False),
+            mock.patch.object(release, "release_runs", return_value=runs({"status": "completed"})),
+            mock.patch.object(release, "ci_runs", return_value=runs(ci_run("completed", "success"))),
+            mock.patch.object(release, "build_evidence", return_value="success"),
+            mock.patch.object(release, "too_recent", return_value="CurseForge project 1 has a file under 24 hours ago"),
+        ):
+            decision = release.plan("legacy-forever")
+        self.assertFalse(decision.release)
+        self.assertIn("under 24 hours", decision.reason)
 
     def test_the_changelog_is_read_at_the_head_that_is_released(self):
         with (
@@ -861,7 +955,7 @@ class ApiTest(unittest.TestCase):
     def test_missing_changes_directory_has_no_pending_fragments(self):
         missing = subprocess.CompletedProcess([], 1, "", "gh: Not Found (HTTP 404)")
         with mock.patch.object(release, "gh", return_value=missing):
-            self.assertFalse(release.has_change_fragments("legacy-forever", SHA))
+            self.assertEqual(release.change_fragments("legacy-forever", SHA), [])
 
     def test_changes_directory_counts_markdown_files_only(self):
         listing = '[{"name":"751.md","type":"file"},{"name":"README.txt","type":"file"}]'
@@ -870,14 +964,14 @@ class ApiTest(unittest.TestCase):
             "gh",
             return_value=subprocess.CompletedProcess([], 0, listing, ""),
         ):
-            self.assertTrue(release.has_change_fragments("legacy-forever", SHA))
+            self.assertEqual(release.change_fragments("legacy-forever", SHA), ["751.md"])
         listing = '[{"name":"README.txt","type":"file"}]'
         with mock.patch.object(
             release,
             "gh",
             return_value=subprocess.CompletedProcess([], 0, listing, ""),
         ):
-            self.assertFalse(release.has_change_fragments("legacy-forever", SHA))
+            self.assertEqual(release.change_fragments("legacy-forever", SHA), [])
 
     def test_a_missing_tag_is_absent_and_another_failure_is_an_error(self):
         missing = subprocess.CompletedProcess([], 1, "", "gh: Not Found (HTTP 404)")
