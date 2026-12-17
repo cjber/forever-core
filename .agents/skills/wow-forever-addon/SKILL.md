@@ -290,6 +290,12 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
     entry. Once it has been out 48 hours without a regression report, tag `vX.Y.Z` on the same commit as the full
     release. When two or more players report the same regression after a release, the next release restores the
     previous behaviour at once (a revert and a patch release); the proper fix follows separately.
+  - Addon Gazette in-game patch notes are opt-in: `## X-AddonGazette: 1` in the root TOC, then a full
+    `tools/sync_consumers.py` run wraps the release and CI package builds in core's Gazette steps
+    (`forever_tools.gazette` and the SHA-pinned `simonjacknine/addongazette` action), which `check_consumers.py`
+    holds to the switch. The build generates `GazetteProvider.lua` from the player-facing CHANGELOG.md entries (no
+    `### For addon authors`, the last 20 releases), loads it last in every shipped TOC and runs `verify-zip`;
+    CurseForge relations stay as the store page sets them. Players without Gazette see no change. Betas skip it.
 - **WFA-39** A ForeverCore release keeps every consumer release already on the stores working, including one
   pinned to an older core: players and the CurseForge app update core on its own, before the sync re-releases reach
   them. Core changes are additive. A public function, field, event, slash command or saved-variable shape a released

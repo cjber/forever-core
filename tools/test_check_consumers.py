@@ -835,6 +835,81 @@ class EmbedCheckTest(unittest.TestCase):
         self.assertIn("runs no BigWigs packager", failures[0])
 
 
+CHECK_PACKAGE = "python3 tools/check_package.py"
+
+
+class GazetteCheckTest(unittest.TestCase):
+    """The Addon Gazette steps wrap each package build exactly when the root TOC opts in."""
+
+    COMMENT = "      # Build the zip, then upload that file.\n"
+    PACKAGER = "        uses: BigWigsMods/packager@v2\n        with:\n"
+    BUILD = f"      - name: Build the release ZIP\n{PACKAGER}          args: -d\n"
+    UPLOAD = f"      - name: Upload the validated ZIP\n{PACKAGER}          args: -c -z\n"
+    CI = f"      - uses: BigWigsMods/packager@v2\n        with:\n          args: -d -z\n      - run: {CHECK_PACKAGE}\n"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.checkouts = Path(self.tmp.name)
+        self.repo = self.checkouts / "tweaks-forever"
+        self.workflows = self.repo / ".github" / "workflows"
+        self.workflows.mkdir(parents=True)
+        (self.repo / ".pkgmeta").write_text("package-as: TweaksForever\n", encoding="utf-8")
+        self.release = f"jobs:\n  release:\n    steps:\n{self.COMMENT}{self.BUILD}{self.UPLOAD}"
+        self.ci = f"jobs:\n  package:\n    steps:\n{self.CI}"
+        self.write(opted=False, release=self.release, ci=self.ci)
+
+    def write(self, opted, release, ci):
+        field = "## X-AddonGazette: 1\n" if opted else ""
+        (self.repo / "TweaksForever.toc").write_text(f"## Interface: 11508\n{field}\nMain.lua\n", encoding="utf-8")
+        (self.workflows / "release.yml").write_text(release, encoding="utf-8")
+        (self.workflows / "ci.yml").write_text(ci, encoding="utf-8")
+
+    def check(self):
+        return check_consumers.check_gazette("tweaks-forever", "main", self.checkouts)
+
+    def test_a_consumer_that_does_not_opt_in_passes_without_the_steps(self):
+        self.assertEqual(self.check(), [])
+
+    def test_an_opted_in_consumer_needs_the_steps_around_each_build(self):
+        self.write(opted=True, release=self.release, ci=self.ci)
+        failures = self.check()
+        self.assertEqual(len(failures), 2)
+        self.assertIn("must carry the Addon Gazette steps", failures[0])
+        release = check_consumers.gazette_edit(self.release, True, True)
+        ci = check_consumers.gazette_edit(self.ci, False, True)
+        self.write(opted=True, release=release, ci=ci)
+        self.assertEqual(self.check(), [])
+        before, after = check_consumers.gazette_steps("      ")
+        # The steps go above the build's own comment, the check after it, and the upload-only step is not wrapped.
+        self.assertIn(before + self.COMMENT + self.BUILD + after + self.UPLOAD, release)
+        self.assertEqual(release.count(check_consumers.GAZETTE_ACTION), 2)
+        # CI builds the ZIP that verify-zip reads.
+        self.assertIn("          args: -d\n" + after, ci)
+        # Pinned by its full commit SHA.
+        self.assertRegex(check_consumers.GAZETTE_ACTION, r"^simonjacknine/addongazette@[0-9a-f]{40} # v")
+
+    def test_the_edit_is_idempotent_and_undone_when_the_consumer_opts_out(self):
+        for text, release in ((self.release, True), (self.ci, False)):
+            with self.subTest(release=release):
+                edited = check_consumers.gazette_edit(text, release, True)
+                self.assertEqual(check_consumers.gazette_edit(edited, release, True), edited)
+                self.assertEqual(check_consumers.gazette_edit(edited, release, False), text)
+                self.assertEqual(check_consumers.gazette_edit(text, release, False), text)
+
+    def test_steps_left_after_opting_out_fail(self):
+        release = check_consumers.gazette_edit(self.release, True, True)
+        self.write(opted=False, release=release, ci=self.ci)
+        failures = self.check()
+        self.assertEqual(len(failures), 1)
+        self.assertIn("release.yml: must carry no Addon Gazette steps", failures[0])
+
+    def test_an_opted_in_workflow_without_a_build_fails(self):
+        self.write(opted=True, release="jobs:\n  release:\n    steps:\n      - run: tar -cf a.tar .\n", ci=self.ci)
+        failures = self.check()
+        self.assertIn("release.yml: opts in to Addon Gazette but runs no BigWigs package build", failures[0])
+
+
 class VersionStepCheckTest(unittest.TestCase):
     """The version step is required above a packager that builds, not above an upload-only one."""
 
