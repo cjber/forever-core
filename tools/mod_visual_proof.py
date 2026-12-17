@@ -6,6 +6,9 @@ copy) must commit a `.visual-proof.json` recorded for exactly those inputs. The 
 its sha256 and a reviewer's verdict against the look standard (`mod-look/1`, the game-mod skill's look.md), so a
 proof is fresh captures that someone judged, not only files that exist.
 
+The gallery is the tracked and untracked, unignored images under the gallery paths, so a capture that makes a new
+image proves it before it is committed; CI's clean checkout holds only committed ones.
+
 Player-visible is every tracked file except the ones in `not_visible`: repository plumbing, tests, scripts, docs
 other than the store copy, and the gallery itself (checked image by image instead). The input digest is the sha256
 of the sorted `path<TAB>blob` lines of the visible files at HEAD, so committing the proof and its images does not
@@ -87,6 +90,12 @@ def tree(root: Path, rev: str = "HEAD") -> dict[str, str]:
             meta, path = line.split("\t", 1)
             out[path] = meta.split()[2]
     return out
+
+
+def on_disk(root: Path) -> dict[str, str]:
+    """The tracked files plus untracked, unignored ones, so a capture that makes a new image can be reviewed."""
+    untracked = git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
+    return {**tree(root), **{p: "untracked" for p in untracked if p}}
 
 
 def digest(files: dict[str, str]) -> str:
@@ -172,13 +181,13 @@ def verify(root: Path) -> list[str]:
     if not capture.get("script") or not capture.get("finished_at"):
         problems.append("capture must name the script and when it finished")
     images = {i.get("path"): i for i in proof.get("images", [])}
-    shown = gallery(root, files)
+    shown = gallery(root, on_disk(root))
     if "capture" not in shown.values():
         problems.append("the gallery has no capture under docs/screenshots/")
     for p in sorted(set(shown) - set(images)):
         problems.append(f"{p}: in the gallery but not in the proof")
     for p in sorted(set(images) - set(shown)):
-        problems.append(f"{p}: in the proof but not a tracked gallery image")
+        problems.append(f"{p}: in the proof but not a gallery image in the checkout")
     for p, kind in shown.items():
         image = images.get(p)
         if image is None:
@@ -241,13 +250,14 @@ def capture(root: Path, script: str, out: Path) -> int:
         lock_path = os.environ.get("MOD_CAPTURE_LOCK")  # the machine's shared capture queue, when it has one
         if lock_path:
             print(f"capture: waiting for {lock_path}", flush=True)
+            Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
             fcntl.flock(stack.enter_context(open(lock_path, "w")), fcntl.LOCK_EX)
-        shots = [p for p, kind in gallery(root, tree(root)).items() if kind == "capture"]
+        shots = [p for p, kind in gallery(root, on_disk(root)).items() if kind == "capture"]
         before = {p: (root / p).stat().st_mtime_ns for p in shots}
         subprocess.run([str(root / script)], cwd=root, check=True)
     files = tree(root)
     images, stale = [], []
-    for p, kind in gallery(root, files).items():
+    for p, kind in gallery(root, on_disk(root)).items():
         if p in before and (root / p).stat().st_mtime_ns == before[p]:
             stale.append(p)
         images.append({"path": p, "kind": kind, "sha256": sha256(root / p)})
