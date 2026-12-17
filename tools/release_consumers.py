@@ -13,8 +13,8 @@ minutes by `.github/workflows/release-consumers.yml`, reads each consumer's `mai
   own release notes, and this release would ship them under a maintenance line;
 - the pending changes are not only the sync's own `changes/forever-core-sync.md` fragment: a release whose only
   change is the ForeverCore pin waits for the addon's next player-facing release (CurseForge Fair Play);
-- the addon's newest CurseForge file (Core API `GET /v1/mods/<id>/files`, `CF_API_KEY`) is at least 2 hours old, so releases of
-  one addon are at least 2 hours apart;
+- the addon's newest CurseForge file (Core API `GET /v1/mods/<id>/files`, `CF_API_KEY`) is at least 2 hours
+  old, so releases of one addon are at least 2 hours apart;
 - the tag `vX.Y.Z` does not exist yet;
 - no `release.yml` run is queued or in progress;
 - no `release.yml` run for `main`'s head already finished with a failure, which the cron would otherwise dispatch
