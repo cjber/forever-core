@@ -6,6 +6,9 @@ copy) must commit a `.visual-proof.json` recorded for exactly those inputs. The 
 its sha256 and a reviewer's verdict against the look standard (`mod-look/1`, the game-mod skill's look.md), so a
 proof is fresh captures that someone judged, not only files that exist.
 
+The gallery is the tracked and untracked, unignored images under the gallery paths, so a capture that makes a new
+image proves it before it is committed; CI's clean checkout holds only committed ones.
+
 Player-visible is every tracked file except the ones in `not_visible`: repository plumbing, tests, scripts, docs
 other than the store copy, and the gallery itself (checked image by image instead). The input digest is the sha256
 of the sorted `path<TAB>blob` lines of the visible files at HEAD, so committing the proof and its images does not
@@ -249,7 +252,7 @@ def capture(root: Path, script: str, out: Path) -> int:
             print(f"capture: waiting for {lock_path}", flush=True)
             Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
             fcntl.flock(stack.enter_context(open(lock_path, "w")), fcntl.LOCK_EX)
-        shots = [p for p, kind in gallery(root, tree(root)).items() if kind == "capture"]
+        shots = [p for p, kind in gallery(root, on_disk(root)).items() if kind == "capture"]
         before = {p: (root / p).stat().st_mtime_ns for p in shots}
         subprocess.run([str(root / script)], cwd=root, check=True)
     files = tree(root)

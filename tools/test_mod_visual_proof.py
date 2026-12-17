@@ -216,6 +216,12 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(repo.prove(verdicts), 0)
         self.assertEqual(repo.check(), 0)
 
+    def test_a_leftover_untracked_image_the_capture_did_not_rewrite_is_refused(self):
+        repo = Repo()
+        (repo.root / "docs/screenshots/old.png").write_bytes(png(1280, 720))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 1)
+
     def test_the_capture_lock_directory_is_created(self):
         repo = Repo()
         lock = repo.root.parent / f"{repo.root.name}-locks" / "capture.lock"
