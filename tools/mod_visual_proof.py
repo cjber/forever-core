@@ -1,0 +1,333 @@
+"""Check that a game mod's player-visible change carries a reviewed, current visual proof.
+
+The mod counterpart of the WoW addons' visual-proof gate, for the Minecraft, Terraria and Stardew Valley repositories
+in cjber/mods. A pull request that changes what a player sees (code, assets, lang or i18n, build inputs or the store
+copy) must commit a `.visual-proof.json` recorded for exactly those inputs. The proof names every gallery image with
+its sha256 and a reviewer's verdict against the look standard (`mod-look/1`, the game-mod skill's look.md), so a
+proof is fresh captures that someone judged, not only files that exist.
+
+Player-visible is every tracked file except the ones in `not_visible`: repository plumbing, tests, scripts, docs
+other than the store copy, and the gallery itself (checked image by image instead). The input digest is the sha256
+of the sorted `path<TAB>blob` lines of the visible files at HEAD, so committing the proof and its images does not
+change it, and any later visible change does.
+
+    python3 tools/mod_visual_proof.py check --base <sha>     # CI: fail a visible change without a current proof
+    python3 tools/mod_visual_proof.py check                  # verify the proof whatever changed
+    python3 tools/mod_visual_proof.py capture                # run scripts/capture.sh, note what it made
+    python3 tools/mod_visual_proof.py record --verdicts v.json  # write .visual-proof.json from the capture + review
+
+`capture` refuses uncommitted visible changes, runs the capture script (holding the flock named by
+`MOD_CAPTURE_LOCK` when set), and writes a pending record: the digest, and every gallery capture the run rewrote.
+A capture the run did not rewrite is an error, so an old image cannot ride along. `record` joins that record with
+the reviewer's verdicts, one per gallery image, and writes the proof; it then verifies it as CI would.
+
+Verdicts file:
+
+    {"reviewer": "model:claude-opus-5-5" | "person:<github login>",
+     "coverage": {"verdict": "pass", "note": "every README feature is shown"},
+     "images": {"docs/screenshots/a.png": {"checks": {"LOOK-1": "pass", ...}, "note": "what it shows"}}}
+
+There is no label or flag that waives the check. Exit status: 0 pass or not required, 1 failure, 2 usage error.
+"""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+from contextlib import ExitStack
+from datetime import datetime, timezone
+from pathlib import Path
+
+PROOF = ".visual-proof.json"
+SCHEMA = "mod-visual-proof/1"
+STANDARD = "mod-look/1"
+CAPTURE_CHECKS = [f"LOOK-{n}" for n in range(1, 9)]
+ICON_CHECKS = ["LOOK-10"]
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+GALLERY_DIRS = ("docs/screenshots/", "media/")
+STORE_COPY = {"docs/store.md", "docs/store.json", "docs/curseforge.md"}
+NOT_VISIBLE_DIRS = ("tests/", "scripts/", "licenses/", "gradle/", "src/test/", "src/gametest/", "docs/", "media/")
+NOT_VISIBLE_FILES = {"gradlew", "gradlew.bat"}
+MIN_CAPTURE_WIDTH = 1280  # LOOK-8
+ICON_SIZE = 400  # LOOK-10
+REVIEWER = re.compile(r"^(person|model):\S+$")
+ZERO_SHA = re.compile(r"^0+$")
+
+
+class ProofError(Exception):
+    pass
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+
+
+def not_visible(path: str) -> bool:
+    """True for a file no player sees: plumbing, tests, scripts, non-store docs, and the gallery itself."""
+    if path in STORE_COPY:
+        return False
+    first = path.split("/", 1)[0]
+    if first.startswith("."):
+        return True  # .github, .gitignore, .visual-proof.json, editor and tool config
+    if "/" not in path and (path.endswith(".md") or path.startswith("LICENSE") or path in NOT_VISIBLE_FILES):
+        return True  # README, CHANGELOG, AGENTS and the other root documents
+    return path.startswith(NOT_VISIBLE_DIRS)
+
+
+def tree(root: Path, rev: str = "HEAD") -> dict[str, str]:
+    """path -> blob id for every file tracked at rev."""
+    out = {}
+    for line in git(root, "ls-tree", "-r", "-z", rev).split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            out[path] = meta.split()[2]
+    return out
+
+
+def digest(files: dict[str, str]) -> str:
+    lines = "".join(f"{p}\t{files[p]}\n" for p in sorted(files) if not not_visible(p))
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
+def store_json(root: Path) -> dict:
+    path = root / "docs/store.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def icon_path(root: Path, files: dict[str, str]) -> str | None:
+    icon = store_json(root).get("icon") or "media/icon-400.png"
+    return icon if icon in files else None
+
+
+def gallery(root: Path, files: dict[str, str]) -> dict[str, str]:
+    """Every image a store or README shows: path -> 'icon' or 'capture'."""
+    paths = {p for p in files if p.startswith(GALLERY_DIRS) and p.lower().endswith(IMAGE_SUFFIXES)}
+    paths |= {g["file"] for g in store_json(root).get("gallery", []) if g.get("file") in files}
+    icon = icon_path(root, files)
+    if icon:
+        paths.add(icon)
+    return {p: "icon" if p == icon else "capture" for p in sorted(paths)}
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def png_size(path: Path) -> tuple[int, int] | None:
+    head = path.read_bytes()[:24]
+    if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">II", head[16:24])
+
+
+def has_commit(root: Path, rev: str) -> bool:
+    probe = ["git", "-C", str(root), "cat-file", "-e", f"{rev}^{{commit}}"]
+    return subprocess.run(probe, capture_output=True).returncode == 0
+
+
+def changed(root: Path, base: str) -> list[str]:
+    return [p for p in git(root, "diff", "--name-only", "-z", base, "HEAD").split("\0") if p]
+
+
+def required(root: Path, base: str) -> list[str]:
+    """The changed paths that make a proof necessary; empty when the change shows a player nothing new."""
+    shown = set(gallery(root, tree(root))) | set(gallery(root, tree(root, base)))  # base too: a deleted image counts
+    return [p for p in changed(root, base) if not not_visible(p) or p in shown or p == PROOF]
+
+
+def verify(root: Path) -> list[str]:
+    """Every reason the committed proof does not prove HEAD; empty when it does."""
+    path = root / PROOF
+    if not path.is_file():
+        return [f"{PROOF} is missing: run capture, review every image against {STANDARD}, then record"]
+    try:
+        proof = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"{PROOF} is not JSON: {exc}"]
+    files = tree(root)
+    problems = []
+    if proof.get("schema") != SCHEMA:
+        problems.append(f"schema is {proof.get('schema')!r}, expected {SCHEMA!r}")
+    if proof.get("standard") != STANDARD:
+        problems.append(f"standard is {proof.get('standard')!r}: review again against {STANDARD}")
+    if proof.get("input_digest") != digest(files):
+        stale = "player-visible files changed since the proof was recorded"
+        source = proof.get("source_commit", "")
+        if source and has_commit(root, source):
+            moved = [p for p in changed(root, source) if not not_visible(p)]
+            stale += f": {', '.join(moved[:10])}{' ...' if len(moved) > 10 else ''}"
+        problems.append(f"input_digest is stale, {stale}; capture and review again")
+    review = proof.get("review") or {}
+    if not REVIEWER.match(str(review.get("reviewer", ""))):
+        problems.append("review.reviewer must be 'person:<login>' or 'model:<model id>'")
+    coverage = review.get("coverage") or {}
+    if coverage.get("verdict") != "pass" or not str(coverage.get("note", "")).strip():
+        problems.append("review.coverage needs verdict 'pass' and a note on how the gallery covers the README (LOOK-9)")
+    capture = proof.get("capture") or {}
+    if not capture.get("script") or not capture.get("finished_at"):
+        problems.append("capture must name the script and when it finished")
+    images = {i.get("path"): i for i in proof.get("images", [])}
+    shown = gallery(root, files)
+    if "capture" not in shown.values():
+        problems.append("the gallery has no capture under docs/screenshots/")
+    for p in sorted(set(shown) - set(images)):
+        problems.append(f"{p}: in the gallery but not in the proof")
+    for p in sorted(set(images) - set(shown)):
+        problems.append(f"{p}: in the proof but not a tracked gallery image")
+    for p, kind in shown.items():
+        image = images.get(p)
+        if image is None:
+            continue
+        if image.get("sha256") != sha256(root / p):
+            problems.append(f"{p}: sha256 differs from the proof; the reviewed image is not the committed one")
+        checks = image.get("checks") or {}
+        wanted = ICON_CHECKS if kind == "icon" else CAPTURE_CHECKS
+        failed = [c for c in wanted if checks.get(c) != "pass"]
+        if failed:
+            problems.append(f"{p}: {', '.join(failed)} not passed")
+        if not str(image.get("note", "")).strip():
+            problems.append(f"{p}: the review note saying what the image shows is empty")
+        size = png_size(root / p)
+        if size is None:
+            problems.append(f"{p}: not a PNG (LOOK-8)")
+        elif kind == "icon" and size != (ICON_SIZE, ICON_SIZE):
+            problems.append(f"{p}: icon is {size[0]}x{size[1]}, expected {ICON_SIZE}x{ICON_SIZE} (LOOK-10)")
+        elif kind == "capture" and size[0] < MIN_CAPTURE_WIDTH:
+            problems.append(f"{p}: capture is {size[0]} px wide, under {MIN_CAPTURE_WIDTH} (LOOK-8)")
+    return problems
+
+
+def check(root: Path, base: str | None) -> int:
+    if base and not ZERO_SHA.match(base) and has_commit(root, base):  # a force push can leave base unknown: verify
+        why = required(root, base)
+        if not why:
+            print("visual-proof: not required, no player-visible file, gallery image or proof changed")
+            return 0
+        print(f"visual-proof: required by {', '.join(why[:10])}{' ...' if len(why) > 10 else ''}")
+    problems = verify(root)
+    for problem in problems:
+        print(f"::error::visual-proof: {problem}")
+    if not problems:
+        print(f"visual-proof: {PROOF} proves this build against {STANDARD}")
+    return 1 if problems else 0
+
+
+def pending_path(root: Path) -> Path:
+    return Path(git(root, "rev-parse", "--absolute-git-dir").strip()) / "visual-proof-pending.json"
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def capture(root: Path, script: str, out: Path) -> int:
+    entries = iter(git(root, "status", "--porcelain", "-z").split("\0"))
+    dirty = []
+    for entry in entries:
+        if entry[:1] in ("R", "C"):
+            next(entries)  # -z puts a rename's source path in the following entry
+        if entry and not not_visible(entry[3:]):
+            dirty.append(entry[3:])
+    if dirty:
+        raise ProofError(f"commit the player-visible changes first, the proof is for HEAD: {', '.join(dirty[:10])}")
+    if not (root / script).is_file():
+        raise ProofError(f"{script} is missing: every mod needs a capture script (MOD-11)")
+    with ExitStack() as stack:
+        lock_path = os.environ.get("MOD_CAPTURE_LOCK")  # the machine's shared capture queue, when it has one
+        if lock_path:
+            print(f"capture: waiting for {lock_path}", flush=True)
+            fcntl.flock(stack.enter_context(open(lock_path, "w")), fcntl.LOCK_EX)
+        shots = [p for p, kind in gallery(root, tree(root)).items() if kind == "capture"]
+        before = {p: (root / p).stat().st_mtime_ns for p in shots}
+        subprocess.run([str(root / script)], cwd=root, check=True)
+    files = tree(root)
+    images, stale = [], []
+    for p, kind in gallery(root, files).items():
+        if p in before and (root / p).stat().st_mtime_ns == before[p]:
+            stale.append(p)
+        images.append({"path": p, "kind": kind, "sha256": sha256(root / p)})
+    if stale:
+        raise ProofError(f"{script} did not rewrite {', '.join(stale)}: capture it from the script or remove it")
+    run = os.environ.get("GITHUB_RUN_ID")
+    where = (
+        f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}" if run else "local"
+    )
+    record = {
+        "input_digest": digest(files),
+        "source_commit": git(root, "rev-parse", "HEAD").strip(),
+        "capture": {"script": script, "where": where, "finished_at": now()},
+        "images": images,
+    }
+    out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    print(f"capture: {len(images)} gallery images noted in {out}; review each against {STANDARD}, then record")
+    return 0
+
+
+def record(root: Path, pending: Path, verdicts_path: Path) -> int:
+    if not pending.is_file():
+        raise ProofError(f"no capture record at {pending}: run capture first")
+    run = json.loads(pending.read_text(encoding="utf-8"))
+    verdicts = json.loads(verdicts_path.read_text(encoding="utf-8"))
+    if run["input_digest"] != digest(tree(root)):
+        raise ProofError("player-visible files changed since the capture; capture again")
+    reviewed = verdicts.get("images", {})
+    images = []
+    for image in run["images"]:
+        p = image["path"]
+        if sha256(root / p) != image["sha256"]:
+            raise ProofError(f"{p} changed since the capture; capture again")
+        if p not in reviewed:
+            raise ProofError(f"{p} has no verdict: review every gallery image")
+        images.append({**image, "checks": reviewed[p].get("checks", {}), "note": reviewed[p].get("note", "")})
+    proof = {
+        "schema": SCHEMA,
+        "standard": STANDARD,
+        "input_digest": run["input_digest"],
+        "source_commit": run["source_commit"],
+        "capture": run["capture"],
+        "review": {
+            "reviewer": verdicts.get("reviewer", ""),
+            "reviewed_at": now(),
+            "coverage": verdicts.get("coverage", {}),
+        },
+        "images": images,
+    }
+    (root / PROOF).write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+    if pending.resolve().is_relative_to(root):
+        pending.unlink()  # a downloaded CI capture record; it never belongs in a commit
+    print(f"record: wrote {PROOF}; commit it with the images")
+    return check(root, None)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--repo", type=Path, default=Path.cwd(), help="the mod repository (default: cwd)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("check", help="verify the proof; with --base, only when the change needs one")
+    c.add_argument("--base", help="the commit the change is measured from (the PR base or the previous main)")
+    cap = sub.add_parser("capture", help="run the capture script and note the gallery it made")
+    cap.add_argument("--script", default="scripts/capture.sh")
+    cap.add_argument("--out", type=Path, help="where to write the capture record (default: inside .git)")
+    rec = sub.add_parser("record", help="write the proof from the capture record and the review verdicts")
+    rec.add_argument("--verdicts", type=Path, required=True)
+    rec.add_argument("--pending", type=Path, help="a capture record from elsewhere, such as a CI capture artifact")
+    args = parser.parse_args(argv)
+    root = args.repo.resolve()
+    try:
+        if args.command == "check":
+            return check(root, args.base)
+        if args.command == "capture":
+            return capture(root, args.script, args.out or pending_path(root))
+        return record(root, args.pending or pending_path(root), args.verdicts)
+    except (ProofError, subprocess.CalledProcessError, OSError, KeyError, json.JSONDecodeError) as exc:
+        print(f"::error::visual-proof: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
