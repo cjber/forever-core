@@ -28,7 +28,7 @@ python3 tools/audit_store_core.py --cache DIR # check the latest GitHub and Curs
 python3 tools/released_consumers.py      # every consumer's latest release, unpacked under tools/.cache/released
 python3 tools/suite_load.py --released -v # this candidate ForeverCore with those released builds, under forever_sim
 python3 tools/sync_consumers.py ..        # copy this repo's development tooling into local checkouts
-python3 tools/sync_curseforge.py ..       # check CurseForge descriptions match docs/curseforge.md (daily in CI)
+python3 tools/store_drift.py ../<repo>   # where the live CurseForge and Modrinth pages differ from the store copy
 python3 tools/check_package.py            # .release/ForeverCore holds every loaded file, no development folder,
                                           # and no widget method that takes parameters passed as a script handler
 uv run --project tools --frozen --group dev ruff check tools &&
