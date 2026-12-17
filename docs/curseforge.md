@@ -2,10 +2,10 @@ ForeverCore is the shared library included with Adventure Guide, Shortest Path, 
 Commissions, Macro Assist and Field Guide. It needs no setup.
 
 - **One tracker column.** Addons with a tracker section add it to the same column, a frame of its own that sits
-  under the game's quest tracker by default. Right-click a section's header and pick Tracker position to put it left
+  under the game's quest tracker by default, and it follows the quest tracker when you move it in Edit Mode. Right-click a section's header and pick Tracker position to put it left
   of the quest tracker instead. Drag any section's header to put it anywhere; Lock the tracker in the same menu keeps
   it there. It never changes the game's quest tracker.
-- **A bug report window.** Typing an addon's slash command followed by `report` opens a report window you can copy with the version, the client
+- **A bug report window.** Type an addon's slash command followed by `report` to open a window with text you can copy: the version, the client
   build, the character, the place, recent errors, a performance table and a log.
 - **Debug capture.** `/forever debug on` starts the game's own logs, saved in its Logs folder, so you can attach them
   to a report. `/forever debug off` puts your settings back. If another addon already uses `/forever`, type
