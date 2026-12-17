@@ -8,6 +8,7 @@ from store_drift import (
     Copy,
     Image,
     StoreError,
+    bare_paths,
     check_modrinth,
     gallery_drift,
     html_text,
@@ -72,6 +73,27 @@ class TextTest(unittest.TestCase):
         )
 
 
+class BarePathTest(unittest.TestCase):
+    def test_paths_shown_as_text_are_named(self):
+        self.assertEqual(
+            bare_paths("1. `docs/screenshots/a.png`: A.\n- media/b.png | B\ndocs/screenshots/a.png"),
+            ["docs/screenshots/a.png", "media/b.png", "docs/screenshots/a.png"],
+        )
+
+    def test_image_and_link_urls_are_not_text(self):
+        markdown = (
+            f"![A]({RAW}docs/screenshots/a.png)\n\n[shot](docs/screenshots/a.png) and "
+            f'<img src="{RAW}media/b.png"> and <a href="media/b.png">b</a>\n'
+            f"<{RAW}media/c.png> and {RAW}media/d.png\n"
+        )
+        self.assertEqual(bare_paths(markdown), [])
+
+    def test_the_alt_text_and_caption_still_count(self):
+        self.assertEqual(
+            bare_paths(f"![See docs/screenshots/a.png]({RAW}docs/screenshots/a.png)"), ["docs/screenshots/a.png"]
+        )
+
+
 class LoadTest(unittest.TestCase):
     def test_wow_addon_reads_the_toc_and_curseforge_md(self):
         root = repo(
@@ -129,6 +151,19 @@ class LoadTest(unittest.TestCase):
         )
         copy = load(root, "cjber/x")
         self.assertEqual((copy.curseforge_text, copy.modrinth_text), ("CF only.\n", "Both.\n"))
+
+    def test_a_description_showing_repository_paths_is_an_error(self):
+        meta = {"name": "M", "summary": "S", "curseforge_project_id": 7}
+        for name in ("docs/store.md", "docs/curseforge.md"):
+            root = repo(
+                {
+                    "docs/store.json": json.dumps(meta),
+                    "docs/store.md": "Body.\n",
+                    name: "## Gallery\n\n1. `docs/screenshots/a.png`: A shot.\n",
+                }
+            )
+            with self.assertRaisesRegex(StoreError, f"{name} shows repository paths as text.*docs/screenshots/a.png"):
+                load(root, "cjber/x")
 
     def test_a_repository_variable_that_disagrees_is_an_error(self):
         root = repo(
