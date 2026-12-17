@@ -1202,7 +1202,8 @@ end
 -- own journal and leaves the sections below it to lay out, instead of breaking the whole column.
 --
 -- A section with `trackerMaxHeight == "remaining"` gets what the capped sections above and below it leave, so that
--- long section is the one that scrolls. It is laid out after the others so their real heights are known first.
+-- long section is the one that scrolls. It is laid out after the others so their real heights are known first. When
+-- room is short, earlier sections keep their floors and later ones hide first.
 local function LayoutPass(width, available)
 	local restIndex
 	for index, module in ipairs(modules) do
@@ -1226,6 +1227,17 @@ local function LayoutPass(width, available)
 		for index, module in ipairs(modules) do
 			if minimums[index] > 0 then
 				minimums[index] = usable <= available and UsableHeight(module) or headers[index]
+			end
+		end
+	end
+	-- Reserve floors in section order: once a floor no longer fits after the earlier ones, it and every section after it
+	-- reserve nothing, so an earlier section never gives up room to a later one that is dropped anyway.
+	local reserved = 0
+	for index = 1, #modules do
+		if minimums[index] > 0 then
+			reserved = reserved + minimums[index] + GAP
+			if reserved > available then
+				minimums[index] = 0
 			end
 		end
 	end
