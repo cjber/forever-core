@@ -10,7 +10,7 @@ renders them instead: the same atlases, textures, fonts, item icons and colours 
 with the numbers from Blizzard's own XML/Lua, and the addon's own drawing reproduced from its source. A
 render is evidence only for the state and rendering paths it actually reproduces. Compare native frames
 against client captures before using them in README/store galleries; label model composites and AI concepts as previews, not in-game captures.
-A render may stand in for any gallery image, the lead and world scenes included, captioned as a preview (WFA-23).
+A render may stand in for any store or README image, the lead and world scenes included, labelled as a preview (WFA-23).
 
 Never launch, focus or send input to the game client to do this.
 
@@ -50,9 +50,9 @@ legacy setup; this suite contract does not migrate them.
    contract. Check source icons at native resolution for baked bevels before adding any frame.
 2. **Pick the scenes** from what the README says the addon does: one image per headline feature, showing the
    addon's own UI in the context a player sees it (a bag, a tooltip, a menu, a map, a tracker). Plain dark
-   backdrop from `scene()`. A lead image may sit on `painting()` instead: a loading-screen painting from the
+   backdrop from `scene()`. A lead, or a scene the addon draws over the world (a map, a tracker), may sit on `painting()` instead: a loading-screen painting from the
    game's own files, cropped inside its frame and logo and dimmed, with the layers pasted onto it (`scene()` always uses
-   `backdrop()`). Never composite characters or a 3D world.
+   `backdrop()`), so the world stays behind it. Never composite characters or a 3D world.
 3. **Read the addon's source** for exactly what it draws: textures, sizes, anchors, colours, text, order of
    menu entries. The mock reproduces the code, not the feature description.
 4. **Read Blizzard's source** for the frames around it (XML sizes/anchors, NineSliceLayouts, font objects).

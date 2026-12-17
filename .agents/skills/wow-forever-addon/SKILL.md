@@ -156,8 +156,8 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   where the change is subtle. The lead (first on the store page and in the README; a GIF's first frame) has one focal
   point that fills the frame and reads at 300 px wide: the main effect in use, with believable data and nothing cut
   off. A window leads only when the window is the addon. Something drawn over the game world keeps the world behind it.
-  Any store or README image, the lead included, may be a generated preview, world scenes too, captioned as one and
-  named by the images line ([store-page.md](store-page.md)); client captures are for live behaviour proofs (WFA-16).
+  Any store or README image, the lead and world scenes included, may be a generated preview: the store page's images
+  line and caption prefixes say so ([store-page.md](store-page.md)), and a README caption calls it a preview. Client captures are required only for release visual proofs (WFA-16).
   Pick the lead from at least two candidates. Copy leads with what the addon does and how to use
   it; it does not need a slogan about its appearance. See [voice.md](voice.md).
 - **WFA-24** Store copy, README and posts use short, factual sentences and British spelling.

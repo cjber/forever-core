@@ -84,6 +84,18 @@ class StorePageTest(unittest.TestCase):
         lead_last = f"Demo Forever shows things.\n\n{line}\n\n![Shot 0]({RAW}/docs/screenshots/s0.png)"
         self.assertTrue(any("open its caption with" in p for p in self.check(lead_last)))
 
+    def test_any_mix_labels_every_caption(self):
+        line = (
+            "Each caption says whether its image is a capture from the game client"
+            " or a generated preview of the Demo UI."
+        )
+        mixed = page(caption=line)
+        labelled = mixed.replace("Caption 0.", "Generated preview: a.").replace("Caption 1.", "Generated preview: b.")
+        self.assertEqual(self.check(labelled.replace("Caption 2.", "Captured in game: c.")), [])
+        problems = self.check(labelled)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("s2.png's caption with 'Captured in game: ' or 'Generated preview: '", problems[0])
+
     def test_image_count_bounds(self):
         self.assertTrue(any("2 screenshots" in p for p in self.check(page(shots=2))))
         self.assertTrue(any("7 screenshots" in p for p in self.check(page(shots=7))))

@@ -72,7 +72,8 @@ Built with AI assistance.
 - **Fixed lines.** The sponsor sentence, the images line, the report line, the translation line (required when the addon ships
   a locale other than enUS), the source line, the AI line and the button row (Discord, GitHub Sponsors, Ko-fi, in that order, directly under the
   sponsor sentence, each image present in the repo), each exactly as above with only the placeholders filled.
-- **Images line.** Any image may be a generated preview (WFA-23). One of four lines, whichever is true of the page:
+- **Images line.** Any image, the lead included, may be a generated preview (WFA-23); the line describes the mix.
+  One of five lines, whichever is true of the page:
   - Every image is rendered: `These images are generated previews of the <short name> UI.`
   - Every image is a client capture: `These images are captures from the game client.`
   - The lead is a capture and the rest are rendered: `The first image is an in-game capture. The <name>, <name> and
@@ -80,6 +81,8 @@ Built with AI assistance.
     caption opens with `Captured in game: `.
   - The lead is rendered and the rest are client captures: `The first image is a generated preview of the <short
     name> UI. The others are captures from the game client.` The lead's caption opens with `Generated preview: `.
+  - Any other mix: `Each caption says whether its image is a capture from the game client or a generated preview of
+    the <short name> UI.` Every caption opens with `Captured in game: ` or `Generated preview: `.
 - **Credits.** The sentence between `<!-- forever-credits:start -->` and `<!-- forever-credits:end -->` is generated
   by `tools/forever_tools/credits.py` from `THIRD_PARTY.md`'s `## Players` table (WFA-31); a page without the markers
   is left alone.
