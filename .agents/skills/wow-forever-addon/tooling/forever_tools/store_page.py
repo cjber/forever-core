@@ -163,7 +163,8 @@ def check(root: Path) -> list[str]:
         after = blocks[i + 1] if i + 1 < len(blocks) else ""
         if not after or after.startswith(("#", "!", "[!", "<!--")) or CAPTION_LINE.fullmatch(after):
             problems.append(f"{FILE}: {url} has no caption below it (WFA-25)")
-    previews = CAPTION_LINE.fullmatch(blocks[images_line])["previews"] if images_line is not None else None
+    line = CAPTION_LINE.fullmatch(blocks[images_line]) if images_line is not None else None
+    previews = line["previews"] if line else None
     if previews and shots:
         if not blocks[shots[0][0] + 1].startswith(CAPTURED):
             problems.append(f"{FILE}: the images line calls the lead a capture; open its caption with {CAPTURED!r}")
