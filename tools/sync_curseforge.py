@@ -74,6 +74,8 @@ def normalise(url: str) -> str:
 def words(text: str) -> list[str]:
     """The words a reader sees, lower case: markdown comments, images, link targets and markup characters go."""
     text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+    # An ordered list's numbers are markup: the stored page draws the list as <ol>, whose numbers are not text.
+    text = re.sub(r"^[ \t]*\d+[.)][ \t]", " ", text, flags=re.M)
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"[#*_`|>\-]+", " ", unescape(text))

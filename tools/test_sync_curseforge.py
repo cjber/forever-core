@@ -45,6 +45,11 @@ class SyncCurseforgeTest(unittest.TestCase):
             compare(self.MARKDOWN, self.stored(self.HTML)), (True, "stored description matches word for word")
         )
 
+    def test_ordered_list_numbers_are_markup_not_words(self):
+        markdown = "## Usage\n\n1. Install it.\n2. Pay 1 gold.\n"
+        html = "<h2>Usage</h2><ol><li>Install it.</li><li>Pay 1 gold.</li></ol>"
+        self.assertEqual(compare(markdown, self.stored(html)), (True, "stored description matches word for word"))
+
     def test_description_stored_twice_fails_although_its_links_match(self):
         ok, detail = compare(self.MARKDOWN, self.stored("<p>Old text.</p>" + self.HTML))
         self.assertFalse(ok)
