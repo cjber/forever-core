@@ -89,6 +89,12 @@ def tree(root: Path, rev: str = "HEAD") -> dict[str, str]:
     return out
 
 
+def on_disk(root: Path) -> dict[str, str]:
+    """The tracked files plus untracked, unignored ones, so a capture that makes a new image can be reviewed."""
+    untracked = git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
+    return {**tree(root), **{p: "untracked" for p in untracked if p}}
+
+
 def digest(files: dict[str, str]) -> str:
     lines = "".join(f"{p}\t{files[p]}\n" for p in sorted(files) if not not_visible(p))
     return hashlib.sha256(lines.encode()).hexdigest()
@@ -172,13 +178,13 @@ def verify(root: Path) -> list[str]:
     if not capture.get("script") or not capture.get("finished_at"):
         problems.append("capture must name the script and when it finished")
     images = {i.get("path"): i for i in proof.get("images", [])}
-    shown = gallery(root, files)
+    shown = gallery(root, on_disk(root))
     if "capture" not in shown.values():
         problems.append("the gallery has no capture under docs/screenshots/")
     for p in sorted(set(shown) - set(images)):
         problems.append(f"{p}: in the gallery but not in the proof")
     for p in sorted(set(images) - set(shown)):
-        problems.append(f"{p}: in the proof but not a tracked gallery image")
+        problems.append(f"{p}: in the proof but not a gallery image in the checkout")
     for p, kind in shown.items():
         image = images.get(p)
         if image is None:
@@ -241,13 +247,14 @@ def capture(root: Path, script: str, out: Path) -> int:
         lock_path = os.environ.get("MOD_CAPTURE_LOCK")  # the machine's shared capture queue, when it has one
         if lock_path:
             print(f"capture: waiting for {lock_path}", flush=True)
+            Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
             fcntl.flock(stack.enter_context(open(lock_path, "w")), fcntl.LOCK_EX)
         shots = [p for p, kind in gallery(root, tree(root)).items() if kind == "capture"]
         before = {p: (root / p).stat().st_mtime_ns for p in shots}
         subprocess.run([str(root / script)], cwd=root, check=True)
     files = tree(root)
     images, stale = [], []
-    for p, kind in gallery(root, files).items():
+    for p, kind in gallery(root, on_disk(root)).items():
         if p in before and (root / p).stat().st_mtime_ns == before[p]:
             stale.append(p)
         images.append({"path": p, "kind": kind, "sha256": sha256(root / p)})

@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import mod_visual_proof as mvp
 
@@ -205,6 +206,22 @@ class CaptureTest(unittest.TestCase):
         repo.commit("extra")
         repo.git("mv", "scripts/extra.sh", "src/main/extra.sh")
         self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 1)
+
+    def test_a_new_image_the_capture_makes_is_proved(self):
+        repo = Repo()
+        repo.write("scripts/capture.sh", CAPTURE + "cp docs/screenshots/a.png docs/screenshots/b.png\n")
+        repo.commit("second shot")
+        verdicts = json.loads(json.dumps(VERDICTS))
+        verdicts["images"]["docs/screenshots/b.png"] = verdicts["images"]["docs/screenshots/a.png"]
+        self.assertEqual(repo.prove(verdicts), 0)
+        self.assertEqual(repo.check(), 0)
+
+    def test_the_capture_lock_directory_is_created(self):
+        repo = Repo()
+        lock = repo.root.parent / f"{repo.root.name}-locks" / "capture.lock"
+        with mock.patch.dict(os.environ, {"MOD_CAPTURE_LOCK": str(lock)}):
+            self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 0)
+        self.assertTrue(lock.exists())
 
     def test_uncommitted_visible_changes_are_refused(self):
         repo = Repo()
