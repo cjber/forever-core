@@ -172,6 +172,20 @@ class CheckTest(unittest.TestCase):
         self.assertTrue(any("854 px wide" in p for p in problems), problems)
         self.assertTrue(any("256x256" in p for p in problems), problems)
 
+    def test_deleting_a_gallery_image_needs_a_proof(self):
+        repo = Repo()
+        repo.prove()
+        repo.base = repo.git("rev-parse", "HEAD").strip()
+        repo.git("rm", "-q", "media/icon-400.png")
+        repo.commit("drop icon")
+        self.assertEqual(repo.check(), 1)
+
+    def test_an_unknown_base_still_verifies(self):
+        repo = Repo()
+        repo.prove()
+        repo.base = "0123456789abcdef0123456789abcdef01234567"
+        self.assertEqual(repo.check(), 0)
+
     def test_reviewer_must_be_named(self):
         repo = Repo()
         verdicts = {**VERDICTS, "reviewer": "someone"}
@@ -183,6 +197,13 @@ class CaptureTest(unittest.TestCase):
         repo = Repo()
         repo.write("scripts/capture.sh", "#!/bin/sh\ntrue\n")
         repo.commit("lazy capture")
+        self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 1)
+
+    def test_a_staged_rename_into_visible_code_is_refused(self):
+        repo = Repo()
+        repo.write("scripts/extra.sh", "true\n")
+        repo.commit("extra")
+        repo.git("mv", "scripts/extra.sh", "src/main/extra.sh")
         self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 1)
 
     def test_uncommitted_visible_changes_are_refused(self):

@@ -39,7 +39,6 @@ import re
 import struct
 import subprocess
 import sys
-import time
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -137,8 +136,7 @@ def changed(root: Path, base: str) -> list[str]:
 
 def required(root: Path, base: str) -> list[str]:
     """The changed paths that make a proof necessary; empty when the change shows a player nothing new."""
-    files = tree(root)
-    shown = gallery(root, files)
+    shown = set(gallery(root, tree(root))) | set(gallery(root, tree(root, base)))  # base too: a deleted image counts
     return [p for p in changed(root, base) if not not_visible(p) or p in shown or p == PROOF]
 
 
@@ -205,7 +203,7 @@ def verify(root: Path) -> list[str]:
 
 
 def check(root: Path, base: str | None) -> int:
-    if base and not ZERO_SHA.match(base):
+    if base and not ZERO_SHA.match(base) and has_commit(root, base):  # a force push can leave base unknown: verify
         why = required(root, base)
         if not why:
             print("visual-proof: not required, no player-visible file, gallery image or proof changed")
@@ -228,7 +226,13 @@ def now() -> str:
 
 
 def capture(root: Path, script: str, out: Path) -> int:
-    dirty = [line[3:] for line in git(root, "status", "--porcelain").splitlines() if not not_visible(line[3:])]
+    entries = iter(git(root, "status", "--porcelain", "-z").split("\0"))
+    dirty = []
+    for entry in entries:
+        if entry[:1] in ("R", "C"):
+            next(entries)  # -z puts a rename's source path in the following entry
+        if entry and not not_visible(entry[3:]):
+            dirty.append(entry[3:])
     if dirty:
         raise ProofError(f"commit the player-visible changes first, the proof is for HEAD: {', '.join(dirty[:10])}")
     if not (root / script).is_file():
@@ -238,12 +242,13 @@ def capture(root: Path, script: str, out: Path) -> int:
         if lock_path:
             print(f"capture: waiting for {lock_path}", flush=True)
             fcntl.flock(stack.enter_context(open(lock_path, "w")), fcntl.LOCK_EX)
-        started = time.time()
+        shots = [p for p, kind in gallery(root, tree(root)).items() if kind == "capture"]
+        before = {p: (root / p).stat().st_mtime_ns for p in shots}
         subprocess.run([str(root / script)], cwd=root, check=True)
     files = tree(root)
     images, stale = [], []
     for p, kind in gallery(root, files).items():
-        if kind == "capture" and (root / p).stat().st_mtime < started:
+        if p in before and (root / p).stat().st_mtime_ns == before[p]:
             stale.append(p)
         images.append({"path": p, "kind": kind, "sha256": sha256(root / p)})
     if stale:
