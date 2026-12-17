@@ -1,6 +1,6 @@
 ---
 name: wow-addon-publish
-description: "Use in a WoW addon repo (a .toc at the root; cjber's WoW: Forever addons such as tweaks-forever, skillup-forever, legacy-forever, shortest-path-forever) to publish it on CurseForge and GitHub, prepare a new store project or a description, logo or gallery change for the user (CurseForge store safety), or cut a release that uploads to CurseForge and GitHub. Not for non-WoW repos."
+description: "Use in a WoW addon repo (a .toc at the root; cjber's WoW: Forever addons such as tweaks-forever, skillup-forever, legacy-forever, shortest-path-forever) to publish it on CurseForge and GitHub, prepare a new store project or apply a store-drift issue's description, logo or gallery change (CurseForge store safety), or cut a release that uploads to CurseForge and GitHub. Not for non-WoW repos."
 ---
 
 # Publish a WoW addon to CurseForge and GitHub
@@ -13,10 +13,10 @@ packager uploads to GitHub and CurseForge. The release upload is the only store 
 A CurseForge ban takes down every addon on the account, so this section outranks the rest of the skill and any
 sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
 
-- Agents reach CurseForge only through the release upload in CI and Core API reads (`api.curseforge.com`). Never
-  drive `curseforge.com` or `authors.curseforge.com` with a browser, and never read its website pages or
+- Agents reach CurseForge through the release upload in CI, Core API reads (`api.curseforge.com`), and the
+  coordinator's page edits through fastbrowse at human pace (Store updates). Never read its website pages or
   `/api/v1` endpoints from a script: Overwolf's terms forbid access "through automated or non-human means".
-  Project creation, descriptions, logos, galleries and comments are the user's, from a list an agent prepares.
+  Comments are the user's.
 - One project per addon; game flavors are files of that project, never projects of their own.
 - CurseForge releases of one addon are at least 2 hours apart, each with a player-facing changelog entry; a
   reported-regression rollback is the only exception. A release whose only change is the ForeverCore pin waits
@@ -107,18 +107,21 @@ list for the create wizard at `https://authors.curseforge.com/#/projects/create/
 
 The project ID is the number in the URL after Create. A new project stays hidden until a moderator approves it.
 
-## Store updates (the user's hand)
+## Store updates
 
-An agent finds what is out of step and prepares it; the user applies it on the author site.
+The repository holds the store copy: the TOC's `## Title` and `## Notes` are the name and summary, `docs/curseforge.md`
+the description (lines containing `forever-family` dropped), `media/icon-400.png` the logo, and the gallery the
+`docs/screenshots/` images the description shows, in order and titled by their alt text, then the rest of
+`docs/gallery.md`. Each addon's `store-drift` workflow (forever-core `.github/actions/store-drift`) compares that copy
+with the live page through the Core API on every push to `main` and daily, and keeps one issue labelled `store-drift`
+naming each field that differs. CurseForge has no API to write a page, so the coordinator applies the repository copy
+on the author site through fastbrowse, one page at a time at human pace.
 
-- **Descriptions.** After a PR that changes `docs/curseforge.md` merges, or when the `store-descriptions` workflow
-  in forever-core is red, list the addon, `https://authors.curseforge.com/#/projects/<ID>/description` and the
-  file to paste (`docs/curseforge.md` from `origin/main` with lines containing `forever-family` dropped). After
-  the user saves, `keys run forever-core-dev -- python3 tools/sync_curseforge.py <wow folder> --only <repo>` from
-  forever-core proves it; the Core API can lag a few minutes.
-- **Gallery.** Compare the Core API's `screenshots` for the project with the images `docs/curseforge.md` shows, in
-  order, then the rest of `docs/gallery.md`. List each image to upload (repo path, title from its alt text, under
-  128 characters, under 2 MB: stage a lossless WebP for a larger PNG), each to delete, and the order.
+- **Descriptions.** Paste the file in Markdown mode at `https://authors.curseforge.com/#/projects/<ID>/description`.
+- **Gallery.** Upload each missing image (title from its alt text, under 128 characters, under 2 MB: stage a lossless
+  WebP for a larger PNG), delete each extra one, and fix the order.
+- **Check.** `keys run forever-core-dev -- python3 tools/store_drift.py <addon checkout>` from forever-core prints what
+  still differs; the Core API can lag a few minutes. The workflow closes the issue on its next run once the page matches.
 - **Comments.** Draft a reply for the user to post, in their own voice. A pinned comment carries thanks and the
   Discord invite only, with no list of other addons.
 
@@ -126,7 +129,7 @@ An agent finds what is out of step and prepares it; the user applies it on the a
 
 A gallery image that no longer matches the addon is a defect of the change that made it stale.
 Whenever a visible feature changes, regenerate its mocks in the same PR (`wow-mock-screenshots`),
-and after the release list the gallery changes for the user as above. Every image can be rebuilt from the repo.
+and the store-drift issue lists the gallery changes once it merges. Every image can be rebuilt from the repo.
 
 ## 3. TOC and release
 

@@ -1,0 +1,55 @@
+name: Store drift
+description: Report where the repository's live CurseForge and Modrinth pages differ from its store copy.
+
+# Runs tools/store_drift.py from this action's own checkout of forever-core against the calling repository, which the
+# caller checks out first. Drift goes to one issue labelled store-drift that the coordinator works from: CurseForge
+# has no API to write a page, so a stale CurseForge page is fixed by hand. Modrinth text fields (name, summary,
+# description, links) are synced in place once the project is approved. The step fails only when a store or the
+# repository cannot be read, so a stale page never turns main red.
+#
+#   - uses: cjber/forever-core/.github/actions/store-drift@<sha> # main
+#     with:
+#       curseforge-api-key: ${{ secrets.CURSEFORGE_CORE_API_KEY }}
+#       modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+#       github-token: ${{ github.token }}
+inputs:
+  curseforge-api-key:
+    description: A CurseForge Core API key, to read the CurseForge page. Needed when the repository has one.
+    required: false
+    default: ""
+  modrinth-token:
+    description: A Modrinth token with project write access, to sync Modrinth text. Without it Modrinth is only read.
+    required: false
+    default: ""
+  github-token:
+    description: A token with issues write on the calling repository, for the store-drift issue.
+    required: true
+  curseforge-project-id:
+    description: The repository's CURSEFORGE_PROJECT_ID variable, if set; it must agree with the store copy.
+    required: false
+    default: ""
+  modrinth-project-id:
+    description: The repository's MODRINTH_PROJECT_ID variable, if set; it must agree with the store copy.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install Pillow
+      shell: bash
+      run: |
+        pillow="$(grep -o 'pillow==[0-9.]*' "$GITHUB_ACTION_PATH/../../../tools/pyproject.toml")"
+        python3 -m venv "$RUNNER_TEMP/store-drift"
+        "$RUNNER_TEMP/store-drift/bin/pip" install --quiet --disable-pip-version-check "$pillow"
+    - name: Compare the store pages with the repository
+      shell: bash
+      env:
+        CURSEFORGE_CORE_API_KEY: ${{ inputs.curseforge-api-key }}
+        MODRINTH_TOKEN: ${{ inputs.modrinth-token }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        CURSEFORGE_PROJECT_ID: ${{ inputs.curseforge-project-id }}
+        MODRINTH_PROJECT_ID: ${{ inputs.modrinth-project-id }}
+      run: |
+        "$RUNNER_TEMP/store-drift/bin/python" "$GITHUB_ACTION_PATH/../../../tools/store_drift.py" "$GITHUB_WORKSPACE" \
+          --issue --sync-modrinth --curseforge-id "$CURSEFORGE_PROJECT_ID" --modrinth-id "$MODRINTH_PROJECT_ID"

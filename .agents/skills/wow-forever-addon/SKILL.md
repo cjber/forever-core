@@ -149,7 +149,8 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
 - **WFA-11** `docs/curseforge.md` is the store description and follows [store-page.md](store-page.md): the pitch,
   three to six captioned screenshots, Features, Usage, then the sponsor sentence with the Discord, Sponsors and Ko-fi
   button row at the foot (CurseForge puts donation links at the bottom), the source and AI lines; under 1,000 words; no Install or Development sections. `forever_tools.store_page` fails CI on a page
-  that leaves a part out. It is pasted into CurseForge by hand after it changes. The WFA-32 block and
+  that leaves a part out. With the TOC's `## Title` and `## Notes` as name and summary, it is the copy the `store-drift` workflow compares with the
+  live page (wow-addon-publish, "Store updates"). The WFA-32 block and
   the WFA-31 generated credits block are not counted here either.
 - **WFA-23** The addon fits the game's own UI. Show this in the lead image, against the stock UI
   where the change is subtle. Copy leads with what the addon does and how to use it; it does not
