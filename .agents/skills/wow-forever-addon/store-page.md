@@ -72,7 +72,7 @@ Built with AI assistance.
 - **Fixed lines.** The sponsor sentence, the images line, the report line, the translation line (required when the addon ships
   a locale other than enUS), the source line, the AI line and the button row (Discord, GitHub Sponsors, Ko-fi, in that order, directly under the
   sponsor sentence, each image present in the repo), each exactly as above with only the placeholders filled.
-- **Images line.** One of four, whichever is true of the page:
+- **Images line.** Any image may be a generated preview (WFA-23). One of four lines, whichever is true of the page:
   - Every image is rendered: `These images are generated previews of the <short name> UI.`
   - Every image is a client capture: `These images are captures from the game client.`
   - The lead is a capture and the rest are rendered: `The first image is an in-game capture. The <name>, <name> and

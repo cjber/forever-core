@@ -155,8 +155,10 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
 - **WFA-23** The addon fits the game's own UI. Show this in the lead image, against the stock UI
   where the change is subtle. The lead (first on the store page and in the README; a GIF's first frame) has one focal
   point that fills the frame and reads at 300 px wide: the main effect in use, with believable data and nothing cut
-  off. A window leads only when the window is the addon. Anything drawn over the game world is a client capture with
-  the world behind it. Pick the lead from at least two candidates. Copy leads with what the addon does and how to use
+  off. A window leads only when the window is the addon. Something drawn over the game world keeps the world behind it.
+  Any store or README image, the lead included, may be a generated preview, world scenes too, captioned as one and
+  named by the images line ([store-page.md](store-page.md)); client captures are for live behaviour proofs (WFA-16).
+  Pick the lead from at least two candidates. Copy leads with what the addon does and how to use
   it; it does not need a slogan about its appearance. See [voice.md](voice.md).
 - **WFA-24** Store copy, README and posts use short, factual sentences and British spelling.
   No invented teams, credits, personal experiences or origin stories. Remove preambles and

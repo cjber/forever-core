@@ -10,6 +10,7 @@ renders them instead: the same atlases, textures, fonts, item icons and colours 
 with the numbers from Blizzard's own XML/Lua, and the addon's own drawing reproduced from its source. A
 render is evidence only for the state and rendering paths it actually reproduces. Compare native frames
 against client captures before using them in README/store galleries; label model composites and AI concepts as previews, not in-game captures.
+A render may stand in for any gallery image, the lead and world scenes included, captioned as a preview (WFA-23).
 
 Never launch, focus or send input to the game client to do this.
 
