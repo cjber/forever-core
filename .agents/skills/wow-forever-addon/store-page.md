@@ -12,10 +12,6 @@ game's UI.>
 
 <Optional: one paragraph naming the addons it reads data from or works with, required or optional.>
 
-Free, with nothing locked behind it. If it saves you time, you can [sponsor me on GitHub](https://github.com/sponsors/cjber), which takes no fees, or [buy me a coffee on Ko-fi](https://ko-fi.com/cjber). For help and each day's release notes, [join me on Discord](https://discord.gg/FpHugGxRJY).
-
-[![Join me on Discord](https://raw.githubusercontent.com/cjber/<repo>/main/docs/discord-button.png)](https://discord.gg/FpHugGxRJY) [![Sponsor me on GitHub](https://raw.githubusercontent.com/cjber/<repo>/main/docs/github-sponsors-button.png)](https://github.com/sponsors/cjber) [![Support me on Ko-fi](https://raw.githubusercontent.com/cjber/<repo>/main/docs/kofi-button.png)](https://ko-fi.com/cjber)
-
 ![<alt text>](https://raw.githubusercontent.com/cjber/<repo>/main/docs/screenshots/<lead>.<gif|png>)
 
 <Caption: what to look at in the lead image, in plain words, not its alt text.>
@@ -55,6 +51,10 @@ For a bug report, paste `/<command> report`.
 <The credits sentence, written by tools/forever_tools/credits.py (WFA-31).>
 <!-- forever-credits:end -->
 
+Free, with nothing locked behind it. If it saves you time, you can [sponsor me on GitHub](https://github.com/sponsors/cjber), which takes no fees, or [buy me a coffee on Ko-fi](https://ko-fi.com/cjber). For help and each day's release notes, [join me on Discord](https://discord.gg/FpHugGxRJY).
+
+[![Join me on Discord](https://raw.githubusercontent.com/cjber/<repo>/main/docs/discord-button.png)](https://discord.gg/FpHugGxRJY) [![Sponsor me on GitHub](https://raw.githubusercontent.com/cjber/<repo>/main/docs/github-sponsors-button.png)](https://github.com/sponsors/cjber) [![Support me on Ko-fi](https://raw.githubusercontent.com/cjber/<repo>/main/docs/kofi-button.png)](https://ko-fi.com/cjber)
+
 Source code and issues: [github.com/cjber/<repo>](https://github.com/cjber/<repo>). Licence: GPL-3.0-or-later.
 
 Built with AI assistance.
@@ -62,8 +62,9 @@ Built with AI assistance.
 
 ## What the check enforces
 
-- **Order.** Pitch, sponsor line, the button row, images, `## Features`, at most one optional `##` section,
-  `## Usage`, the family block, the credits block, source line, AI line. No other `##` headings: Install, Development
+- **Order.** Pitch, images, `## Features`, at most one optional `##` section,
+  `## Usage`, the family block, the credits block, then the sponsor sentence, the button row, the source line and the
+  AI line, which close the page: CurseForge's moderation policy puts donation links at the bottom. No other `##` headings: Install, Development
   and Credits live in the README.
 - **Images.** Three to six, the first above `## Features`, every one under `docs/screenshots/` at a `main` raw URL,
   every file present in the repo, each followed by its caption (WFA-25). The lead image shows the main feature
