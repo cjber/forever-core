@@ -266,14 +266,14 @@ class CurseForgeAgeTest(unittest.TestCase):
         ):
             return release.too_recent("legacy-forever", SHA, NOW, fake), fake
 
-    def test_a_file_under_24_hours_old_holds_the_release(self):
-        reason, fake = self.too_recent({1796337: ["2026-11-10T09:00:00.5Z", "2026-11-12T01:00:00.5Z"]})
-        self.assertIn("under 24 hours ago", reason)
+    def test_a_file_under_2_hours_old_holds_the_release(self):
+        reason, fake = self.too_recent({1796337: ["2026-11-10T09:00:00.5Z", "2026-11-12T10:30:00.5Z"]})
+        self.assertIn("under 2 hours ago", reason)
         self.assertEqual(fake.reads[0][1], "secret")
         self.assertTrue(fake.reads[0][0].startswith("https://api.curseforge.com/v1/mods/1796337/files"))
 
-    def test_a_file_a_day_old_or_older_lets_the_release_go(self):
-        reason, _ = self.too_recent({1796337: ["2026-11-11T12:00:00Z", "2026-11-01T00:00:00Z"]})
+    def test_a_file_2_hours_old_or_older_lets_the_release_go(self):
+        reason, _ = self.too_recent({1796337: ["2026-11-12T10:00:00Z", "2026-11-01T00:00:00Z"]})
         self.assertIsNone(reason)
 
     def test_the_newest_file_on_a_later_page_counts(self):
@@ -532,11 +532,11 @@ class PlanTest(unittest.TestCase):
             mock.patch.object(release, "release_runs", return_value=runs({"status": "completed"})),
             mock.patch.object(release, "ci_runs", return_value=runs(ci_run("completed", "success"))),
             mock.patch.object(release, "build_evidence", return_value="success"),
-            mock.patch.object(release, "too_recent", return_value="CurseForge project 1 has a file under 24 hours ago"),
+            mock.patch.object(release, "too_recent", return_value="CurseForge project 1 has a file under 2 hours ago"),
         ):
             decision = release.plan("legacy-forever")
         self.assertFalse(decision.release)
-        self.assertIn("under 24 hours", decision.reason)
+        self.assertIn("under 2 hours", decision.reason)
 
     def test_the_changelog_is_read_at_the_head_that_is_released(self):
         with (
