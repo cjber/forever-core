@@ -1,13 +1,27 @@
 ---
 name: wow-addon-publish
-description: "Use in a WoW addon repo (a .toc at the root; cjber's WoW: Forever addons such as tweaks-forever, skillup-forever, legacy-forever, shortest-path-forever) to publish it on CurseForge and GitHub, create the store project, set its description/logo/gallery (CurseForge), or cut a release that uploads to CurseForge and GitHub. Not for non-WoW repos."
+description: "Use in a WoW addon repo (a .toc at the root; cjber's WoW: Forever addons such as tweaks-forever, skillup-forever, legacy-forever, shortest-path-forever) to publish it on CurseForge and GitHub, prepare a new store project or a description, logo or gallery change for the user (CurseForge store safety), or cut a release that uploads to CurseForge and GitHub. Not for non-WoW repos."
 ---
 
 # Publish a WoW addon to CurseForge and GitHub
 
 The pipeline is: a CurseForge project → its ID in the TOC → a signed `v*` tag → the BigWigs
-packager uploads to GitHub and CurseForge. Project creation is the only manual part; do it once,
-in the user's already-logged-in Chrome, through its web form.
+packager uploads to GitHub and CurseForge. The release upload is the only store write an agent makes.
+
+## Store safety
+
+A CurseForge ban takes down every addon on the account, so this section outranks the rest of the skill and any
+sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
+
+- Agents reach CurseForge only through the release upload in CI and Core API reads (`api.curseforge.com`). Never
+  drive `curseforge.com` or `authors.curseforge.com` with a browser, and never read its website pages or
+  `/api/v1` endpoints from a script: Overwolf's terms forbid access "through automated or non-human means".
+  Project creation, descriptions, logos, galleries and comments are the user's, from a list an agent prepares.
+- One project per addon; game flavors are files of that project, never projects of their own.
+- At most one CurseForge release per addon per 24 hours, each with a player-facing changelog entry; a
+  reported-regression rollback is the only exception. A release whose only change is the ForeverCore pin waits
+  for the addon's next player-facing release.
+- Donation and portfolio links sit at the bottom of the description; comments never point at other projects.
 
 Never enter passwords, API keys or tokens into a page, never log in for the user, never print a secret.
 If a token is missing, ask the user to run, in their own terminal (not `!`: it has no TTY, so gh's hidden
@@ -80,129 +94,39 @@ by hand; a release published without the new core
 leaves that addon's zip with an old copy. The `CONSUMER_SYNC_TOKEN` secret needs Actions write on the consumers, because
 dispatching their release is a workflow run.
 
-## 2. CurseForge project (authors.curseforge.com)
+## 2. CurseForge project (the user creates it)
 
-Use the create wizard at `https://authors.curseforge.com/#/projects/create/choose-game`. Its internal
-`/_api/...` endpoints exist, but the form is the reliable path; don't reverse-engineer the JS bundle
-(tool output gets blocked as cookie/query data).
+A new addon must be a distinct product, not a variant or split of a published one (Store safety). Hand the user one
+list for the create wizard at `https://authors.curseforge.com/#/projects/create/choose-game`:
 
-Steps and what trips agents up:
+1. World of Warcraft, category Addons.
+2. Name and summary from the TOC and `docs/curseforge.md` (no game, class or version name), categories, and the
+   400×400 logo `media/icon-400.png`. Donation Method: Ko-fi, username `cjber`.
+3. Description: the path of `docs/curseforge.md`, pasted in Markdown mode.
+4. Licence GPLv3; "Allow distribution to 3rd party".
 
-1. **Choose Game** → World of Warcraft, category Addons.
-2. **General**: name, summary, categories, logo. **The logo is a user step; Claude cannot upload it.**
-   The create form's upload is broken (POSTs `/_api/projects/null/upload-avatar` → 400 "Id must be a
-   string"), and the project General page's "Upload image" button opens a native OS file picker with no
-   DOM file input behind it, so `file_upload` has nothing to target (don't click it: the stray picker
-   blocks the tab). Ask the user to click "Upload image" and pick the repo's 400×400 PNG
-   (`media/icon-400.png` in cjber's addons), either here or later at `#/projects/<ID>/general`.
-   On the same page set **Donation Method** to Ko-fi with the username `cjber`, then Save. No upload or
-   release sets it, so a project created without it shows no donation button.
-3. **Description**: set the textarea with `form_input` to `docs/curseforge.md`, then **type** a little
-   text at the end (click the textarea, `ctrl+End`, type a newline). `form_input` alone does not update
-   React state, so the step validates as empty. The description ends with the support buttons; add no
-   author footer.
-4. **License**: the dropdowns are custom comboboxes whose list often does not show in screenshots. Open
-   with a click, then `find` the option by its text (e.g. "GNU General Public License version 3 (GPLv3)")
-   and click the returned ref. Close an open list by clicking empty page space before the next field.
-   Distribution: "Allow distribution to 3rd party" (the addon is also on GitHub).
-5. **Create** (the user's request to publish is the authorization). You land on
-   `#/projects/<ID>/files`; the number in the URL is the **project ID**.
-6. **Media** (`#/projects/<ID>/media`): upload with the in-page steps under Store updates, one image
-   per run.
+The project ID is the number in the URL after Create. A new project stays hidden until a moderator approves it.
 
-A new project stays hidden until a moderator approves it; uploaded files appear after approval.
+## Store updates (the user's hand)
 
-## Store updates
+An agent finds what is out of step and prepares it; the user applies it on the author site.
 
-Run the browser work with fastbrowse first (text edits use the SDK route below): the extension in the user's logged-in Chrome when they are at the
-desk, `fastbrowse --cloud --cloud-profile <ID>` signed in to CurseForge from an agent shell. Fall back to
-Claude in Chrome only when fastbrowse fails, and file that failure on agent-labs-dev/fastbrowse. Work in
-batches of about three images, so a slow page does not outlast the tool call. Confirm every change after a reload or on the public page.
-
-**Editing through the extension.** Edit descriptions and comments with the fastbrowse Python SDK, which works in a
-background tab of its own group and takes no focus. An agent run (`fastbrowse --authorize`) is refused the description
-edit (agent-labs-dev/fastbrowse#1717). The SDK route needs Chrome open with the extension connected and CurseForge signed in, and a
-fastbrowse build that includes agent-labs-dev/fastbrowse#1714: without it `observe()` fails on the comments page and a
-description fill reports failure although the text is there.
-
-```python
-# record: full path of the connected browser's JSON file in /run/user/<uid>/fastbrowse-hosts/ (a killed host can leave one)
-async with connect_cdp(cdp_url=f"fastbrowse-extension:{record}#CurseForge", attach=False) as page:
-    await page.navigate(url)
-    seen = await page.observe()  # seen.title, seen.viewport_text, seen.controls; repeat until the page is ready
-    box, = [c for c in seen.controls if c.role == "textbox"]  # controls also have id, label, value and context
-    await page.act(Action(operation=Operation.FILL, target_id=box.id, text=text), seen)  # then observe again
-```
-
-`connect_cdp` comes from `fastbrowse`, `Action` from `fastbrowse.page` and `Operation` from `fastbrowse.models`.
-
-**Descriptions.** CurseForge has no API to write one, so paste `docs/curseforge.md` in the browser
-after a PR that changes it merges, and whenever the `store-descriptions` workflow in forever-core is red:
-
-1. Navigate to `https://authors.curseforge.com/#/projects/<ID>/description` and observe until the only `textbox` has
-   a value **and** the page title starts with the addon's name: hash navigation keeps the previous project's editor
-   for a moment, and writing then overwrites the wrong project. Check that the mode combobox reads `Markdown`.
-2. Take `docs/curseforge.md` from `origin/main` and drop lines containing `forever-family`.
-3. `FILL` the textbox, observe again and compare its value with the text. The editor draws each line as a paragraph,
-   so compare without blank lines. The fill does not mark the form changed, so Save stays disabled
-   (agent-labs-dev/fastbrowse#1735): `PRESS` `End`, `Space`, `Backspace` on the textbox, observe and compare again.
-4. Check Save is enabled, `CLICK` it and wait for "Changes saved successfully". A click can do nothing
-   (agent-labs-dev/fastbrowse#1723): when Save is still enabled a few seconds later, `PRESS` `Enter` on it.
-5. About 90 s later run `python3 tools/sync_curseforge.py <wow folder> --only <repo>` from forever-core with
-   `CURSEFORGE_CORE_API_KEY` (pass `dev/CURSEFORGE_CORE_API_KEY`). The toast also shows for edits CurseForge did
-   not store, so only this read-back proves the save. The API can lag by several minutes: repeat the read before
-   saving again.
-
-**Pinned comment.** Each published addon has one pinned author comment on its CurseForge comments page, written
-with normal capitalisation: thanks, the Discord invite, then "<Name> works alongside my other free Forever addons:"
-naming every other published addon, and `https://www.curseforge.com/members/cjber/projects`. Edit one
-through its More Options menu (Edit, then Pin if it lost its pin), and open that menu only on the comment whose
-context is `Pinned by Author`.
-
-CurseForge shows URLs in new and edited comments as plain text. Pins posted before 24 November 2026 still have clickable
-links and lose them when edited, and posting a fresh comment does not bring links back. So never delete a pin to
-replace it, and when the published set changes, ask the user before editing a pin that still has links. Read pins back from `https://www.curseforge.com/api/v1/mods/<ID>/comments?page=<N>&pageSize=20` (`page` from
-0; `isPinned`, and `renderedHtml` for links).
-
-**CurseForge gallery.** Upload from the current `origin/main` render. Take the title from
-`docs/curseforge.md` first, then `docs/gallery.md`. The media title limit is 128 characters.
-
-1. CurseForge rejects uploads of 2 MB or more. For oversized still PNGs, stage lossless WebP
-   copies under 2,000,000 bytes. Check dimensions and decoded RGBA pixels against the source
-   before uploading. Keep the tracked PNG and its links; keep animated GIFs animated.
-2. In the browser, open "Add media", arm the Playwright `filechooser` event, then click "Upload or
-   Drag Image" and call `setFiles` on the chooser with the staged absolute path. The input is
-   created on click. This avoids a native picker. The ChatGPT Chrome extension needs "Allow
-   access to file URLs" to attach a local file.
-3. A new card lands last with a filename for its title. Save its image URL and use it to
-   identify the card, including when the old card has the same caption. If an upload times
-   out, read the author gallery before retrying.
-4. Click the new image to open its editor. Set Title, click Apply, check the saved caption
-   on that card, then close with Cancel if the editor stays open. Check Description and
-   Feature Media for unintended changes. Read the cards back after a reload; the Core API
-   can lag behind the author page.
-
-To reorder, open "Reorder gallery" after a full page load: in-app navigation can leave the
-previous project's list in the dialog. Use the sortable card's keyboard controls: press Space
-to pick it up, wait until it is active, send arrow keys separately, then press Space to drop it.
-Measure the current grid width; Up and Down move by a row and Left and Right move within a
-row. Re-read the image URLs in order after each drop, click Done, then check after a reload
-and on `curseforge.com/wow/addons/<slug>/gallery`. The public page can lag behind the author page.
-
-To remove a stale image, identify the old card by image URL and verify its replacement
-first. Hover the exact card to reveal its trash button and selection checkbox. For a batch,
-check the selected image URLs and count against the images to remove before confirming.
-Wait for those cards to disappear before leaving the page. Reload and read back before
-retrying a deletion, as the first reload can still show stale cards.
+- **Descriptions.** After a PR that changes `docs/curseforge.md` merges, or when the `store-descriptions` workflow
+  in forever-core is red, list the addon, `https://authors.curseforge.com/#/projects/<ID>/description` and the
+  file to paste (`docs/curseforge.md` from `origin/main` with lines containing `forever-family` dropped). After
+  the user saves, `keys run forever-core-dev -- python3 tools/sync_curseforge.py <wow folder> --only <repo>` from
+  forever-core proves it; the Core API can lag a few minutes.
+- **Gallery.** Compare the Core API's `screenshots` for the project with the images `docs/curseforge.md` shows, in
+  order, then the rest of `docs/gallery.md`. List each image to upload (repo path, title from its alt text, under
+  128 characters, under 2 MB: stage a lossless WebP for a larger PNG), each to delete, and the order.
+- **Comments.** Draft a reply for the user to post, in their own voice. A pinned comment carries thanks and the
+  Discord invite only, with no list of other addons.
 
 ## Keep galleries in sync
 
 A gallery image that no longer matches the addon is a defect of the change that made it stale.
 Whenever a visible feature changes, regenerate its mocks in the same PR (`wow-mock-screenshots`),
-and after the release upload the new images to CurseForge. Delete duplicates, older renders of an
-image the repo now renders differently, and images neither `docs/curseforge.md` nor `docs/gallery.md`
-shows: every image can be rebuilt from the repo. Order each gallery as `docs/curseforge.md` shows its
-images, then the rest of `docs/gallery.md`.
+and after the release list the gallery changes for the user as above. Every image can be rebuilt from the repo.
 
 ## 3. TOC and release
 
@@ -257,7 +181,6 @@ then silently skips that site while the run stays green.
 
 ## Things only the user can do
 
-Uploading the CurseForge logo, setting the API-token secrets, and anything needing a login. Say
-exactly which, with the command or page to use. Deleting a released store file is permanent: list
-each one per store and delete it only after the user approves. Stale gallery images are different:
-the user has given standing permission, so delete them yourself as "Keep galleries in sync" describes.
+Everything on the CurseForge website: creating a project, the logo, descriptions, galleries, comments, and
+deleting a released file. Setting the API-token secrets too. Say exactly which, with the page and the repo file to
+use.
