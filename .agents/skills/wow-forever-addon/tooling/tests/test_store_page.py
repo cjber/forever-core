@@ -74,6 +74,16 @@ class StorePageTest(unittest.TestCase):
         lead_only = text.replace(line.format("dungeon map, chat, nameplate and tooltip"), line.split(" The {}")[0])
         self.assertTrue(any("images line" in p for p in self.check(lead_only)))
 
+    def test_preview_lead_before_captures_needs_its_caption(self):
+        line = "The first image is a generated preview of the Demo UI. The others are captures from the game client."
+        mixed = page(caption=line)
+        self.assertEqual(self.check(mixed.replace("Caption 0.", "Generated preview: your target is outlined.")), [])
+        self.assertTrue(any("open its caption with 'Generated preview: '" in p for p in self.check(mixed)))
+        first_only = page(caption=line.split(" The others")[0])
+        self.assertTrue(any("images line" in p for p in self.check(first_only)))
+        lead_last = f"Demo Forever shows things.\n\n{line}\n\n![Shot 0]({RAW}/docs/screenshots/s0.png)"
+        self.assertTrue(any("open its caption with" in p for p in self.check(lead_last)))
+
     def test_image_count_bounds(self):
         self.assertTrue(any("2 screenshots" in p for p in self.check(page(shots=2))))
         self.assertTrue(any("7 screenshots" in p for p in self.check(page(shots=7))))
