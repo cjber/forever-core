@@ -125,6 +125,25 @@ class CheckTest(unittest.TestCase):
         repo.commit("copy")
         self.assertEqual(repo.check(), 1)
 
+    def test_a_store_id_change_needs_no_proof_and_keeps_the_proof_current(self):
+        repo = Repo()
+        repo.write("docs/store.json", json.dumps({"name": "Mod", "curseforge_project_id": 1}))
+        repo.commit("store")
+        repo.prove()
+        repo.base = repo.git("rev-parse", "HEAD").strip()
+        repo.write("docs/store.json", json.dumps({"name": "Mod", "modrinth_project_id": "C7tVRZ2Z"}, indent=2))
+        repo.commit("ids")
+        self.assertEqual(mvp.required(repo.root, repo.base), [])
+        self.assertEqual(mvp.verify(repo.root), [])
+
+    def test_a_store_field_change_beside_an_id_needs_a_proof(self):
+        repo = Repo()
+        repo.write("docs/store.json", json.dumps({"name": "Mod", "summary": "Old."}))
+        repo.base = repo.commit("store")
+        repo.write("docs/store.json", json.dumps({"name": "Mod", "summary": "New.", "modrinth_project_id": "x"}))
+        repo.commit("summary and id")
+        self.assertEqual(mvp.required(repo.root, repo.base), ["docs/store.json"])
+
     def test_a_captured_and_reviewed_change_passes(self):
         repo = Repo()
         repo.write("src/main/Mod.java", "class Mod { int x; }\n")

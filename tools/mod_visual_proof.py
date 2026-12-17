@@ -12,7 +12,8 @@ image proves it before it is committed; CI's clean checkout holds only committed
 Player-visible is every tracked file except the ones in `not_visible`: repository plumbing, tests, scripts, docs
 other than the store copy, and the gallery itself (checked image by image instead). The input digest is the sha256
 of the sorted `path<TAB>blob` lines of the visible files at HEAD, so committing the proof and its images does not
-change it, and any later visible change does.
+change it, and any later visible change does. `docs/store.json` counts by its content without the store project ids,
+so adding an id needs no proof.
 
     python3 tools/mod_visual_proof.py check --base <sha>     # CI: fail a visible change without a current proof
     python3 tools/mod_visual_proof.py check                  # verify the proof whatever changed
@@ -53,7 +54,9 @@ CAPTURE_CHECKS = [f"LOOK-{n}" for n in range(1, 9)]
 ICON_CHECKS = ["LOOK-10"]
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 GALLERY_DIRS = ("docs/screenshots/", "media/")
-STORE_COPY = {"docs/store.md", "docs/store.json", "docs/curseforge.md"}
+STORE_JSON = "docs/store.json"
+STORE_COPY = {"docs/store.md", STORE_JSON, "docs/curseforge.md"}
+STORE_IDS = {"curseforge_project_id", "modrinth_project_id"}  # release plumbing; every other field counts as visible
 NOT_VISIBLE_DIRS = ("tests/", "scripts/", "licenses/", "gradle/", "src/test/", "src/gametest/", "docs/", "media/")
 NOT_VISIBLE_FILES = {"gradlew", "gradlew.bat"}
 MIN_CAPTURE_WIDTH = 1280  # LOOK-8
@@ -82,13 +85,27 @@ def not_visible(path: str) -> bool:
     return path.startswith(NOT_VISIBLE_DIRS)
 
 
+def store_content_id(root: Path, blob: str) -> str:
+    """An id for docs/store.json that ignores the project ids, which no player sees."""
+    try:
+        store = json.loads(git(root, "cat-file", "blob", blob))
+    except json.JSONDecodeError:
+        return blob
+    if not isinstance(store, dict):
+        return blob
+    shown = {k: v for k, v in store.items() if k not in STORE_IDS}
+    return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
+
+
 def tree(root: Path, rev: str = "HEAD") -> dict[str, str]:
-    """path -> blob id for every file tracked at rev."""
+    """path -> content id for every file tracked at rev: its blob, or for docs/store.json what a player sees of it."""
     out = {}
     for line in git(root, "ls-tree", "-r", "-z", rev).split("\0"):
         if line:
             meta, path = line.split("\t", 1)
             out[path] = meta.split()[2]
+    if STORE_JSON in out:
+        out[STORE_JSON] = store_content_id(root, out[STORE_JSON])
     return out
 
 
@@ -104,7 +121,7 @@ def digest(files: dict[str, str]) -> str:
 
 
 def store_json(root: Path) -> dict:
-    path = root / "docs/store.json"
+    path = root / STORE_JSON
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
@@ -140,7 +157,8 @@ def has_commit(root: Path, rev: str) -> bool:
 
 
 def changed(root: Path, base: str) -> list[str]:
-    return [p for p in git(root, "diff", "--name-only", "-z", base, "HEAD").split("\0") if p]
+    old, new = tree(root, base), tree(root)
+    return sorted(p for p in old.keys() | new.keys() if old.get(p) != new.get(p))
 
 
 def required(root: Path, base: str) -> list[str]:
