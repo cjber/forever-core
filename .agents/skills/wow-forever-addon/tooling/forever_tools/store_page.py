@@ -168,13 +168,14 @@ def check(root: Path) -> list[str]:
             problems.append(f"{FILE}: {url} has no caption below it (WFA-25)")
     line = CAPTION_LINE.fullmatch(blocks[images_line]) if images_line is not None else None
     previews = line["previews"] if line else None
+    lead_caption = blocks[shots[0][0] + 1] if shots and shots[0][0] + 1 < len(blocks) else ""
     if previews and shots:
-        if not blocks[shots[0][0] + 1].startswith(CAPTURED):
+        if not lead_caption.startswith(CAPTURED):
             problems.append(f"{FILE}: the images line calls the lead a capture; open its caption with {CAPTURED!r}")
         named = len(re.split(r", | and ", previews))
         if named != len(shots) - 1:
             problems.append(f"{FILE}: the images line names {named} generated previews; the page has {len(shots) - 1}")
-    if line and line["preview_lead"] and shots and not blocks[shots[0][0] + 1].startswith(PREVIEW):
+    if line and line["preview_lead"] and shots and not lead_caption.startswith(PREVIEW):
         problems.append(f"{FILE}: the images line calls the lead a preview; open its caption with {PREVIEW!r}")
     if shots and features is not None and shots[-1][0] > features:
         problems.append(f"{FILE}: every screenshot goes above `## Features`")
