@@ -13,8 +13,8 @@ minutes by `.github/workflows/release-consumers.yml`, reads each consumer's `mai
   own release notes, and this release would ship them under a maintenance line;
 - the pending changes are not only the sync's own `changes/forever-core-sync.md` fragment: a release whose only
   change is the ForeverCore pin waits for the addon's next player-facing release (CurseForge Fair Play);
-- the addon's newest CurseForge file (Core API `GET /v1/mods/<id>/files`, `CF_API_KEY`) is at least 24 hours old, so no
-  addon gets more than one upload a day;
+- the addon's newest CurseForge file (Core API `GET /v1/mods/<id>/files`, `CF_API_KEY`) is at least 2 hours old, so releases of
+  one addon are at least 2 hours apart;
 - the tag `vX.Y.Z` does not exist yet;
 - no `release.yml` run is queued or in progress;
 - no `release.yml` run for `main`'s head already finished with a failure, which the cron would otherwise dispatch
@@ -91,8 +91,8 @@ SMOKE_CONTEXT = "headless-smoke"
 # that addon rolls core back under the others (cjber/forever-core#448).
 EMBED_FLEET = fleet.EMBED_FLEET
 CF_FILES = "https://api.curseforge.com/v1/mods/{project}/files?index={index}&pageSize=50"
-# At most one CurseForge release per addon in this window (the cjber/mods `## Store safety` rule).
-CF_MIN_AGE = timedelta(hours=24)
+# CurseForge releases of one addon are at least this far apart (the cjber/mods `## Store safety` rule).
+CF_MIN_AGE = timedelta(hours=2)
 PROJECT_ID = re.compile(r"^##\s*X-Curse-Project-ID\s*:\s*(\d+)\s*$", re.MULTILINE)
 HEADING = re.compile(r"^## \[(?P<version>\d+\.\d+\.\d+)\][^\r\n]*$", re.MULTILINE)
 # The waiting reasons for a release that already started, shared by the plan and the re-read before its dispatch.
@@ -336,9 +336,9 @@ def newest_file_date(project: str, key: str, get=curseforge_get) -> datetime | N
 
 
 def too_recent(repo: str, ref: str, now: datetime | None = None, get=curseforge_get) -> str | None:
-    """Why the consumer's release waits for a CurseForge file under 24 hours old, or None when it may go.
+    """Why the consumer's release waits for a CurseForge file under 2 hours old, or None when it may go.
 
-    A missing `CF_API_KEY` is a SyncError, never a pass, so the 24 hour rule fails closed.
+    A missing `CF_API_KEY` is a SyncError, never a pass, so the 2 hour rule fails closed.
     """
     projects = curseforge_projects(repo, ref)
     if not projects:
@@ -350,7 +350,7 @@ def too_recent(repo: str, ref: str, now: datetime | None = None, get=curseforge_
     for project in projects:
         uploaded = newest_file_date(project, key, get)
         if uploaded is not None and now - uploaded < CF_MIN_AGE:
-            return f"CurseForge project {project} has a file from {uploaded:%Y-%m-%d %H:%M} UTC, under 24 hours ago"
+            return f"CurseForge project {project} has a file from {uploaded:%Y-%m-%d %H:%M} UTC, under 2 hours ago"
     return None
 
 

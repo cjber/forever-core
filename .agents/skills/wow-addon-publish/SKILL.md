@@ -18,7 +18,7 @@ sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
   `/api/v1` endpoints from a script: Overwolf's terms forbid access "through automated or non-human means".
   Project creation, descriptions, logos, galleries and comments are the user's, from a list an agent prepares.
 - One project per addon; game flavors are files of that project, never projects of their own.
-- At most one CurseForge release per addon per 24 hours, each with a player-facing changelog entry; a
+- CurseForge releases of one addon are at least 2 hours apart, each with a player-facing changelog entry; a
   reported-regression rollback is the only exception. A release whose only change is the ForeverCore pin waits
   for the addon's next player-facing release.
 - Donation and portfolio links sit at the bottom of the description; comments never point at other projects.
@@ -85,8 +85,8 @@ Every core release re-releases every addon, because each carries its own copy. W
 highest embedded copy runs. An installed older standalone (1.15.0 and earlier) is adopted for the session instead,
 and the player sees a notice once per standalone version to update or disable it. Core's sync PR moves `tools/forever-core.txt` and the TOC field and adds `changes/forever-core-sync.md` under
 `### Changed`, never a dated pin-only release entry, so the core ships in the addon's own next player-facing release (CurseForge
-Fair Play: at most one release per addon per 24 hours, none for a pin-only change). `tools/release_consumers.py` skips a
-consumer whose only pending change is that fragment, and one whose newest CurseForge file is under 24 hours old. It then dispatches the addon's own
+Fair Play: releases of one addon at least 2 hours apart, none for a pin-only change). `tools/release_consumers.py` skips a
+consumer whose only pending change is that fragment, and one whose newest CurseForge file is under 2 hours old. It then dispatches the addon's own
 `release.yml` once full CI on main is green, skipping it while the tag exists, a release is queued or running,
 or pending fragments remain in `changes/`. A consumer whose `CHANGELOG.md` still has notes under
 `## [Unreleased]` also defers the release; the shared bullet joins those notes. Do not delete or edit a marked entry

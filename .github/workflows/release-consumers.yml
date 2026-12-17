@@ -31,6 +31,6 @@ jobs:
           # script prints a notice and the job stays green; a token without access to a consumer reports it as failed
           # rather than skipping it silently.
           GH_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
-          # Core API key: a release waits while the addon's newest CurseForge file is under 24 hours old.
+          # Core API key: a release waits while the addon's newest CurseForge file is under 2 hours old.
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
         run: python3 tools/release_consumers.py
