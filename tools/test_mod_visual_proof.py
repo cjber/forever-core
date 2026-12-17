@@ -255,6 +255,13 @@ class CaptureTest(unittest.TestCase):
             self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 0)
         self.assertTrue(lock.exists())
 
+    def test_the_capture_script_runs_muted(self):
+        repo = Repo()
+        repo.write("scripts/capture.sh", CAPTURE + 'echo "$SDL_AUDIODRIVER $ALSOFT_DRIVERS" > "$0.audio"\n')
+        repo.commit("capture notes its audio drivers")
+        self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 0)
+        self.assertEqual((repo.root / "scripts/capture.sh.audio").read_text(), "dummy null\n")
+
     def test_uncommitted_visible_changes_are_refused(self):
         repo = Repo()
         repo.write("src/main/Mod.java", "class Mod { int z; }\n")
