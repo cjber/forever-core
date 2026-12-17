@@ -337,6 +337,31 @@ class PublishedOnceTest(unittest.TestCase):
             release_check.main([])
         self.assertIn("v1.14.10 is already on CurseForge project 1705762", refused.exception.code)
 
+    def test_a_tag_below_one_is_refused(self):
+        for tag in ("v0.9.0", "v0.1.20", "v0.2.0-beta.1"):
+            self.assertIn("below 1.0.0", release_check.below_one(tag))
+        for tag in ("v1.0.0", "v1.0.0-beta.1", "v10.0.0", "v1.23.4"):
+            self.assertIsNone(release_check.below_one(tag))
+
+    def test_main_refuses_a_tag_below_one(self):
+        answers = [
+            json.dumps([{"workflow_runs": [run()]}]),
+            json.dumps([[{"context": "headless-smoke", "state": "success"}]]),
+        ]
+        environ = {
+            "GITHUB_REPOSITORY": "cjber/a",
+            "GITHUB_SHA": COMMIT,
+            "GITHUB_REF": "refs/tags/v0.9.1",
+            "GITHUB_REF_NAME": "v0.9.1",
+        }
+        with (
+            patch.dict("os.environ", environ, clear=True),
+            patch.object(release_check.subprocess, "check_output", side_effect=answers),
+            self.assertRaises(SystemExit) as refused,
+        ):
+            release_check.main([])
+        self.assertIn("v0.9.1 is below 1.0.0", refused.exception.code)
+
     def test_main_refuses_a_run_that_names_no_version(self):
         answers = [
             json.dumps([{"workflow_runs": [run()]}]),
