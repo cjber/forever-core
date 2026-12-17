@@ -1,15 +1,15 @@
 ForeverCore is the shared library included with Adventure Guide, Shortest Path, SkillUp, Tweaks, Legacy,
 Commissions, Macro Assist and Field Guide. It needs no setup.
 
-- **One tracker column.** Addons with a tracker section add it to the same column, a frame of its own that sits to
-  the left of the game's quest tracker, top edges level, and follows it when you move that tracker in Edit Mode. Drag
-  any section's header to put it anywhere; Lock in the header's right-click menu keeps it there. Scale it once, and
-  every addon follows. It never changes the game's quest tracker.
-- **A bug report window.** Each addon's report command opens a ready-to-copy report with the version, the client
+- **One tracker column.** Addons with a tracker section add it to the same column, a frame of its own that sits
+  under the game's quest tracker by default. Right-click a section's header and pick Tracker position to put it left
+  of the quest tracker instead. Drag any section's header to put it anywhere; Lock the tracker in the same menu keeps
+  it there. It never changes the game's quest tracker.
+- **A bug report window.** Typing an addon's slash command followed by `report` opens a report window you can copy with the version, the client
   build, the character, the place, recent errors, a performance table and a log.
-- **Debug capture.** `/forever debug on` turns on the client's own chat, combat and taint logs for a report and
-  `/forever debug off` puts the client's settings back, so a player can attach what the report needs without a
-  developer's addon.
+- **Debug capture.** `/forever debug on` starts the game's own logs, saved in its Logs folder, so you can attach them
+  to a report. `/forever debug off` puts your settings back. If another addon already uses `/forever`, type
+  `/fcore debug on` instead.
 - **Shared tabs, settings and logs.** Addons share the world map quest log tabs, settings layout, error journal and debug log.
 
 <!-- forever-credits:start -->
