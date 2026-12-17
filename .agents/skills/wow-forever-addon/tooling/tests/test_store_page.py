@@ -9,7 +9,7 @@ RAW = f"https://raw.githubusercontent.com/cjber/{REPO}/main"
 
 
 def page(shots=3, features=3, extra_heading=False, caption="These images are generated previews of the Demo UI."):
-    parts = ["Demo Forever shows things in the stock UI.", store_page.SPONSOR, store_page.buttons(REPO)]
+    parts = ["Demo Forever shows things in the stock UI."]
     for n in range(shots):
         parts += [f"![Shot {n}]({RAW}/docs/screenshots/s{n}.png)", f"Caption {n}."]
     parts += [caption, "## Features"]
@@ -23,6 +23,8 @@ def page(shots=3, features=3, extra_heading=False, caption="These images are gen
         "Translated into German (corrections welcome through the "
         f"[translation form](https://github.com/cjber/{REPO}/issues/new?template=translation.yml)).",
         family.BLOCK,
+        store_page.SPONSOR,
+        store_page.buttons(REPO),
         store_page.source_line(REPO),
         store_page.AI_LINE,
     ]
@@ -80,14 +82,12 @@ class StorePageTest(unittest.TestCase):
         text = page().replace("## Usage", "## Help").replace(store_page.buttons(REPO), "")
         problems = self.check(text)
         self.assertTrue(any("`## Usage` missing" in p for p in problems))
-        self.assertTrue(any("button row must follow" in p for p in problems))
-
-    def test_buttons_at_the_end_fail(self):
-        row = store_page.buttons(REPO)
-        text = page().replace(row + "\n\n", "").rstrip("\n") + "\n\n" + row + "\n"
-        problems = self.check(text)
-        self.assertTrue(any("button row must follow" in p for p in problems))
         self.assertTrue(any("must end with" in p for p in problems))
+
+    def test_donation_links_at_the_top_fail(self):
+        foot = f"{store_page.SPONSOR}\n\n{store_page.buttons(REPO)}\n\n"
+        text = page().replace(foot, "").replace("stock UI.\n\n", "stock UI.\n\n" + foot)
+        self.assertTrue(any("must end with" in p for p in self.check(text)))
 
     def test_translation_line_only_when_translated(self):
         text = "\n\n".join(b for b in page().split("\n\n") if not b.startswith("Translated into"))
@@ -106,7 +106,7 @@ class StorePageTest(unittest.TestCase):
     def test_word_cap_ignores_the_generated_credits_block(self):
         block = credits.render_block([{"name": f"Player Number {n}", "what": ""} for n in range(400)])
         self.assertGreater(len(block.split()), store_page.MAX_WORDS)
-        text = page().replace(store_page.source_line(REPO), f"{block}\n\n{store_page.source_line(REPO)}")
+        text = page().replace(store_page.SPONSOR, f"{block}\n\n{store_page.SPONSOR}")
         self.assertEqual(self.check(text), [])
 
 
