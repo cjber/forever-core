@@ -111,9 +111,11 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
 ### Assets
 
 - **WFA-7** One icon family. `media/icon.svg` starts from [icon-template.svg](icon-template.svg):
-  gold rounded frame, warm-brown radial background, a single centred emblem in the gold palette
-  with the template's drop shadow and outline. Colour inside the emblem only where it carries
-  meaning (difficulty colours, a tick). No scenes or alternative backgrounds.
+  pixel art in the game's own style, a 32 x 32 grid of 8 px `rect` cells with
+  `shape-rendering="crispEdges"`, on the template's plain `#2a1f17` background. One centred
+  emblem with a dark outline and flat fills lit from the top left. No frames, tiles, gradients,
+  glows, shines or opacity. Colour carries meaning (an ore, a herb, a tick). No scenes or
+  alternative backgrounds.
 - **WFA-8** Icon files are rendered, not hand-exported: `python3 <this skill>/render_icon.py`
   writes `media/icon-400.png` (README, store logo) and `media/Icon.tga` (64 px). The TOC uses
   `## IconTexture: Interface\AddOns\<Addon>\media\Icon`, and so does every child addon the zip
