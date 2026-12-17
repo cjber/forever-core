@@ -50,7 +50,8 @@ legacy setup; this suite contract does not migrate them.
 2. **Pick the scenes** from what the README says the addon does: one image per headline feature, showing the
    addon's own UI in the context a player sees it (a bag, a tooltip, a menu, a map, a tracker). Plain dark
    backdrop from `scene()`. A lead image may sit on `painting()` instead: a loading-screen painting from the
-   game's own files, cropped inside its frame and logo and dimmed. Never composite characters or a 3D world.
+   game's own files, cropped inside its frame and logo and dimmed, with the layers pasted onto it (`scene()` always uses
+   `backdrop()`). Never composite characters or a 3D world.
 3. **Read the addon's source** for exactly what it draws: textures, sizes, anchors, colours, text, order of
    menu entries. The mock reproduces the code, not the feature description.
 4. **Read Blizzard's source** for the frames around it (XML sizes/anchors, NineSliceLayouts, font objects).

@@ -32,6 +32,10 @@ class PaintingTest(unittest.TestCase):
         self.assertEqual((red, green, alpha), (0, 0, 255))
         self.assertEqual(blue, round(200 * 0.55))
 
+    def test_box_past_the_edge_is_refused(self):
+        with self.assertRaises(ValueError):
+            wowmock.painting(PaintingUi(), 131833, (0, 100, 200, 260), 80, 40)
+
 
 if __name__ == "__main__":
     unittest.main()
