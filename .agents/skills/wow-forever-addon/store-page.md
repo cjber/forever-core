@@ -22,7 +22,7 @@ game's UI.>
 
 <More images, each with its caption: three to six images in all.>
 
-These images are generated previews of the <short name> UI.   (or, when every image is a real client capture: These images are captures from the game client.)
+These images are generated previews of the <short name> UI.   (or another form from "Images line" below)
 
 ## Features
 
@@ -69,9 +69,15 @@ Built with AI assistance.
 - **Images.** Three to six, the first above `## Features`, every one under `docs/screenshots/` at a `main` raw URL,
   every file present in the repo, each followed by its caption (WFA-25). The lead image shows the main feature
   in the stock UI (WFA-23).
-- **Fixed lines.** The sponsor sentence, the images line (the "generated previews" line, or the "captures from the game client" line when every image is a real client capture; never the previews line next to real captures), the report line, the translation line (required when the addon ships a locale other than enUS), the
-  source line, the AI line and the button row (Discord, GitHub Sponsors, Ko-fi, in that order, directly under the
+- **Fixed lines.** The sponsor sentence, the images line, the report line, the translation line (required when the addon ships
+  a locale other than enUS), the source line, the AI line and the button row (Discord, GitHub Sponsors, Ko-fi, in that order, directly under the
   sponsor sentence, each image present in the repo), each exactly as above with only the placeholders filled.
+- **Images line.** One of three, whichever is true of the page:
+  - Every image is rendered: `These images are generated previews of the <short name> UI.`
+  - Every image is a client capture: `These images are captures from the game client.`
+  - The lead is a capture and the rest are rendered: `The first image is an in-game capture. The <name>, <name> and
+    <name> images are generated previews of the <short name> UI.` It names every image after the lead, and the lead's
+    caption opens with `Captured in game: `.
 - **Credits.** The sentence between `<!-- forever-credits:start -->` and `<!-- forever-credits:end -->` is generated
   by `tools/forever_tools/credits.py` from `THIRD_PARTY.md`'s `## Players` table (WFA-31); a page without the markers
   is left alone.
