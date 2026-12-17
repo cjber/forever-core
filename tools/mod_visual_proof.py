@@ -59,6 +59,7 @@ STORE_COPY = {"docs/store.md", STORE_JSON, "docs/curseforge.md"}
 STORE_IDS = {"curseforge_project_id", "modrinth_project_id"}  # release plumbing; every other field counts as visible
 NOT_VISIBLE_DIRS = ("tests/", "scripts/", "licenses/", "gradle/", "src/test/", "src/gametest/", "docs/", "media/")
 NOT_VISIBLE_FILES = {"gradlew", "gradlew.bat"}
+MUTED = {"SDL_AUDIODRIVER": "dummy", "ALSOFT_DRIVERS": "null"}  # MOD-11b: a background game never plays sound
 MIN_CAPTURE_WIDTH = 1280  # LOOK-8
 ICON_SIZE = 400  # LOOK-10
 REVIEWER = re.compile(r"^(person|model):\S+$")
@@ -272,7 +273,7 @@ def capture(root: Path, script: str, out: Path) -> int:
             fcntl.flock(stack.enter_context(open(lock_path, "w")), fcntl.LOCK_EX)
         shots = [p for p, kind in gallery(root, on_disk(root)).items() if kind == "capture"]
         before = {p: (root / p).stat().st_mtime_ns for p in shots}
-        subprocess.run([str(root / script)], cwd=root, check=True)
+        subprocess.run([str(root / script)], cwd=root, check=True, env={**os.environ, **MUTED})
     files = tree(root)
     images, stale = [], []
     for p, kind in gallery(root, on_disk(root)).items():
