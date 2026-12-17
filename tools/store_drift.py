@@ -54,8 +54,11 @@ COLOUR = re.compile(r"\|c[0-9a-fA-F]{8}|\|r")
 SCREENSHOTS = "docs/screenshots/"
 # A repository path in a description's text. Image and link URLs are removed first, and a path inside a URL is
 # preceded by a slash, so only a path a reader would see on the store page matches.
-BARE_PATH = re.compile(r"(?<![\w/.:-])(?:docs/screenshots|media)/[\w./-]*\w")
-URL_TARGET = re.compile(r"\]\([^)]*\)|\b(?:src|href)=(?:\"[^\"]*\"|'[^']*')|<https?://[^>]*>|https?://\S+")
+BARE_PATH = re.compile(r"(?<![\w/.:-])(?:\.{1,2}/)*(?:docs/screenshots|media)/[\w-]+(?:/[\w-]+)*\.\w+")
+URL_TARGET = re.compile(
+    r"\]\([^)]*\)|^\s*\[[^\]]+\]:\s*\S+|\b(?:src|href)=(?:\"[^\"]*\"|'[^']*'|[^\s>]+)|<https?://[^>]*>|https?://\S+",
+    re.M,
+)
 ISSUE_LABEL = "store-drift"
 ISSUE_TITLE = "Store pages differ from the repository"
 # Modrinth moderators review a project's text while it is a draft or in review, so CI only edits approved projects.

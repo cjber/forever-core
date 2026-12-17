@@ -88,6 +88,16 @@ class BarePathTest(unittest.TestCase):
         )
         self.assertEqual(bare_paths(markdown), [])
 
+    def test_relative_prefixes_count_and_prose_with_media_does_not(self):
+        self.assertEqual(
+            bare_paths("See ./media/a.png and ../docs/screenshots/b.png."),
+            ["./media/a.png", "../docs/screenshots/b.png"],
+        )
+        self.assertEqual(bare_paths("Share it on social media/video sites."), [])
+
+    def test_unquoted_attributes_and_reference_links_are_urls(self):
+        self.assertEqual(bare_paths("<img src=media/a.png>\n\n[shot]: docs/screenshots/a.png\n"), [])
+
     def test_the_alt_text_and_caption_still_count(self):
         self.assertEqual(
             bare_paths(f"![See docs/screenshots/a.png]({RAW}docs/screenshots/a.png)"), ["docs/screenshots/a.png"]
