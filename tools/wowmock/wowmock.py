@@ -15,6 +15,7 @@ per UI unit.
     bag, slots = container_frame(ui, "Backpack", 133633, [(4818, None), ...], money=12345)
     menu, rows = context_menu(ui, [MenuTitle("Title"), MenuCheckbox("A", True), MenuRadio("B", True), ...])
     scene(ui, [(bag, 0, 0), (tip, x, y)]).save(path)   # layers bottom to top, framed over a backdrop
+    painting(ui, 131833, (90, 500, 1960, 1552), 800, 450)  # a lead's world: a cropped, dimmed loading screen
 
     art = map_art(ui, 1440)                  # a UiMap's base art; map_overlays + draw_overlay reveal areas
     terrain = minimap_art(ui, 1, 6341.38, 557.68, 233.333)  # world map, north x, west y, radius in yards
@@ -47,7 +48,7 @@ from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 TOOLING = Path(__file__).resolve().parents[2] / ".agents/skills/wow-forever-addon/tooling"
 if str(TOOLING) not in sys.path:
@@ -837,6 +838,21 @@ def backdrop(ui, width, height, inner=(0.13, 0.14, 0.16), outer=(0.04, 0.045, 0.
             )
     canvas = ui.canvas(width, height)
     canvas.image = small.resize(canvas.image.size, Image.BICUBIC).filter(ImageFilter.GaussianBlur(4)).convert("RGBA")
+    return canvas
+
+
+def painting(ui, fdid, box, width, height, blur=3, light=0.55):
+    """A lead image's world: a loading-screen painting from the client's own files, cropped to `box` (texels,
+    inside its frame and below its logo), softened and dimmed so UI reads over it. Game art only: never composite
+    characters or build a 3D world. `box` shares width:height's aspect, or the art stretches. scene() always uses
+    backdrop(), so paste a lead's layers onto this canvas yourself."""
+    texture = ui.texture(fdid)
+    left, top, right, bottom = box
+    if not (0 <= left < right <= texture.width and 0 <= top < bottom <= texture.height):
+        raise ValueError(f"painting box {box} is outside the {texture.width}x{texture.height} texture")
+    canvas = ui.canvas(width, height)
+    art = texture.crop(box).convert("RGB").resize(canvas.image.size, Image.LANCZOS)
+    canvas.image = ImageEnhance.Brightness(art.filter(ImageFilter.GaussianBlur(blur))).enhance(light).convert("RGBA")
     return canvas
 
 
