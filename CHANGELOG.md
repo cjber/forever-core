@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.18.13] - 2026-12-17
+
+### Changed
+
+- **The consumer sync no longer re-releases every addon for a core bump alone.** It adds `changes/forever-core-sync.md` to each consumer instead of a dated pin-only release entry, and `tools/release_consumers.py` skips a consumer whose only pending change is that fragment or whose newest CurseForge file is under 2 hours old, so releases of one addon are at least 2 hours apart. (#1265)
+
+### Fixed
+
+- When room under the quest tracker is short, the tracker keeps the earlier sections and drops later ones first, instead of hiding an earlier section. (#1271)
+
 ## [1.18.12] - 2026-12-16
 
 ### For addon authors
