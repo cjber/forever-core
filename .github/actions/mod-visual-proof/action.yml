@@ -1,0 +1,44 @@
+name: Mod visual proof
+description: Fail a mod change a player can see unless it commits a current, reviewed visual proof; or capture on CI.
+
+# Runs tools/mod_visual_proof.py from this action's own checkout of forever-core against the calling Minecraft,
+# Terraria or Stardew Valley repository, which the caller checks out first with fetch-depth 0. The required status
+# check is the caller's `visual-proof` job. There is no label or input that waives it.
+#
+#   - uses: cjber/forever-core/.github/actions/mod-visual-proof@<sha> # main
+#     with:
+#       base: ${{ github.event.pull_request.base.sha || github.event.before }}
+#
+# mode: capture runs the repository's scripts/capture.sh on the runner (the caller installs the game toolchain and
+# Xvfb) and writes visual-proof-pending.json beside the captures, for the caller to upload as an artifact. Whoever
+# reviews the captures downloads it and runs `mod_visual_proof.py record --pending visual-proof-pending.json`.
+inputs:
+  mode:
+    description: "check (the required gate) or capture (a CI capture run)"
+    required: false
+    default: check
+  base:
+    description: The commit the change is measured from, for check mode. Empty verifies the proof unconditionally.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check the visual proof
+      if: inputs.mode == 'check'
+      shell: bash
+      env:
+        VISUAL_BASE: ${{ inputs.base }}
+      run: |
+        if [ -n "$VISUAL_BASE" ]; then
+          python3 "$GITHUB_ACTION_PATH/../../../tools/mod_visual_proof.py" --repo "$GITHUB_WORKSPACE" check --base "$VISUAL_BASE"
+        else
+          python3 "$GITHUB_ACTION_PATH/../../../tools/mod_visual_proof.py" --repo "$GITHUB_WORKSPACE" check
+        fi
+    - name: Capture the gallery
+      if: inputs.mode == 'capture'
+      shell: bash
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../../tools/mod_visual_proof.py" --repo "$GITHUB_WORKSPACE" capture \
+          --out "$GITHUB_WORKSPACE/visual-proof-pending.json"
