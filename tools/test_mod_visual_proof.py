@@ -144,6 +144,13 @@ class CheckTest(unittest.TestCase):
         repo.commit("summary and id")
         self.assertEqual(mvp.required(repo.root, repo.base), ["docs/store.json"])
 
+    def test_a_malformed_store_file_counts_as_changed(self):
+        repo = Repo()
+        for text in ["{", "[1]"]:
+            repo.write("docs/store.json", text)
+            repo.commit("broken store")
+            self.assertEqual(mvp.changed(repo.root, repo.base), ["docs/store.json"])
+
     def test_a_captured_and_reviewed_change_passes(self):
         repo = Repo()
         repo.write("src/main/Mod.java", "class Mod { int x; }\n")
