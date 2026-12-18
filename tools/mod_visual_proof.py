@@ -13,7 +13,8 @@ Player-visible is every tracked file except the ones in `not_visible`: repositor
 other than the store copy, and the gallery itself (checked image by image instead). The input digest is the sha256
 of the sorted `path<TAB>blob` lines of the visible files at HEAD, so committing the proof and its images does not
 change it, and any later visible change does. `docs/store.json` counts by its content without the store project ids,
-so adding an id needs no proof.
+and a version manifest (Terraria build.txt, Minecraft gradle.properties, Stardew manifest.json) without its version,
+so adding an id or bumping a release version needs no proof.
 
     python3 tools/mod_visual_proof.py check --base <sha>     # CI: fail a visible change without a current proof
     python3 tools/mod_visual_proof.py check                  # verify the proof whatever changed
@@ -21,7 +22,8 @@ so adding an id needs no proof.
     python3 tools/mod_visual_proof.py record --verdicts v.json  # write .visual-proof.json from the capture + review
 
 `capture` refuses uncommitted visible changes, runs the capture script (holding the flock named by
-`MOD_CAPTURE_LOCK` when set), and writes a pending record: the digest, and every gallery capture the run rewrote.
+`MOD_CAPTURE_LOCK` when set; a capture that waits prints the holder and the wait every minute), and writes a
+pending record: the digest, and every gallery capture the run rewrote.
 A capture the run did not rewrite is an error, so an old image cannot ride along. `record` joins that record with
 the reviewer's verdicts, one per gallery image, and writes the proof; it then verifies it as CI would.
 
@@ -43,6 +45,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,6 +62,10 @@ STORE_COPY = {"docs/store.md", STORE_JSON, "docs/curseforge.md"}
 STORE_IDS = {"curseforge_project_id", "modrinth_project_id"}  # release plumbing; every other field counts as visible
 NOT_VISIBLE_DIRS = ("tests/", "scripts/", "licenses/", "gradle/", "src/test/", "src/gametest/", "docs/", "media/")
 NOT_VISIBLE_FILES = {"gradlew", "gradlew.bat"}
+VERSION_LINE = re.compile(r"^\s*(mod_)?version\s*[=:]")  # build.txt and gradle.properties; minecraft_version stays
+MANIFEST = "manifest.json"  # Stardew: the Version field is release plumbing
+LOCK_POLL_S = 1.0
+LOCK_REPORT_S = 60.0
 MUTED = {"SDL_AUDIODRIVER": "dummy", "ALSOFT_DRIVERS": "null"}  # MOD-11b: a background game never plays sound
 MIN_CAPTURE_WIDTH = 1280  # LOOK-8
 ICON_SIZE = 400  # LOOK-10
@@ -86,27 +93,33 @@ def not_visible(path: str) -> bool:
     return path.startswith(NOT_VISIBLE_DIRS)
 
 
-def store_content_id(root: Path, blob: str) -> str:
-    """An id for docs/store.json that ignores the project ids, which no player sees."""
-    try:
-        store = json.loads(git(root, "cat-file", "blob", blob))
-    except json.JSONDecodeError:
-        return blob
-    if not isinstance(store, dict):
-        return blob
-    shown = {k: v for k, v in store.items() if k not in STORE_IDS}
-    return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
+def content_id(root: Path, path: str, blob: str) -> str:
+    """The blob, or for a file that carries release plumbing what a player sees of it: docs/store.json without the
+    project ids, a build.txt or gradle.properties without its version line, a Stardew manifest without its Version."""
+    name = path.rsplit("/", 1)[-1]
+    if path == STORE_JSON or name == MANIFEST:
+        try:
+            data = json.loads(git(root, "cat-file", "blob", blob))
+        except json.JSONDecodeError:
+            return blob
+        if not isinstance(data, dict):
+            return blob
+        hidden = STORE_IDS if path == STORE_JSON else {"Version"}
+        shown = {k: v for k, v in data.items() if k not in hidden}
+        return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
+    if name in ("build.txt", "gradle.properties"):
+        lines = git(root, "cat-file", "blob", blob).splitlines(keepends=True)
+        return hashlib.sha256("".join(line for line in lines if not VERSION_LINE.match(line)).encode()).hexdigest()
+    return blob
 
 
 def tree(root: Path, rev: str = "HEAD") -> dict[str, str]:
-    """path -> content id for every file tracked at rev: its blob, or for docs/store.json what a player sees of it."""
+    """path -> content id for every file tracked at rev: its blob, or for release plumbing what a player sees of it."""
     out = {}
     for line in git(root, "ls-tree", "-r", "-z", rev).split("\0"):
         if line:
             meta, path = line.split("\t", 1)
-            out[path] = meta.split()[2]
-    if STORE_JSON in out:
-        out[STORE_JSON] = store_content_id(root, out[STORE_JSON])
+            out[path] = content_id(root, path, meta.split()[2])
     return out
 
 
@@ -253,6 +266,32 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def acquire_lock(stack: ExitStack, lock_path: str, root: Path) -> None:
+    """Take the exclusive flock without blocking, so the wait can say who holds it and for how long.
+
+    The holder (repository, pid, start time) is written into the file once acquired. The kernel drops the flock when
+    the holder exits, so a record left by a dead holder is simply overwritten by the next one."""
+    Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
+    handle = stack.enter_context(open(lock_path, "a+"))
+    started = reported = time.monotonic()
+    print(f"capture: waiting for {lock_path}", flush=True)
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(LOCK_POLL_S)
+            if time.monotonic() - reported >= LOCK_REPORT_S:
+                reported = time.monotonic()
+                handle.seek(0)
+                holder = handle.read().strip() or "an unknown holder"
+                print(f"capture: waited {int(reported - started)}s for {lock_path}, held by {holder}", flush=True)
+    handle.seek(0)
+    handle.truncate()
+    handle.write(f"{root.name} pid {os.getpid()} since {now()}\n")
+    handle.flush()
+
+
 def capture(root: Path, script: str, out: Path) -> int:
     entries = iter(git(root, "status", "--porcelain", "-z").split("\0"))
     dirty = []
@@ -268,9 +307,7 @@ def capture(root: Path, script: str, out: Path) -> int:
     with ExitStack() as stack:
         lock_path = os.environ.get("MOD_CAPTURE_LOCK")  # the machine's shared capture queue, when it has one
         if lock_path:
-            print(f"capture: waiting for {lock_path}", flush=True)
-            Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
-            fcntl.flock(stack.enter_context(open(lock_path, "w")), fcntl.LOCK_EX)
+            acquire_lock(stack, lock_path, root)
         shots = [p for p, kind in gallery(root, on_disk(root)).items() if kind == "capture"]
         before = {p: (root / p).stat().st_mtime_ns for p in shots}
         subprocess.run([str(root / script)], cwd=root, check=True, env={**os.environ, **MUTED})

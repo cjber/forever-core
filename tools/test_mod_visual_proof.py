@@ -1,10 +1,12 @@
 import contextlib
+import fcntl
 import io
 import json
 import os
 import struct
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -103,6 +105,56 @@ class VisibleTest(unittest.TestCase):
             "docs/store.json",
         ]:
             self.assertFalse(mvp.not_visible(path), path)
+
+
+class VersionTest(unittest.TestCase):
+    FILES = {
+        "Mod/build.txt": (
+            "author = cjber\nversion = 1.0.0\ndisplayName = Soapy Boots\n",
+            "version = 1.1.0",
+            "displayName = Boots",
+        ),
+        "gradle.properties": (
+            "minecraft_version=1.20.1\nmod_version=1.0.0\n",
+            "mod_version=1.1.0",
+            "minecraft_version=1.21",
+        ),
+        "Mod/manifest.json": (json.dumps({"Name": "M", "Version": "1.0.0"}), None, None),
+    }
+
+    def bump(self, repo: Repo, path: str) -> None:
+        text = (repo.root / path).read_text()
+        repo.write(path, text.replace("1.0.0", "1.1.0", 1))
+        repo.commit("bump")
+
+    def test_a_version_only_change_needs_no_proof(self):
+        for path, (text, _, _) in self.FILES.items():
+            repo = Repo()
+            repo.write(path, text)
+            repo.base = repo.commit("manifest")
+            self.bump(repo, path)
+            self.assertEqual(mvp.required(repo.root, repo.base), [], path)
+
+    def test_a_player_visible_manifest_field_still_needs_a_proof(self):
+        for path, old, new in [
+            ("Mod/build.txt", "Soapy Boots", "Soapy Shoes"),
+            ("gradle.properties", "1.20.1", "1.21"),
+            ("Mod/manifest.json", '"M"', '"N"'),
+        ]:
+            repo = Repo()
+            repo.write(path, self.FILES[path][0])
+            repo.base = repo.commit("manifest")
+            repo.write(path, self.FILES[path][0].replace(old, new))
+            repo.commit("rename")
+            self.assertEqual(mvp.required(repo.root, repo.base), [path], path)
+
+    def test_a_version_bump_beside_a_visible_change_needs_a_proof(self):
+        repo = Repo()
+        repo.write("Mod/build.txt", self.FILES["Mod/build.txt"][0])
+        repo.base = repo.commit("manifest")
+        repo.write("Mod/build.txt", "author = cjber\nversion = 1.1.0\ndisplayName = Soapy Shoes\n")
+        repo.commit("both")
+        self.assertEqual(mvp.required(repo.root, repo.base), ["Mod/build.txt"])
 
 
 class CheckTest(unittest.TestCase):
@@ -254,6 +306,24 @@ class CaptureTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MOD_CAPTURE_LOCK": str(lock)}):
             self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 0)
         self.assertTrue(lock.exists())
+
+    def test_a_waiting_capture_names_the_holder_then_takes_the_lock(self):
+        repo = Repo()
+        lock = repo.root.parent / f"{repo.root.name}-held.lock"
+        lock.write_text("other-mod pid 1 since then\n")
+        held = open(lock, "a+")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        release = threading.Timer(0.3, lambda: (fcntl.flock(held, fcntl.LOCK_UN), held.close()))
+        release.start()
+        out = io.StringIO()
+        env = {"MOD_CAPTURE_LOCK": str(lock)}
+        with mock.patch.dict(os.environ, env), mock.patch.object(mvp, "LOCK_POLL_S", 0.05):
+            with mock.patch.object(mvp, "LOCK_REPORT_S", 0.1), contextlib.redirect_stdout(out):
+                self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 0)
+        release.join()
+        self.assertIn("held by other-mod pid 1", out.getvalue())
+        self.assertIn(f"{repo.root.name} pid {os.getpid()}", lock.read_text())
+        self.assertNotIn("other-mod", lock.read_text())
 
     def test_the_capture_script_runs_muted(self):
         repo = Repo()
