@@ -344,7 +344,8 @@ def queue_position(queue: Path, mine: str) -> int:
     """1-based place of ticket `mine` among the live tickets in `queue`, oldest first; dead ones are removed."""
     place = 0
     for ticket in sorted(queue.iterdir(), key=lambda t: t.name):
-        if not alive(int(ticket.name.rsplit("-", 1)[1])):
+        pid = ticket.name.rsplit("-", 1)[-1]
+        if not (pid.isdigit() and alive(int(pid))):
             ticket.unlink(missing_ok=True)
             continue
         place += 1
