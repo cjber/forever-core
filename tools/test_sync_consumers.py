@@ -521,13 +521,16 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$RELEASE_COMMIT"
 
           git tag "$RELEASE_TAG" "$RELEASE_COMMIT"
+      - name: Refuse a commit with another tag
+        run: |
+          git tag --points-at "$RELEASE_COMMIT" | grep -vxF "$RELEASE_TAG" && exit 1
       # The packager uploads.
       - uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
 """
 
 
 class TagStepTest(unittest.TestCase):
-    """A consumer's manual-release tag step is core's own, carried by the sync and checked by the drift gate."""
+    """A consumer's release tag steps are core's own, carried by the sync and checked by the drift gate."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -539,40 +542,49 @@ class TagStepTest(unittest.TestCase):
         self.workflow.write_text(STALE_TAG_STEP, encoding="utf-8")
 
     def check(self):
-        return check_consumers.check_tag_step("legacy-forever", "main", self.checkouts)
+        return check_consumers.check_release_steps("legacy-forever", "main", self.checkouts)
 
-    def test_the_sync_replaces_a_stale_step_with_cores_and_the_gate_passes(self):
-        self.assertIn("differs from core's", self.check()[0])
+    def test_the_sync_replaces_stale_steps_with_cores_and_the_gate_passes(self):
+        self.assertEqual(len(self.check()), 2)
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(sync.sync_tag_step(self.root, "legacy-forever", dry_run=False), 1)
+            self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 1)
         text = self.workflow.read_text(encoding="utf-8")
         core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
-        start, end, _ = check_consumers.workflow_step(core, check_consumers.TAG_STEP)
-        self.assertIn(core[start:end], text)
-        # The comment and step after it survive, and nothing of the stale step is left.
+        for name in check_consumers.RELEASE_STEPS:
+            start, end, _ = check_consumers.workflow_step(core, name)
+            self.assertIn(core[start:end], text)
+            self.assertEqual(text.count(f"- name: {name}"), 1)
+        # The comment and step after them survive, and nothing of the stale steps is left.
         self.assertIn("      # The packager uploads.\n      - uses: BigWigsMods/packager@", text)
-        self.assertEqual(text.count("- name: Tag a manual release"), 1)
+        self.assertNotIn("grep -vxF", text)
         self.assertEqual(self.check(), [])
-        self.assertEqual(sync.sync_tag_step(self.root, "legacy-forever", dry_run=False), 0)
+        self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 0)
 
-    def test_a_workflow_without_the_step_is_left_alone(self):
+    def test_the_sync_adds_a_missing_guard_after_the_tag_step(self):
+        guard = check_consumers.workflow_step(STALE_TAG_STEP, check_consumers.RELEASE_STEPS[1])
+        self.workflow.write_text(STALE_TAG_STEP[: guard[0]] + STALE_TAG_STEP[guard[1] :], encoding="utf-8")
+        self.assertIn("no `- name: Refuse a commit with another tag` step", self.check()[1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 1)
+        text = self.workflow.read_text(encoding="utf-8")
+        self.assertIn(
+            check_consumers.core_step(check_consumers.RELEASE_STEPS[1], "      ") + "      # The packager", text
+        )
+        self.assertEqual(self.check(), [])
+
+    def test_a_workflow_without_the_steps_is_left_alone(self):
         self.workflow.write_text(KILN_RELEASE_WORKFLOW, encoding="utf-8")
-        self.assertEqual(sync.sync_tag_step(self.root, "legacy-forever", dry_run=False), 0)
+        self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 0)
         self.assertEqual(self.workflow.read_text(encoding="utf-8"), KILN_RELEASE_WORKFLOW)
 
-    def tag_step_script(self):
+    def step_script(self, name):
         core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
-        steps = [
-            step
-            for job in check_consumers.workflow_steps(core)
-            for step in job
-            if step.get("name") == check_consumers.TAG_STEP
-        ]
+        steps = [step for job in check_consumers.workflow_steps(core) for step in job if step.get("name") == name]
         self.assertEqual(len(steps), 1)
         return steps[0]["run"]
 
-    def run_tag_step(self, tags, release_tag, gh_script):
-        repo = Path(self.tmp.name) / f"git-{release_tag}-{len(tags)}"
+    def run_tag_step(self, tags, release_tag, gh_script, step=check_consumers.TAG_STEP):
+        repo = Path(self.tmp.name) / f"git-{release_tag}-{'-'.join(tags)}"
         repo.mkdir()
         subprocess.run(["git", "init", "--quiet", "--initial-branch=main"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
@@ -586,7 +598,7 @@ class TagStepTest(unittest.TestCase):
         ).stdout.strip()
         for tag in tags:
             subprocess.run(["git", "tag", tag, commit], cwd=repo, check=True)
-        bindir = Path(self.tmp.name) / f"bin-{release_tag}-{len(tags)}"
+        bindir = Path(self.tmp.name) / f"bin-{repo.name}"
         bindir.mkdir()
         marker = bindir / "gh-called"
         gh = bindir / "gh"
@@ -602,7 +614,7 @@ class TagStepTest(unittest.TestCase):
             "SYNC_TOKEN": "",
         }
         result = subprocess.run(
-            ["bash", "-eo", "pipefail", "-c", self.tag_step_script()],
+            ["bash", "-eo", "pipefail", "-c", self.step_script(step)],
             cwd=repo,
             env=env,
             capture_output=True,
@@ -647,6 +659,57 @@ class TagStepTest(unittest.TestCase):
         )
         self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
         self.assertTrue(same_marker.exists())
+
+    def test_manual_tag_step_promotes_its_own_beta(self):
+        _commit, result, marker = self.run_tag_step(
+            tags=("v1.0.1-beta.2",),
+            release_tag="v1.0.1",
+            gh_script='if [[ "$*" == *"git/ref/tags/"* ]]; then exit 1; fi; exit 0',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(marker.exists())
+
+    def refuse(self, tags, release_tag):
+        """Run core's guard on a commit carrying `tags`; return the result and the tags left in the checkout."""
+        _commit, result, _marker = self.run_tag_step(
+            tags, release_tag, "exit 99", step=check_consumers.RELEASE_STEPS[1]
+        )
+        repo = Path(self.tmp.name) / f"git-{release_tag}-{'-'.join(tags)}"
+        left = subprocess.run(["git", "tag"], cwd=repo, check=True, capture_output=True, text=True).stdout.split()
+        return result, left
+
+    def test_the_guard_lets_a_release_promote_its_own_beta_and_hides_the_beta_from_the_packager(self):
+        # Both a tag push and a manual release reach the guard with the release tag in the checkout (#1306).
+        result, left = self.refuse(("v1.0.1-beta.1", "v1.0.1-beta.2", "v1.0.1"), "v1.0.1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(left, ["v1.0.1"])
+
+    def test_the_guard_refuses_any_other_tag(self):
+        for tags, other in (
+            (("v1.0.0", "v1.0.1"), "v1.0.0"),
+            (("v1.0.0-beta.1", "v1.0.1"), "v1.0.0-beta.1"),
+            (("v1.0.10-beta.1", "v1.0.1"), "v1.0.10-beta.1"),
+        ):
+            result, _left = self.refuse(tags, "v1.0.1")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(f"already carries {other};", result.stdout)
+
+    def test_the_guard_refuses_a_release_tag_on_another_commit(self):
+        repo = Path(self.tmp.name) / "git-v1.0.1-"
+        self.refuse((), "v1.0.1")
+        subprocess.run(["git", "commit", "--quiet", "--allow-empty", "-m", "next"], cwd=repo, check=True)
+        subprocess.run(["git", "tag", "v1.0.1"], cwd=repo, check=True)
+        first = subprocess.run(["git", "rev-parse", "HEAD~"], cwd=repo, check=True, capture_output=True, text=True)
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", self.step_script(check_consumers.RELEASE_STEPS[1])],
+            cwd=repo,
+            env={**os.environ, "RELEASE_TAG": "v1.0.1", "RELEASE_COMMIT": first.stdout.strip()},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("v1.0.1 does not name", result.stdout)
 
 
 if __name__ == "__main__":
