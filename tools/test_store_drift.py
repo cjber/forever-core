@@ -209,6 +209,11 @@ class GalleryTest(unittest.TestCase):
         expected = [(Image("docs/screenshots/a.png", "A"), RED), (Image("docs/screenshots/b.png", "B"), BLUE)]
         self.assertEqual(gallery_drift(expected, [("A", "", NEAR_RED), ("B", "", BLUE)]), [])
 
+    def test_similar_images_each_take_their_closest_card(self):
+        near_blue = [20, 0, 200] * 1024
+        expected = [(Image("docs/screenshots/a.png", "A"), near_blue), (Image("docs/screenshots/b.png", "B"), BLUE)]
+        self.assertEqual(gallery_drift(expected, [("B", "", BLUE), ("A", "", near_blue)]), ["order: the store shows b.png, a.png"])
+
     def test_missing_extra_order_and_title_are_named(self):
         expected = [
             (Image("docs/screenshots/a.png", "A"), RED),
