@@ -1581,7 +1581,7 @@ class TrackerBlock:
     completed objective (grey), an (r, g, b) tuple is that colour, and omitting it is the normal line colour."""
 
     header: str
-    lines: list = field(default_factory=list)  # [str] or [str | (str, False | True | str) | (str, False | True | str, True | (r, g, b))]
+    lines: list = field(default_factory=list)  # see the docstring for the line forms
 
 
 @dataclass
