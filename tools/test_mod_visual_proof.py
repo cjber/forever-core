@@ -120,6 +120,7 @@ class VersionTest(unittest.TestCase):
             "minecraft_version=1.21",
         ),
         "Mod/manifest.json": (json.dumps({"Name": "M", "Version": "1.0.0"}), None, None),
+        "pack/pack.toml": ('name = "Pack"\nversion = "1.0.0"\n\n[versions]\nminecraft = "1.21"\n', None, None),
     }
 
     def bump(self, repo: Repo, path: str) -> None:
@@ -140,6 +141,7 @@ class VersionTest(unittest.TestCase):
             ("Mod/build.txt", "Soapy Boots", "Soapy Shoes"),
             ("gradle.properties", "1.20.1", "1.21"),
             ("Mod/manifest.json", '"M"', '"N"'),
+            ("pack/pack.toml", '"1.21"', '"1.21.1"'),
         ]:
             repo = Repo()
             repo.write(path, self.FILES[path][0])
