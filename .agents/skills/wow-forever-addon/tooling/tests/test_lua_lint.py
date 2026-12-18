@@ -53,6 +53,17 @@ class MultivalueTest(unittest.TestCase):
         self.assertEqual(multivalue.check("print(GetThing())\n"), [])
         self.assertEqual(multivalue.check("print((GetThing()))\n", rules), [])
 
+    def test_a_readable_guard_keeps_one_value_so_its_argument_may_expand(self):
+        rules = multivalue.Rules(multi_return=frozenset({"UnitName"}))
+        self.assertEqual(multivalue.check("local name = ns.Readable(UnitName(unit))\n", rules), [])
+        self.assertEqual(multivalue.check("local name = Readable(UnitName(unit))\n", rules), [])
+        self.assertTrue(multivalue.check("local name = ns.Other(UnitName(unit))\n", rules))
+        self.assertTrue(multivalue.check("print(UnitName(unit))\n", rules))
+        self.assertTrue(multivalue.check("print(ns.Readable(UnitName(unit)), UnitName(unit))\n", rules))
+        custom = multivalue.Rules(multi_return=frozenset({"UnitName"}), guards=frozenset({"Safe"}))
+        self.assertEqual(multivalue.check("local name = Safe(UnitName(unit))\n", custom), [])
+        self.assertTrue(multivalue.check("local name = Readable(UnitName(unit))\n", custom))
+
 
 if __name__ == "__main__":
     unittest.main()

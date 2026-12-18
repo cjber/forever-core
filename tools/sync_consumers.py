@@ -20,7 +20,8 @@ is left alone and its exact step is printed for the maintainer. The same full sy
 so a release-prep PR with a stale pin fails before tagging while normal PRs stay unaffected. It also puts the bare
 version step (`forever_tools.toc_version`) above each package build in the release and CI workflows, so the zip's TOC
 never carries the tag's `v`, wraps each package build in the Addon Gazette steps when the root TOC sets
-`## X-AddonGazette: 1` (and unwraps it when the TOC drops the line), and removes the retired Wago store metadata,
+`## X-AddonGazette: 1` (and unwraps it when the TOC drops the line), sets the `package: speedpatrol@X` line of each
+speedpatrol workflow to the version tools/toolchain.json pins, and removes the retired Wago store metadata,
 upload credential and store links from consumer-owned publishing files. It also adds `CLAUDE.md` to each consumer's
 `.pkgmeta` ignore list, straight after `AGENTS.md`, because the pointer file must never ship.
 
@@ -39,6 +40,7 @@ from check_consumers import (
     FLEET_COMMAND,
     PR_PIN_GATE,
     PR_PIN_GATE_COMMAND,
+    SPEEDPATROL_WORKFLOW,
     TAG_STEP,
     VERSION_COMMAND,
     changelog_check_step,
@@ -46,6 +48,8 @@ from check_consumers import (
     has_pr_pin_gate,
     missing_version_steps,
     pkgmeta_field,
+    speedpatrol_edit,
+    speedpatrol_version,
     tag_step,
     workflow_step,
 )
@@ -357,6 +361,22 @@ def sync_gazette(root, repo, dry_run):
     return changed
 
 
+def sync_speedpatrol(root, repo, dry_run):
+    """Set `repo`'s speedpatrol workflow to the speedpatrol version tools/toolchain.json pins, returning whether it
+    changed. A consumer with no such workflow is left alone."""
+    path = root / SPEEDPATROL_WORKFLOW
+    if not path.is_file():
+        return 0
+    text = path.read_text(encoding="utf-8")
+    updated = speedpatrol_edit(text, speedpatrol_version())
+    if updated == text:
+        return 0
+    print(f"{repo}: {SPEEDPATROL_WORKFLOW}: speedpatrol@{speedpatrol_version()}")
+    if not dry_run:
+        path.write_text(updated, encoding="utf-8")
+    return 1
+
+
 def sync_release_gate(root, repo, dry_run):
     """Insert the release gate into `repo`'s release workflow, returning whether it changed."""
     path, updated, notice = release_gate_edit(root, repo)
@@ -579,6 +599,7 @@ def main(argv=None):
                 changed += sync_version_step(root, repo, arguments.dry_run)
                 # Last: the Gazette steps go directly above each package build, after the version and embed steps.
                 changed += sync_gazette(root, repo, arguments.dry_run)
+                changed += sync_speedpatrol(root, repo, arguments.dry_run)
             except (OSError, ValueError) as error:
                 print(f"{repo}: {RELEASE_WORKFLOW}: {error}", file=sys.stderr)
                 failures.append(repo)

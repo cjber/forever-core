@@ -178,6 +178,10 @@ Opens the client's settings panel, at `categoryID` and `element` when given. It 
 the client opened it, and false in combat or when that opener or `securecallfunction` is missing. Call this instead of opening
 the settings panel directly.
 
+For the Keybindings category the client scrolls the AddOns header into view but leaves it collapsed, and no
+`categoryID` or `element` form expands it, so the player opens the header themselves
+(cjber/ground-aoe-forever#12).
+
 ## `ForeverCore.Credits`
 
 ```lua

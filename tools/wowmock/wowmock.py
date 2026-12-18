@@ -1566,19 +1566,22 @@ TRACKER_BLOCK_X = 20
 TRACKER_FROM_BLOCK = 10
 TRACKER_LINE_SPACING = 4
 TRACKER_LINE = rgb("cccccc")  # OBJECTIVE_TRACKER_COLOR.Normal
+TRACKER_LINE_COMPLETE = rgb("808080")  # OBJECTIVE_TRACKER_COLOR.Complete (GRAY_FONT_COLOR)
 FONTS.setdefault("ObjectiveTrackerHeaderFont", Font(FRIZQT, 14, NORMAL, (1, -1)))
 FONTS.setdefault("ObjectiveTrackerLineFont", Font(FRIZQT, 12, WHITE, (1, -1)))
 FONTS.setdefault("GameFontNormalLarge", Font(FRIZQT, 16, NORMAL, (1, -1)))  # SystemFont_Shadow_Large
+FONTS.setdefault("GameFontNormalHuge", Font(FRIZQT, 20, NORMAL, (1, -1)))  # SystemFont_Shadow_Huge1
 
 
 @dataclass
 class TrackerBlock:
     """One block: a header (may carry markup) and objective lines. A line is a string (stock dash) or
     (text, dash), where dash=False is OBJECTIVE_DASH_STYLE_HIDE and a string is a mark drawn in the dash
-    column, with the text and its wrapped lines hanging after it."""
+    column, with the text and its wrapped lines hanging after it. A third item sets the line's colour: True is a
+    completed objective (grey), an (r, g, b) tuple is that colour, and omitting it is the normal line colour."""
 
     header: str
-    lines: list = field(default_factory=list)  # [str] or [(str, False | True | str)]
+    lines: list = field(default_factory=list)  # see the docstring for the line forms
 
 
 @dataclass
@@ -1609,14 +1612,15 @@ def objective_tracker(ui, modules, title="All Objectives", container=True):
             height = len(header_lines) * line_font.height
             lines = []
             for line in block.lines:
-                text, dash = line if isinstance(line, tuple) else (line, True)
+                text, dash, *state = line if isinstance(line, tuple) else (line, True)
+                color = TRACKER_LINE_COMPLETE if state == [True] else state[0] if state else TRACKER_LINE
                 # The stock line anchors its text to the dash column's right edge. A string dash is an icon or mark
                 # in that column (the client's waypoint line does the same with an Icon texture); False hides the
                 # dash but keeps its width.
                 dash_text = "- " if dash is True else dash if isinstance(dash, str) else ""
                 dash_width = measure.text_width(dash_text, line_font) if dash_text else dash_w
                 wrapped = wrap_text(measure, text, line_font, block_w - dash_width, 2)
-                lines.append((wrapped, dash_text, dash_width, block_y + height + TRACKER_LINE_SPACING))
+                lines.append((wrapped, dash_text, dash_width, color, block_y + height + TRACKER_LINE_SPACING))
                 height += len(wrapped) * line_font.height + TRACKER_LINE_SPACING
             blocks.append((header_lines, lines, block_y, height))
             contents += height + (TRACKER_FROM_BLOCK if len(blocks) > 1 else TRACKER_FROM_HEADER)
@@ -1648,13 +1652,11 @@ def objective_tracker(ui, modules, title="All Objectives", container=True):
             bx = ox + TRACKER_BLOCK_X
             for index, text in enumerate(header_lines):
                 canvas.text(bx, oy + block_top + index * line_font.height, text, line_font, header_color)
-            for wrapped, dash_text, dash_width, line_top in lines:
+            for wrapped, dash_text, dash_width, color, line_top in lines:
                 if dash_text:
-                    canvas.text(bx, oy + line_top - 1, dash_text, line_font, TRACKER_LINE)
+                    canvas.text(bx, oy + line_top - 1, dash_text, line_font, color)
                 for index, text in enumerate(wrapped):
-                    canvas.text(
-                        bx + dash_width, oy + line_top + index * line_font.height, text, line_font, TRACKER_LINE
-                    )
+                    canvas.text(bx + dash_width, oy + line_top + index * line_font.height, text, line_font, color)
             rects["blocks"].append((bx, oy + block_top, TRACKER_WIDTH - TRACKER_BLOCK_X, height))
     return canvas, rects
 
