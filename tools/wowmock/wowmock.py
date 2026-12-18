@@ -1656,9 +1656,7 @@ def objective_tracker(ui, modules, title="All Objectives", container=True):
                 if dash_text:
                     canvas.text(bx, oy + line_top - 1, dash_text, line_font, color)
                 for index, text in enumerate(wrapped):
-                    canvas.text(
-                        bx + dash_width, oy + line_top + index * line_font.height, text, line_font, color
-                    )
+                    canvas.text(bx + dash_width, oy + line_top + index * line_font.height, text, line_font, color)
             rects["blocks"].append((bx, oy + block_top, TRACKER_WIDTH - TRACKER_BLOCK_X, height))
     return canvas, rects
 
