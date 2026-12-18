@@ -62,7 +62,8 @@ STORE_COPY = {"docs/store.md", STORE_JSON, "docs/curseforge.md"}
 STORE_IDS = {"curseforge_project_id", "modrinth_project_id"}  # release plumbing; every other field counts as visible
 NOT_VISIBLE_DIRS = ("tests/", "scripts/", "licenses/", "gradle/", "src/test/", "src/gametest/", "docs/", "media/")
 NOT_VISIBLE_FILES = {"gradlew", "gradlew.bat"}
-VERSION_LINE = re.compile(r"^\s*(mod_)?version\s*[=:]")  # build.txt, gradle.properties, pack.toml; minecraft_version stays
+# build.txt, gradle.properties and pack.toml; minecraft_version stays
+VERSION_LINE = re.compile(r"^\s*(mod_)?version\s*[=:]")
 VERSIONED = ("build.txt", "gradle.properties", "pack.toml")  # packwiz: the pack version is release plumbing
 MANIFEST = "manifest.json"  # Stardew: the Version field is release plumbing
 LOCK_POLL_S = 1.0
@@ -96,7 +97,8 @@ def not_visible(path: str) -> bool:
 
 def content_id(root: Path, path: str, blob: str) -> str:
     """The blob, or for a file that carries release plumbing what a player sees of it: docs/store.json without the
-    project ids, a build.txt, gradle.properties or packwiz pack.toml without its version line, a Stardew manifest without its Version."""
+    project ids, a build.txt, gradle.properties or packwiz pack.toml without its version line, a Stardew manifest
+    without its Version."""
     name = path.rsplit("/", 1)[-1]
     if path == STORE_JSON or name == MANIFEST:
         try:
