@@ -960,6 +960,46 @@ class VisualProofTest(unittest.TestCase):
         toc.write_text(toc.read_text().replace("@project-version@", "v1.7.4-dev+1234567"))
         self.assertEqual(before, visual_proof.candidate_digest(root))
 
+    def test_store_text_lines_do_not_change_either_digest(self):
+        root = self.root()
+        toc = root / "ForeverCore.toc"
+        toc.write_text("## Notes: One.\n## Notes-deDE: Eins.\n## Title: Core\n" + toc.read_text())
+        candidate, source = visual_proof.candidate_digest(root), visual_proof.input_digest(root)
+        toc.write_text(
+            toc.read_text()
+            .replace("One.", "Two.")
+            .replace("## Notes-deDE: Eins.\n", "")
+            .replace("Title: Core", "Title: Core Two")
+        )
+        self.assertEqual(candidate, visual_proof.candidate_digest(root))
+        self.assertEqual(source, visual_proof.input_digest(root))
+        (root / "Extra.lua").write_text("extra")
+        toc.write_text(toc.read_text() + "Extra.lua\n")
+        self.assertNotEqual(candidate, visual_proof.candidate_digest(root))
+        self.assertNotEqual(source, visual_proof.input_digest(root))
+
+    def test_a_toc_that_changes_only_store_text_needs_no_proof(self):
+        root = self.root()
+        toc = root / "ForeverCore.toc"
+        toc.write_text("## Notes: One.\n## Notes-deDE: Eins.\n## Version: 1.0.0\n" + toc.read_text())
+
+        def git(*args):
+            subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=root, check=True, capture_output=True
+            )
+
+        git("init", "-q", "-b", "main")
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        toc.write_text(
+            toc.read_text().replace("One.", "Two.").replace("## Notes-deDE: Eins.\n", "").replace("1.0.0", "1.1.0")
+        )
+        self.assertFalse(visual_proof.requires_proof(root, ["ForeverCore.toc"], "main"))
+        self.assertTrue(visual_proof.requires_proof(root, ["ForeverCore.toc"]))
+        (root / "Extra.lua").write_text("extra")
+        toc.write_text(toc.read_text() + "Extra.lua\n")
+        self.assertTrue(visual_proof.requires_proof(root, ["ForeverCore.toc"], "main"))
+
     def test_artwork_changes_invalidate_digest(self):
         root = self.root()
         (root / "media").mkdir()
