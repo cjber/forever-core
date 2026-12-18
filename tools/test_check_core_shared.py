@@ -238,22 +238,22 @@ class CheckCoreSharedTest(unittest.TestCase):
                 self.run_check("--repo", repo)
 
     def test_rejects_malformed_explicit_repo_names(self):
-        for repo in ("cjber/ground-aoe-forever", "/ground-aoe-forever", "ground-aoe-forever/extra"):
+        for repo in ("cjber/example-forever", "/example-forever", "example-forever/extra"):
             with self.subTest(repo=repo), self.assertRaisesRegex(SystemExit, "Unknown consumer repo"):
                 self.run_check("--repo", repo)
 
     def test_repo_from_git_rejects_malformed_repository_paths(self):
         for remote in (
-            "git@github.com:cjber/ground-aoe-forever/extra.git",
-            "https://github.com/cjber/owner/ground-aoe-forever.git",
-            "https://github.com/cjber/ground-aoe-forever/extra/",
+            "git@github.com:cjber/example-forever/extra.git",
+            "https://github.com/cjber/owner/example-forever.git",
+            "https://github.com/cjber/example-forever/extra/",
         ):
             with self.subTest(remote=remote):
                 git(self.root, "remote", "set-url", "origin", remote)
                 self.assertIsNone(check_core_shared.repo_from_git())
 
     def test_unmapped_consumer_full_check_rejects_no_vendored_files(self):
-        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/ground-aoe-forever.git")
+        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/example-forever.git")
         for path in check_core_shared.paths_for(self.root.name):
             (self.root / path).unlink()
         self.commit("no vendored files")
@@ -261,18 +261,18 @@ class CheckCoreSharedTest(unittest.TestCase):
             self.run_check()
 
     def test_unmapped_cjber_consumer_is_inferred_from_git(self):
-        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/ground-aoe-forever.git")
+        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/example-forever.git")
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
         self.assertIn("23 vendored files match", out)
 
     def test_unmapped_consumer_can_be_named_explicitly(self):
-        code, out = self.run_check("--repo", "ground-aoe-forever")
+        code, out = self.run_check("--repo", "example-forever")
         self.assertEqual(code, 0, out)
         self.assertIn("23 vendored files match", out)
 
     def test_unmapped_consumer_checks_only_the_paths_it_has(self):
-        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/ground-aoe-forever.git")
+        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/example-forever.git")
         keep = {"tools/check_core_shared.py", ".github/workflows/core-shared-drift.yml"}
         for path in check_core_shared.paths_for(self.root.name):
             if path not in keep:
@@ -283,7 +283,7 @@ class CheckCoreSharedTest(unittest.TestCase):
         self.assertIn("2 vendored files match", out)
 
     def test_unmapped_consumer_fails_a_hand_edit(self):
-        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/ground-aoe-forever.git")
+        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/example-forever.git")
         self.write("tools/deadcode.py", b"edited here\n")
         self.commit("hand edit")
         code, out = self.run_check()
@@ -291,7 +291,7 @@ class CheckCoreSharedTest(unittest.TestCase):
         self.assertIn("tools/deadcode.py: consumer", out)
 
     def test_unmapped_consumer_base_ignores_lag_and_fails_a_deletion(self):
-        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/ground-aoe-forever.git")
+        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/example-forever.git")
         self.core["tools/check_client_load.py"] = b"core client load, newer\n"
         self.write("Core/Own.lua", b"own, changed\n")
         self.commit("unrelated")
@@ -306,7 +306,7 @@ class CheckCoreSharedTest(unittest.TestCase):
         self.assertIn("tools/blizzard_fonts.txt: missing here", out)
 
     def test_unmapped_consumer_requires_the_gate_invocations_for_the_scripts_it_has(self):
-        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/ground-aoe-forever.git")
+        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/example-forever.git")
         self.write("tools/typecheck.sh", b"true\n")
         self.commit("remove invocations")
         code, out = self.run_check()
@@ -315,7 +315,7 @@ class CheckCoreSharedTest(unittest.TestCase):
         self.assertIn("tools/check_font_glyphs.py: tools/typecheck.sh never runs it", out)
 
     def test_repo_from_git_rejects_non_cjber_remotes(self):
-        git(self.root, "remote", "set-url", "origin", "git@github.com:someone/ground-aoe-forever.git")
+        git(self.root, "remote", "set-url", "origin", "git@github.com:someone/example-forever.git")
         self.assertIsNone(check_core_shared.repo_from_git())
 
     def test_repo_from_git_normalizes_supported_remote_forms(self):
