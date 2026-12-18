@@ -288,16 +288,39 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def has_open(pid: int, st: os.stat_result) -> bool:
+    """Whether `pid` has the file `st` describes open."""
+    try:
+        fds = list(Path(f"/proc/{pid}/fd").iterdir())
+    except OSError:
+        return False
+    for fd in fds:
+        try:
+            other = fd.stat()
+        except OSError:
+            continue
+        if (other.st_dev, other.st_ino) == (st.st_dev, st.st_ino):
+            return True
+    return False
+
+
 def lock_holder(handle) -> str:
     """Who holds the flock on `handle`'s file, from /proc/locks; a pid outside this pid namespace is not shown."""
     st = os.fstat(handle.fileno())
-    inode = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
     try:
         locks = Path("/proc/locks").read_text().splitlines()
     except OSError:
         locks = []
-    # "1: FLOCK  ADVISORY  WRITE 109205 00:2a:1234 0 EOF"; a waiter's line has "->" after the number
-    pids = sorted({int(f[4]) for f in (line.split() for line in locks) if len(f) > 5 and f[5] == inode and f[4] != "0"})
+    # "1: FLOCK  ADVISORY  WRITE 109205 00:2a:1234 0 EOF"; a waiter's line has "->" after the number. The device
+    # there is the superblock's, which on btrfs is not the st_dev stat reports, so a lock on this inode number counts
+    # only when its pid has this very file open.
+    pids = sorted(
+        {
+            int(f[4])
+            for f in (line.split() for line in locks)
+            if len(f) > 5 and f[5].endswith(f":{st.st_ino}") and f[4] != "0" and has_open(int(f[4]), st)
+        }
+    )
     handle.seek(0)
     record = handle.read().strip()
     holders = []
