@@ -378,11 +378,11 @@ class CaptureTest(unittest.TestCase):
         fcntl.flock(held, fcntl.LOCK_EX)
         queue = Path(f"{lock}.queue")
         queue.mkdir()
-        (queue / f"{1:020d}-999999999").touch()  # a dead pid that arrived first
+        (queue / f"{1:020d}-999999999-1").touch()  # a dead pid that arrived first
         order, stacks = [], []
 
         def live():
-            return [t for t in queue.iterdir() if not t.name.endswith("-999999999")]
+            return [t for t in queue.iterdir() if not t.name.endswith("-999999999-1")]
 
         def waiter(name):
             stack = contextlib.ExitStack()

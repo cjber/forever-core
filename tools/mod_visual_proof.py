@@ -336,16 +336,22 @@ def lock_holder(handle) -> str:
     return ", ".join(holders) or "an unknown holder"
 
 
-def alive(pid: int) -> bool:
-    return Path(f"/proc/{pid}").exists()
+def start_ticks(pid: int) -> str:
+    """The process's start time in clock ticks (field 22 of /proc/<pid>/stat), empty when it is gone.
+
+    A ticket names it so a reused pid does not keep a dead waiter's ticket alive."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19]
+    except (OSError, IndexError):
+        return ""
 
 
 def queue_position(queue: Path, mine: str) -> int:
     """1-based place of ticket `mine` among the live tickets in `queue`, oldest first; dead ones are removed."""
     place = 0
     for ticket in sorted(queue.iterdir(), key=lambda t: t.name):
-        pid = ticket.name.rsplit("-", 1)[-1]
-        if not (pid.isdigit() and alive(int(pid))):
+        _, pid, ticks = f"{ticket.name}--".split("-")[:3]
+        if not (pid.isdigit() and ticks and start_ticks(int(pid)) == ticks):
             ticket.unlink(missing_ok=True)
             continue
         place += 1
@@ -357,7 +363,7 @@ def queue_position(queue: Path, mine: str) -> int:
 def acquire_lock(stack: ExitStack, lock_path: str, root: Path) -> None:
     """Take the exclusive flock in arrival order, polling without blocking so the wait can say who holds it.
 
-    The flock is the mutual exclusion; a ticket in `<lock>.queue/` (named by arrival time and pid) only orders the
+    The flock is the mutual exclusion; a ticket in `<lock>.queue/` (arrival time, pid, pid start time) only orders the
     waiters: just the oldest live ticket polls the flock, and a ticket whose pid is gone is skipped. A bare `flock`
     on the file is still excluded by the flock itself. The holder (repository, pid, start time) is written into the
     file once acquired. The wait names the holders the kernel reports, using that record only for the pid it names:
@@ -366,7 +372,7 @@ def acquire_lock(stack: ExitStack, lock_path: str, root: Path) -> None:
     handle = stack.enter_context(open(lock_path, "a+"))
     queue = Path(f"{lock_path}.queue")
     queue.mkdir(exist_ok=True)
-    mine = f"{time.time_ns():020d}-{os.getpid()}"
+    mine = f"{time.time_ns():020d}-{os.getpid()}-{start_ticks(os.getpid())}"
     (queue / mine).touch()
     stack.callback((queue / mine).unlink, missing_ok=True)
     started = reported = time.monotonic()
