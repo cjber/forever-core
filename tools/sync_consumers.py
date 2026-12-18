@@ -40,17 +40,17 @@ from check_consumers import (
     FLEET_COMMAND,
     PR_PIN_GATE,
     PR_PIN_GATE_COMMAND,
+    RELEASE_STEPS,
     SPEEDPATROL_WORKFLOW,
-    TAG_STEP,
     VERSION_COMMAND,
     changelog_check_step,
+    core_step,
     gazette_edit,
     has_pr_pin_gate,
     missing_version_steps,
     pkgmeta_field,
     speedpatrol_edit,
     speedpatrol_version,
-    tag_step,
     workflow_step,
 )
 from check_core_shared import CONSUMER_ROOT, VENDORED, source
@@ -476,25 +476,28 @@ def sync_pkgmeta_ignore(root, repo, dry_run):
     return 1
 
 
-def sync_tag_step(root, repo, dry_run):
-    """Replace `repo`'s manual-release tag step with core's own, returning whether it changed.
+def sync_release_steps(root, repo, dry_run):
+    """Replace each of `repo`'s RELEASE_STEPS with core's own, returning whether any changed.
 
-    A workflow without the step (Kiln Forever's own build) is left alone: it has no manual release to tag.
+    A workflow without a step (Kiln Forever's own build) is left alone there: it has no manual release to tag.
     """
     path = root / RELEASE_WORKFLOW
     if not path.is_file():
         return 0
-    text = path.read_text(encoding="utf-8")
-    found = workflow_step(text, TAG_STEP)
-    if found is None:
+    original = text = path.read_text(encoding="utf-8")
+    for name in RELEASE_STEPS:
+        found = workflow_step(text, name)
+        if found is None:
+            continue
+        start, end, indent = found
+        step = core_step(name, indent)
+        if text[start:end] != step:
+            print(f"{repo}: {RELEASE_WORKFLOW}: {name}")
+            text = text[:start] + step + text[end:]
+    if text == original:
         return 0
-    start, end, indent = found
-    step = tag_step(indent)
-    if text[start:end] == step:
-        return 0
-    print(f"{repo}: {RELEASE_WORKFLOW}: {TAG_STEP}")
     if not dry_run:
-        path.write_text(text[:start] + step + text[end:], encoding="utf-8")
+        path.write_text(text, encoding="utf-8")
     return 1
 
 
@@ -595,7 +598,7 @@ def main(argv=None):
                 changed += sync_release_gate(root, repo, arguments.dry_run)
                 changed += sync_fleet_hold(root, repo, arguments.dry_run)
                 changed += sync_pr_pin_gate(root, repo, arguments.dry_run)
-                changed += sync_tag_step(root, repo, arguments.dry_run)
+                changed += sync_release_steps(root, repo, arguments.dry_run)
                 changed += sync_version_step(root, repo, arguments.dry_run)
                 # Last: the Gazette steps go directly above each package build, after the version and embed steps.
                 changed += sync_gazette(root, repo, arguments.dry_run)

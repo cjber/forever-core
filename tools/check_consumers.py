@@ -92,6 +92,8 @@ CHANGELOG_CHECK_COMMAND = "tools/changelog.py --check"
 # The step a manual release tags its commit with. It is the same shell in every repo, so core's own release.yml is its
 # source and each consumer's copy must match it once reindented.
 TAG_STEP = "Tag a manual release"
+# The release steps a consumer carries byte for byte from core's own release.yml.
+RELEASE_STEPS = (TAG_STEP, "Refuse a commit with another tag")
 
 
 def digest(data):
@@ -1025,16 +1027,16 @@ def workflow_step(text, name):
     return match.start(), end, indent
 
 
-def tag_step(indent):
-    """Core's own manual-release tag step, reindented to `indent`."""
+def core_step(name, indent):
+    """Core's own release step `name`, reindented to `indent`."""
     text = (CORE_ROOT / RELEASE_WORKFLOW).read_text(encoding="utf-8")
-    start, end, own = workflow_step(text, TAG_STEP)
+    start, end, own = workflow_step(text, name)
     lines = text[start:end].splitlines(keepends=True)
     return "".join(indent + line[len(own) :] if line.startswith(own) else line for line in lines)
 
 
-def check_tag_step(repo, revision, local):
-    """A consumer's manual release tags its commit with core's own step, byte for byte once reindented."""
+def check_release_steps(repo, revision, local):
+    """A consumer's release tags and guards its commit with core's own RELEASE_STEPS, byte for byte once reindented."""
     path = consumer_path(repo, RELEASE_WORKFLOW)
     data, error = read_consumer(repo, path, revision, local)
     if error:
@@ -1042,13 +1044,16 @@ def check_tag_step(repo, revision, local):
     if data is None:
         return []
     text = data.decode("utf-8", "replace")
-    found = workflow_step(text, TAG_STEP)
-    if found is None:
-        return [f"{repo}: {path}: no `- name: {TAG_STEP}` step; run tools/sync_consumers.py"]
-    start, end, indent = found
-    if text[start:end] != tag_step(indent):
-        return [f"{repo}: {path}: `{TAG_STEP}` differs from core's; run tools/sync_consumers.py"]
-    return []
+    failures = []
+    for name in RELEASE_STEPS:
+        found = workflow_step(text, name)
+        if found is None:
+            failures.append(f"{repo}: {path}: no `- name: {name}` step; run tools/sync_consumers.py")
+            continue
+        start, end, indent = found
+        if text[start:end] != core_step(name, indent):
+            failures.append(f"{repo}: {path}: `{name}` differs from core's; run tools/sync_consumers.py")
+    return failures
 
 
 def canonical_visual_workflow():
@@ -1245,7 +1250,7 @@ def main(argv=None):
             continue
         failures += check_release_gate(repo, revisions[repo], arguments.local)
         failures += check_pr_pin_gate(repo, revisions[repo], arguments.local)
-        failures += check_tag_step(repo, revisions[repo], arguments.local)
+        failures += check_release_steps(repo, revisions[repo], arguments.local)
     # Any consumer's own CI may run the package check; each such step must be authenticated, whether or not the addon
     # publishes a visual-proof workflow.
     for repo, revision in revisions.items():

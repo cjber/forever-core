@@ -146,17 +146,14 @@ jobs:
           # can outrank a lightweight one in its sort. Refuse before creating a new tag on a commit that already
           # carries another tag, so the checked ZIP cannot be attached to the wrong release.
           # A full release promotes its own beta, so the same version's beta tags (v1.2.3-beta.N for v1.2.3) may sit on
-          # the commit; the packager sorts a beta tag ahead of its release, so they are deleted from this checkout
-          # (never from the repository) before the packager reads the tags.
+          # the commit; the next step deletes them from this checkout before the packager reads the tags.
           tags=$(git tag --points-at "$RELEASE_COMMIT")
           other=""
           while IFS= read -r tag; do
             if [ -z "$tag" ] || [ "$tag" = "$RELEASE_TAG" ]; then
               continue
             fi
-            if grep -Eq "^${RELEASE_TAG//./\\.}-beta\\.[0-9]+$" <<< "$tag"; then
-              git tag --delete "$tag" > /dev/null
-            else
+            if ! grep -Eq "^${RELEASE_TAG//./\\.}-beta\\.[0-9]+$" <<< "$tag"; then
               other="${other:+$other }$tag"
             fi
           done <<< "$tags"
@@ -192,6 +189,34 @@ jobs:
           # The packager reads the version from the tag on the checked-out commit. The full-history checkout
           # already holds a tag that existed before this run, so only a new one is created here.
           git rev-parse -q --verify "refs/tags/$RELEASE_TAG" > /dev/null || git tag "$RELEASE_TAG" "$RELEASE_COMMIT"
+      # The packager and toc_version name the build after a tag on the commit: on a tag push the pushed one, on a manual
+      # release the first in their sort, which any other tag can outrank. So the commit may carry only the release tag
+      # and, for a full release that promotes its own beta, that version's beta tags (v1.2.3-beta.N for v1.2.3), which
+      # are deleted from this checkout (never from the repository) so the build is named after the release.
+      - name: Refuse a commit with another tag
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_COMMIT: ${{ steps.target.outputs.commit }}
+        run: |
+          if [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" != "$RELEASE_COMMIT" ]; then
+            echo "::error::$RELEASE_TAG does not name $RELEASE_COMMIT in this checkout."
+            exit 1
+          fi
+          other=""
+          for tag in $(git tag --points-at "$RELEASE_COMMIT"); do
+            if [ "$tag" = "$RELEASE_TAG" ]; then
+              continue
+            fi
+            if grep -Eq "^${RELEASE_TAG//./\\.}-beta\\.[0-9]+$" <<< "$tag"; then
+              git tag --delete "$tag" > /dev/null
+            else
+              other="${other:+$other }$tag"
+            fi
+          done
+          if [ -n "$other" ]; then
+            echo "::error::$RELEASE_COMMIT already carries $other; release a commit with no other tag."
+            exit 1
+          fi
       - uses: ./.github/actions/toolchain # zizmor: ignore[self-repository] actionlint 1.7.12 predates $/
         with:
           tools: lua
