@@ -560,6 +560,18 @@ class TagStepTest(unittest.TestCase):
         self.assertEqual(self.check(), [])
         self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 0)
 
+    def test_the_sync_adds_a_missing_guard_after_the_tag_step(self):
+        guard = check_consumers.workflow_step(STALE_TAG_STEP, check_consumers.RELEASE_STEPS[1])
+        self.workflow.write_text(STALE_TAG_STEP[: guard[0]] + STALE_TAG_STEP[guard[1] :], encoding="utf-8")
+        self.assertIn("no `- name: Refuse a commit with another tag` step", self.check()[1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 1)
+        text = self.workflow.read_text(encoding="utf-8")
+        self.assertIn(
+            check_consumers.core_step(check_consumers.RELEASE_STEPS[1], "      ") + "      # The packager", text
+        )
+        self.assertEqual(self.check(), [])
+
     def test_a_workflow_without_the_steps_is_left_alone(self):
         self.workflow.write_text(KILN_RELEASE_WORKFLOW, encoding="utf-8")
         self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 0)
@@ -683,8 +695,21 @@ class TagStepTest(unittest.TestCase):
             self.assertIn(f"already carries {other};", result.stdout)
 
     def test_the_guard_refuses_a_release_tag_on_another_commit(self):
-        result, _left = self.refuse((), "v1.0.1")
+        repo = Path(self.tmp.name) / "git-v1.0.1-"
+        self.refuse((), "v1.0.1")
+        subprocess.run(["git", "commit", "--quiet", "--allow-empty", "-m", "next"], cwd=repo, check=True)
+        subprocess.run(["git", "tag", "v1.0.1"], cwd=repo, check=True)
+        first = subprocess.run(["git", "rev-parse", "HEAD~"], cwd=repo, check=True, capture_output=True, text=True)
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", self.step_script(check_consumers.RELEASE_STEPS[1])],
+            cwd=repo,
+            env={**os.environ, "RELEASE_TAG": "v1.0.1", "RELEASE_COMMIT": first.stdout.strip()},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("v1.0.1 does not name", result.stdout)
 
 
 if __name__ == "__main__":

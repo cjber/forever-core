@@ -479,21 +479,28 @@ def sync_pkgmeta_ignore(root, repo, dry_run):
 def sync_release_steps(root, repo, dry_run):
     """Replace each of `repo`'s RELEASE_STEPS with core's own, returning whether any changed.
 
-    A workflow without a step (Kiln Forever's own build) is left alone there: it has no manual release to tag.
+    A missing step goes directly after the one before it. A workflow without the first (Kiln Forever's own build) is
+    left alone: it has no manual release to tag.
     """
     path = root / RELEASE_WORKFLOW
     if not path.is_file():
         return 0
     original = text = path.read_text(encoding="utf-8")
+    previous = None  # (end, indent) of the step before
     for name in RELEASE_STEPS:
         found = workflow_step(text, name)
         if found is None:
-            continue
-        start, end, indent = found
+            if previous is None:
+                return 0
+            start = end = previous[0]
+            indent = previous[1]
+        else:
+            start, end, indent = found
         step = core_step(name, indent)
         if text[start:end] != step:
             print(f"{repo}: {RELEASE_WORKFLOW}: {name}")
             text = text[:start] + step + text[end:]
+        previous = (start + len(step), indent)
     if text == original:
         return 0
     if not dry_run:
