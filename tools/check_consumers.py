@@ -37,6 +37,7 @@ drifts the same way:
   checks both carry `Libs/ForeverCore/` (docs/dependency-transition.md).
 - A consumer whose root TOC opts in with `## X-AddonGazette: 1` must wrap each package build in its `release.yml` and
   `ci.yml` in core's Addon Gazette steps (`gazette_edit`), and one that does not must carry none of them.
+- A consumer's `.github/workflows/speedpatrol.yml` installs the `speedpatrol@X` that `tools/toolchain.json` pins.
 
 
 Those shared copies are compared by `forever_tools.core_pin`, the same function the vendored package check runs in each
@@ -828,6 +829,38 @@ def check_gazette(repo, revision, local):
     return failures
 
 
+SPEEDPATROL_WORKFLOW = ".github/workflows/speedpatrol.yml"
+SPEEDPATROL_PACKAGE = re.compile(r"^(?P<head>[ \t]*package:[ \t]*speedpatrol@)\S+", re.MULTILINE)
+TOOLCHAIN = CORE_ROOT / "tools" / "toolchain.json"
+
+
+def speedpatrol_version():
+    """The speedpatrol npm version tools/toolchain.json pins, the one every consumer's workflow installs."""
+    return json.loads(TOOLCHAIN.read_text(encoding="utf-8"))["tools"]["speedpatrol"]["version"]
+
+
+def speedpatrol_edit(text, version):
+    """`text` with its `package: speedpatrol@X` line set to `version`; unchanged when it carries no such line."""
+    return SPEEDPATROL_PACKAGE.sub(lambda match: match["head"] + version, text)
+
+
+def check_speedpatrol(repo, revision, local):
+    """A consumer's speedpatrol workflow installs the speedpatrol version core's toolchain pins."""
+    path = consumer_path(repo, SPEEDPATROL_WORKFLOW)
+    data, error = read_consumer(repo, path, revision, local)
+    if error:
+        return [f"{repo}: {path}: {error}"]
+    if data is None:
+        return []
+    text = data.decode("utf-8", "replace")
+    version = speedpatrol_version()
+    if SPEEDPATROL_PACKAGE.search(text) is None:
+        return [f"{repo}: {path}: no `package: speedpatrol@{version}` line"]
+    if speedpatrol_edit(text, version) != text:
+        return [f"{repo}: {path}: must install speedpatrol@{version}, the version tools/toolchain.json pins"]
+    return []
+
+
 # A step that never runs: GitHub evaluates `if:` and skips the step on a false literal.
 NEVER = {"false", "${{ false }}", "${{false}}"}
 
@@ -1219,6 +1252,7 @@ def main(argv=None):
         failures += check_consumer_gates(repo, revision, arguments.local)
         failures += check_embed(repo, revision, arguments.local)
         failures += check_gazette(repo, revision, arguments.local)
+        failures += check_speedpatrol(repo, revision, arguments.local)
         failures += check_version_step(repo, revision, arguments.local)
 
     if failures:

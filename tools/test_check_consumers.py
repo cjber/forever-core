@@ -910,6 +910,40 @@ class GazetteCheckTest(unittest.TestCase):
         self.assertIn("release.yml: opts in to Addon Gazette but runs no BigWigs package build", failures[0])
 
 
+class SpeedpatrolCheckTest(unittest.TestCase):
+    """A consumer's speedpatrol workflow installs the version core's toolchain pins."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.checkouts = Path(self.tmp.name)
+        self.workflow = self.checkouts / "tweaks-forever" / check_consumers.SPEEDPATROL_WORKFLOW
+        self.workflow.parent.mkdir(parents=True)
+
+    def write(self, version):
+        self.workflow.write_text(f"steps:\n  - with:\n      rounds: 3\n      package: speedpatrol@{version}\n")
+
+    def check(self):
+        return check_consumers.check_speedpatrol("tweaks-forever", "main", self.checkouts)
+
+    def test_a_consumer_without_the_workflow_passes(self):
+        self.assertEqual(self.check(), [])
+
+    def test_the_pinned_version_passes(self):
+        self.write(check_consumers.speedpatrol_version())
+        self.assertEqual(self.check(), [])
+
+    def test_a_drifted_version_fails(self):
+        self.write("0.0.1")
+        failures = self.check()
+        self.assertEqual(len(failures), 1)
+        self.assertIn(f"must install speedpatrol@{check_consumers.speedpatrol_version()}", failures[0])
+
+    def test_a_workflow_with_no_package_line_fails(self):
+        self.workflow.write_text("steps: []\n")
+        self.assertIn("no `package: speedpatrol@", self.check()[0])
+
+
 class VersionStepCheckTest(unittest.TestCase):
     """The version step is required above a packager that builds, not above an upload-only one."""
 
