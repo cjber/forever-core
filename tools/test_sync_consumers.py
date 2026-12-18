@@ -841,6 +841,39 @@ class GazetteSyncTest(unittest.TestCase):
         self.assertEqual(self.check(), [])
 
 
+class SpeedpatrolSyncTest(unittest.TestCase):
+    """The sync sets each speedpatrol workflow to the version tools/toolchain.json pins."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.checkouts = Path(self.tmp.name)
+        self.root = self.checkouts / "legacy-forever"
+        self.workflow = self.root / sync.SPEEDPATROL_WORKFLOW
+        self.workflow.parent.mkdir(parents=True)
+        self.workflow.write_text("steps:\n  - with:\n      rounds: 3\n      package: speedpatrol@0.0.1\n")
+
+    def run_sync(self, dry_run=False):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return sync.sync_speedpatrol(self.root, "legacy-forever", dry_run=dry_run)
+
+    def check(self):
+        return check_consumers.check_speedpatrol("legacy-forever", "main", self.checkouts)
+
+    def test_the_sync_moves_the_pin_and_is_idempotent(self):
+        self.assertEqual(len(self.check()), 1)
+        self.assertEqual(self.run_sync(dry_run=True), 1)
+        self.assertEqual(len(self.check()), 1)
+        self.assertEqual(self.run_sync(), 1)
+        self.assertEqual(self.check(), [])
+        self.assertIn("rounds: 3", self.workflow.read_text())
+        self.assertEqual(self.run_sync(), 0)
+
+    def test_a_consumer_without_the_workflow_is_left_alone(self):
+        self.workflow.unlink()
+        self.assertEqual(self.run_sync(), 0)
+
+
 class PrPinGateTest(unittest.TestCase):
     """The sync inserts the release-prep ForeverCore pin gate into consumers' CI workflows."""
 
