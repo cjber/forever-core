@@ -292,15 +292,25 @@ def distance(a: list[int], b: list[int]) -> float:
 
 def gallery_drift(expected: list[tuple[Image, list[int]]], live: list[tuple[str, str, list[int]]]) -> list[str]:
     """Missing, extra, misordered and mistitled images; live entries are (title, description, fingerprint)."""
-    found, matched, used = [], [], set()
-    for image, print_ in expected:
-        best = min(((distance(print_, p), j) for j, (_, _, p) in enumerate(live) if j not in used), default=None)
-        if best is None or best[0] > IMAGE_TOLERANCE:
+    # Pair the closest images first across the whole gallery, so two similar screenshots each take
+    # their own card instead of the first one claiming the other's.
+    pairs = sorted(
+        (d, i, j)
+        for i, (_, print_) in enumerate(expected)
+        for j, (_, _, p) in enumerate(live)
+        if (d := distance(print_, p)) <= IMAGE_TOLERANCE
+    )
+    card: dict[int, int] = {}
+    for _, i, j in pairs:
+        if i not in card and j not in card.values():
+            card[i] = j
+    found, matched, used = [], [], set(card.values())
+    for i, (image, _) in enumerate(expected):
+        if i not in card:
             found.append(f"missing {image.file}")
             continue
-        used.add(best[1])
-        matched.append((image, best[1]))
-        title, description, _ = live[best[1]]
+        matched.append((image, card[i]))
+        title, description, _ = live[card[i]]
         if image.title and plain(image.title) != plain(title):
             found.append(f"title of {image.file}: repo {plain(image.title)!r}, store {plain(title)!r}")
         if image.description and plain(image.description) != plain(description):
