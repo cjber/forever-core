@@ -115,7 +115,7 @@ the description (lines containing `forever-family` dropped), `media/icon-400.png
 `docs/gallery.md`. Each addon's `store-drift` workflow (forever-core `.github/actions/store-drift`) compares that copy
 with the live page through the Core API on every push to `main` and daily, and keeps one issue labelled `store-drift`
 naming each field that differs. CurseForge has no API to write a page, so the coordinator applies the repository copy
-on the author site through fastbrowse, one page at a time at human pace.
+on the author site through fastbrowse, one page at a time at human pace. Run it as `keys run fastbrowse-dev -- fastbrowse --extension --start <author-site URL> "<task>"`: it drives the user's signed-in Chrome in a hidden window, so it needs no sign-in or cloud profile. A hook refuses that route to subagents, so the coordinator's own session runs it.
 
 - **Descriptions.** Paste the file in Markdown mode at `https://authors.curseforge.com/#/projects/<ID>/description`.
 - **Gallery.** Upload each missing image (title from its alt text, under 128 characters, under 2 MB: stage a lossless
