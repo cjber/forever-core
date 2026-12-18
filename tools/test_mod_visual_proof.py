@@ -267,6 +267,40 @@ class CheckTest(unittest.TestCase):
         repo.base = "0123456789abcdef0123456789abcdef01234567"
         self.assertEqual(repo.check(), 0)
 
+    def test_a_proof_from_another_digest_scheme_says_so(self):
+        repo = Repo()
+        repo.prove()
+        proof = json.loads((repo.root / mvp.PROOF).read_text())
+        (repo.root / mvp.PROOF).write_text(json.dumps({**proof, "input_digest": "0" * 64, "digest_scheme": 2}))
+        repo.commit("older tool")
+        problems = mvp.verify(repo.root)
+        self.assertTrue(any("digest scheme 2" in p and "pins" in p for p in problems), problems)
+
+    def test_a_stale_proof_from_this_digest_scheme_blames_only_the_files(self):
+        repo = Repo()
+        repo.prove()
+        repo.write("src/main/Mod.java", "class Mod { int y; }\n")
+        repo.commit("more code")
+        problems = mvp.verify(repo.root)
+        self.assertTrue(any("stale" in p for p in problems), problems)
+        self.assertFalse(any("scheme" in p for p in problems), problems)
+
+    def test_a_capture_record_from_another_digest_scheme_says_so(self):
+        repo = Repo()
+        pending = repo.root.parent / f"{repo.root.name}-pending.json"
+        self.assertEqual(mvp.main(["--repo", str(repo.root), "capture", "--out", str(pending)]), 0)
+        run = json.loads(pending.read_text())
+        del run["digest_scheme"]
+        pending.write_text(json.dumps({**run, "input_digest": "0" * 64}))
+        verdicts = repo.root.parent / f"{repo.root.name}-verdicts.json"
+        verdicts.write_text(json.dumps(VERDICTS))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            args = ["record", "--pending", str(pending), "--verdicts", str(verdicts)]
+            code = mvp.main(["--repo", str(repo.root), *args])
+        self.assertEqual(code, 1)
+        self.assertIn("before digest schemes were recorded", err.getvalue())
+
     def test_reviewer_must_be_named(self):
         repo = Repo()
         verdicts = {**VERDICTS, "reviewer": "someone"}
@@ -309,10 +343,10 @@ class CaptureTest(unittest.TestCase):
             self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 0)
         self.assertTrue(lock.exists())
 
-    def test_a_waiting_capture_names_the_holder_then_takes_the_lock(self):
+    def wait_on_held_lock(self, record: str) -> str:
         repo = Repo()
         lock = repo.root.parent / f"{repo.root.name}-held.lock"
-        lock.write_text("other-mod pid 1 since then\n")
+        lock.write_text(record)
         held = open(lock, "a+")
         fcntl.flock(held, fcntl.LOCK_EX)
         release = threading.Timer(0.3, lambda: (fcntl.flock(held, fcntl.LOCK_UN), held.close()))
@@ -323,9 +357,18 @@ class CaptureTest(unittest.TestCase):
             with mock.patch.object(mvp, "LOCK_REPORT_S", 0.1), contextlib.redirect_stdout(out):
                 self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 0)
         release.join()
-        self.assertIn("held by other-mod pid 1", out.getvalue())
         self.assertIn(f"{repo.root.name} pid {os.getpid()}", lock.read_text())
         self.assertNotIn("other-mod", lock.read_text())
+        return out.getvalue()
+
+    def test_a_waiting_capture_names_the_recorded_holder_then_takes_the_lock(self):
+        out = self.wait_on_held_lock(f"other-mod pid {os.getpid()} since then\n")
+        self.assertIn(f"held by other-mod pid {os.getpid()} since then", out)
+
+    def test_a_waiting_capture_names_the_live_holder_not_a_dead_one_in_the_record(self):
+        out = self.wait_on_held_lock("other-mod pid 999999999 since then\n")
+        self.assertIn(f"held by pid {os.getpid()} (", out)
+        self.assertNotIn("other-mod", out)
 
     def test_the_capture_script_runs_muted(self):
         repo = Repo()

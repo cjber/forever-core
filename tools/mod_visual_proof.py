@@ -33,6 +33,10 @@ Verdicts file:
      "coverage": {"verdict": "pass", "note": "every README feature is shown"},
      "images": {"docs/screenshots/a.png": {"checks": {"LOOK-1": "pass", ...}, "note": "what it shows"}}}
 
+The digest rules have a scheme number (`DIGEST_SCHEME`), written into the capture record and the proof, so a digest
+mismatch against a record or proof from a tool with other rules names the possible version mismatch: run the tool
+from the forever-core commit the repository's workflow pins.
+
 There is no label or flag that waives the check. Exit status: 0 pass or not required, 1 failure, 2 usage error.
 """
 
@@ -71,6 +75,9 @@ LOCK_REPORT_S = 60.0
 MUTED = {"SDL_AUDIODRIVER": "dummy", "ALSOFT_DRIVERS": "null"}  # MOD-11b: a background game never plays sound
 MIN_CAPTURE_WIDTH = 1280  # LOOK-8
 ICON_SIZE = 400  # LOOK-10
+# Raise it whenever `digest` or `content_id` would give the same tree another value: 1 hid the store ids, 2 also the
+# Terraria, Minecraft and Stardew release versions (#1297), 3 also the packwiz pack version (#1302).
+DIGEST_SCHEME = 3
 REVIEWER = re.compile(r"^(person|model):\S+$")
 ZERO_SHA = re.compile(r"^0+$")
 
@@ -205,7 +212,7 @@ def verify(root: Path) -> list[str]:
         if source and has_commit(root, source):
             moved = [p for p in changed(root, source) if not not_visible(p)]
             stale += f": {', '.join(moved[:10])}{' ...' if len(moved) > 10 else ''}"
-        problems.append(f"input_digest is stale, {stale}; capture and review again")
+        problems.append(f"input_digest is stale, {stale}; capture and review again{scheme_mismatch(proof)}")
     review = proof.get("review") or {}
     if not REVIEWER.match(str(review.get("reviewer", ""))):
         problems.append("review.reviewer must be 'person:<login>' or 'model:<model id>'")
@@ -261,6 +268,18 @@ def check(root: Path, base: str | None) -> int:
     return 1 if problems else 0
 
 
+def scheme_mismatch(record: dict) -> str:
+    """Why a digest mismatch may be the tool's version, not the files: empty when the record has this tool's scheme."""
+    scheme = record.get("digest_scheme")
+    if scheme == DIGEST_SCHEME:
+        return ""
+    written = f"digest scheme {scheme}" if scheme else "a tool from before digest schemes were recorded"
+    return (
+        f" (or, if nothing changed, a tool version mismatch: it was written with {written} and this tool computes"
+        f" scheme {DIGEST_SCHEME}; run this tool from the forever-core commit the repository's workflow pins)"
+    )
+
+
 def pending_path(root: Path) -> Path:
     return Path(git(root, "rev-parse", "--absolute-git-dir").strip()) / "visual-proof-pending.json"
 
@@ -269,11 +288,60 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def has_open(pid: int, st: os.stat_result) -> bool:
+    """Whether `pid` has the file `st` describes open."""
+    try:
+        fds = list(Path(f"/proc/{pid}/fd").iterdir())
+    except OSError:
+        return False
+    for fd in fds:
+        try:
+            other = fd.stat()
+        except OSError:
+            continue
+        if (other.st_dev, other.st_ino) == (st.st_dev, st.st_ino):
+            return True
+    return False
+
+
+def lock_holder(handle) -> str:
+    """Who holds the flock on `handle`'s file, from /proc/locks; a pid outside this pid namespace is not shown."""
+    st = os.fstat(handle.fileno())
+    try:
+        locks = Path("/proc/locks").read_text().splitlines()
+    except OSError:
+        locks = []
+    # "1: FLOCK  ADVISORY  WRITE 109205 00:2a:1234 0 EOF"; a waiter's line has "->" after the number. The device
+    # there is the superblock's, which on btrfs is not the st_dev stat reports, so a lock on this inode number counts
+    # only when its pid has this very file open.
+    pids = sorted(
+        {
+            int(f[4])
+            for f in (line.split() for line in locks)
+            if len(f) > 5 and f[5].endswith(f":{st.st_ino}") and f[4] != "0" and has_open(int(f[4]), st)
+        }
+    )
+    handle.seek(0)
+    record = handle.read().strip()
+    holders = []
+    for pid in pids:
+        if f" pid {pid} " in f" {record} ":
+            holders.append(record)
+            continue
+        try:
+            cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            cmd = ""
+        holders.append(f"pid {pid} ({cmd})" if cmd else f"pid {pid}")
+    return ", ".join(holders) or "an unknown holder"
+
+
 def acquire_lock(stack: ExitStack, lock_path: str, root: Path) -> None:
     """Take the exclusive flock without blocking, so the wait can say who holds it and for how long.
 
-    The holder (repository, pid, start time) is written into the file once acquired. The kernel drops the flock when
-    the holder exits, so a record left by a dead holder is simply overwritten by the next one."""
+    The holder (repository, pid, start time) is written into the file once acquired. The wait names the holders the
+    kernel reports, using that record only for the pid it names: the record outlives a holder that died, and a bare
+    `flock` on the same file takes the lock without writing one."""
     Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
     handle = stack.enter_context(open(lock_path, "a+"))
     started = reported = time.monotonic()
@@ -286,8 +354,7 @@ def acquire_lock(stack: ExitStack, lock_path: str, root: Path) -> None:
             time.sleep(LOCK_POLL_S)
             if time.monotonic() - reported >= LOCK_REPORT_S:
                 reported = time.monotonic()
-                handle.seek(0)
-                holder = handle.read().strip() or "an unknown holder"
+                holder = lock_holder(handle)
                 print(f"capture: waited {int(reported - started)}s for {lock_path}, held by {holder}", flush=True)
     handle.seek(0)
     handle.truncate()
@@ -328,6 +395,7 @@ def capture(root: Path, script: str, out: Path) -> int:
     )
     record = {
         "input_digest": digest(files),
+        "digest_scheme": DIGEST_SCHEME,
         "source_commit": git(root, "rev-parse", "HEAD").strip(),
         "capture": {"script": script, "where": where, "finished_at": now()},
         "images": images,
@@ -343,7 +411,7 @@ def record(root: Path, pending: Path, verdicts_path: Path) -> int:
     run = json.loads(pending.read_text(encoding="utf-8"))
     verdicts = json.loads(verdicts_path.read_text(encoding="utf-8"))
     if run["input_digest"] != digest(tree(root)):
-        raise ProofError("player-visible files changed since the capture; capture again")
+        raise ProofError(f"player-visible files changed since the capture; capture again{scheme_mismatch(run)}")
     reviewed = verdicts.get("images", {})
     images = []
     for image in run["images"]:
@@ -357,6 +425,7 @@ def record(root: Path, pending: Path, verdicts_path: Path) -> int:
         "schema": SCHEMA,
         "standard": STANDARD,
         "input_digest": run["input_digest"],
+        "digest_scheme": DIGEST_SCHEME,
         "source_commit": run["source_commit"],
         "capture": run["capture"],
         "review": {
