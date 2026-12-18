@@ -336,26 +336,64 @@ def lock_holder(handle) -> str:
     return ", ".join(holders) or "an unknown holder"
 
 
-def acquire_lock(stack: ExitStack, lock_path: str, root: Path) -> None:
-    """Take the exclusive flock without blocking, so the wait can say who holds it and for how long.
+def start_ticks(pid: int) -> str:
+    """The process's start time in clock ticks (field 22 of /proc/<pid>/stat), empty when it is gone.
 
-    The holder (repository, pid, start time) is written into the file once acquired. The wait names the holders the
-    kernel reports, using that record only for the pid it names: the record outlives a holder that died, and a bare
-    `flock` on the same file takes the lock without writing one."""
+    A ticket names it so a reused pid does not keep a dead waiter's ticket alive."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19]
+    except (OSError, IndexError):
+        return ""
+
+
+def queue_position(queue: Path, mine: str) -> int:
+    """1-based place of ticket `mine` among the live tickets in `queue`, oldest first; dead ones are removed."""
+    place = 0
+    for ticket in sorted(queue.iterdir(), key=lambda t: t.name):
+        _, pid, ticks = f"{ticket.name}--".split("-")[:3]
+        if not (pid.isdigit() and ticks and start_ticks(int(pid)) == ticks):
+            ticket.unlink(missing_ok=True)
+            continue
+        place += 1
+        if ticket.name == mine:
+            return place
+    return place + 1
+
+
+def acquire_lock(stack: ExitStack, lock_path: str, root: Path) -> None:
+    """Take the exclusive flock in arrival order, polling without blocking so the wait can say who holds it.
+
+    The flock is the mutual exclusion; a ticket in `<lock>.queue/` (arrival time, pid, pid start time) only orders the
+    waiters: just the oldest live ticket polls the flock, and a ticket whose pid is gone is skipped. A bare `flock`
+    on the file is still excluded by the flock itself. The holder (repository, pid, start time) is written into the
+    file once acquired. The wait names the holders the kernel reports, using that record only for the pid it names:
+    the record outlives a holder that died, and a bare `flock` takes the lock without writing one."""
     Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
     handle = stack.enter_context(open(lock_path, "a+"))
+    queue = Path(f"{lock_path}.queue")
+    queue.mkdir(exist_ok=True)
+    mine = f"{time.time_ns():020d}-{os.getpid()}-{start_ticks(os.getpid())}"
+    (queue / mine).touch()
+    stack.callback((queue / mine).unlink, missing_ok=True)
     started = reported = time.monotonic()
     print(f"capture: waiting for {lock_path}", flush=True)
     while True:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except BlockingIOError:
-            time.sleep(LOCK_POLL_S)
-            if time.monotonic() - reported >= LOCK_REPORT_S:
-                reported = time.monotonic()
-                holder = lock_holder(handle)
-                print(f"capture: waited {int(reported - started)}s for {lock_path}, held by {holder}", flush=True)
+        place = queue_position(queue, mine)
+        if place == 1:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                pass
+        time.sleep(LOCK_POLL_S)
+        if time.monotonic() - reported >= LOCK_REPORT_S:
+            reported = time.monotonic()
+            print(
+                f"capture: waited {int(reported - started)}s for {lock_path}, position {place} in the queue,"
+                f" held by {lock_holder(handle)}",
+                flush=True,
+            )
+    (queue / mine).unlink(missing_ok=True)
     handle.seek(0)
     handle.truncate()
     handle.write(f"{root.name} pid {os.getpid()} since {now()}\n")

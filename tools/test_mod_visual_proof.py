@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -369,6 +370,44 @@ class CaptureTest(unittest.TestCase):
         out = self.wait_on_held_lock("other-mod pid 999999999 since then\n")
         self.assertIn(f"held by pid {os.getpid()} (", out)
         self.assertNotIn("other-mod", out)
+
+    def test_waiters_take_the_lock_in_arrival_order_and_dead_tickets_are_skipped(self):
+        tmp = Path(tempfile.mkdtemp())
+        lock = tmp / "capture.lock"
+        held = open(lock, "a+")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        queue = Path(f"{lock}.queue")
+        queue.mkdir()
+        (queue / f"{1:020d}-999999999-1").touch()  # a dead pid that arrived first
+        order, stacks = [], []
+
+        def live():
+            return [t for t in queue.iterdir() if not t.name.endswith("-999999999-1")]
+
+        def waiter(name):
+            stack = contextlib.ExitStack()
+            mvp.acquire_lock(stack, str(lock), Path(name))
+            order.append(name)
+            stacks.append(stack)
+
+        with mock.patch.object(mvp, "LOCK_POLL_S", 0.02):
+            a = threading.Thread(target=waiter, args=("a",))
+            a.start()
+            while len(live()) < 1:
+                time.sleep(0.01)
+            b = threading.Thread(target=waiter, args=("b",))
+            b.start()
+            while len(live()) < 2:
+                time.sleep(0.01)
+            fcntl.flock(held, fcntl.LOCK_UN)
+            a.join(5)
+            self.assertEqual(order, ["a"])  # b polls too but is behind a, and a holds the flock
+            stacks[0].close()
+            b.join(5)
+        stacks[1].close()
+        held.close()
+        self.assertEqual(order, ["a", "b"])
+        self.assertEqual(list(queue.iterdir()), [])
 
     def test_the_capture_script_runs_muted(self):
         repo = Repo()
