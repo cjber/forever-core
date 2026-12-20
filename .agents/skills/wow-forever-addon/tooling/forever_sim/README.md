@@ -19,7 +19,28 @@ python3 tools/forever_sim/fetch.py --refresh-restrictions \
     --probe ~/path/SavedVariables/ForeverProbe.lua          # also merge every block the live client recorded
 luajit tools/forever_sim/run.lua                     # every tests/sim/*_scenario.lua, then the exercise
 luajit tools/forever_sim/run.lua -v --only=tooltip   # one scenario, with the client's errors
+luajit tools/forever_sim/run.lua --flavor=retail     # run the suite as Retail
 ```
+
+## Client flavors
+
+A client flavor is selected explicitly with the `flavor` option to `Sim.new`, a scenario's `{ flavor = ... }` option,
+the runner's `--flavor=NAME`, or `FOREVER_SIM_FLAVOR`. The first of those that applies wins, and the default is
+`forever`. The loader uses the flavor's game type tokens for `AllowLoadGameType` and `ExcludeLoadGameType`, expands
+`[Family]` and `[Game]` with its folders, and looks for its TOC suffixes in order. `Sim.new` also sets the client's
+`WOW_PROJECT_ID`, its project constants and `GetBuildInfo` interface and version to match.
+
+| Flavor | `flavor` | Interface | Project | Game type tokens | `[Family]` / `[Game]` | TOC suffixes |
+|---|---|---|---|---|---|---|
+| Forever | `forever` | 16001 | 18 | `camelot`, `forever`, `mainline` | Mainline / Camelot | `_Camelot`, `_Forever`, `_Mainline`, plain |
+| Retail | `retail` | 120107 | 1 | `standard`, `mainline` | Mainline / Standard | `_Standard`, `_Mainline`, plain |
+| Mists Classic | `mists` | 50504 | 19 | `mists`, `classic` | Classic / Mists | `_Mists`, `_Classic`, plain |
+| Anniversary | `anniversary` | 20506 | 5 | `tbc`, `classic` | Classic / TBC | `_TBC`, `_Classic`, plain |
+| Classic Era | `classic` | 11509 | 2 | `vanilla`, `classic` | Classic / Vanilla | `_Vanilla`, `_Classic`, plain |
+
+Accepted aliases are `camelot` for `forever`, `standard` for `retail`, `mists_classic` for `mists`, `tbc` for
+`anniversary`, and `classic_era` or `vanilla` for `classic`; hyphens and spaces in a name are treated as underscores.
+An unknown name errors with the five choices. `Sim:reload` keeps the selected flavor.
 
 An installed cache whose `atlas.lua` predates the current schema is rebuilt from the client tables by the same
 `fetch.py` command. With `--offline` it names the missing table instead of reading the stale keys.
@@ -77,6 +98,7 @@ means something; the walk still covers only the repository's own widgets.
 | `sim:exercise{ ... }` | every surface twice (gamepad interface off then on): commands in and out of combat, Professions with every side tab and a recipe, trainer, merchant tabs, bags, character tabs, tracker, quest log, world map, Escape, and a target, soft-interact and binding-set change after each; the addon's own buttons are hovered, clicked and left after every command and every surface that opens; then the same after a reload |
 | `sim:exerciseWidgets(addons)` | every shown Button the named addons' own code created (menu rows and check boxes included): OnEnter, a left click, OnLeave, once each and in the current combat state, with frames a click opens walked in the same pass |
 | `Sim.new{ locale = "deDE" }` | another client locale (fetch it first) |
+| `Sim.new{ flavor = "retail" }` | another client flavor (see Client flavors); a scenario declares it with `{ flavor = ... }` |
 | `sim:expectNoErrors(addon)`, `sim:expectError(text)`, `sim:takeErrors()` | the client's error list |
 | `sim:strandedWaits(addon)`, `sim:expectNoStrandedWaits(addon)` | waits registered for a once-only loading event after it fired, with the addon line that registered each |
 | `sim:gamepadTaint(addon)`, `sim:expectNoGamepadTaint(addon)` | secure reads of fields the addon wrote, with the writer line, the addon line the taint entered from, and the reader line; distinct causes are listed once with a count |
@@ -193,6 +215,11 @@ end)
   field an addon wrote that secure Blizzard code reads is reported with the writer, the reader and the field.
 
 ## Limits
+
+- Only the Forever client's Blizzard UI source and client tables are fetched (`fetch.py`). A non-Forever flavor
+  switches TOC selection, `WOW_PROJECT_ID`, project constants and `GetBuildInfo`, so it exercises the loader rules
+  and client identity for that flavor; the full Blizzard UI boot still comes from the Forever source and is not that
+  flavor's UI.
 
 - Edit Mode layout events apply the Objective Tracker anchors from the active preset or saved layout. The other
   systems need frames outside the simulated boot. An event without layout data keeps the scenario's current anchor.

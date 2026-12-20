@@ -9,10 +9,12 @@
 --   end)
 --
 --   scenario("with Questie's tracker", { stubs = { Questie = {} }, locale = "deDE" }, function(sim) ... end)
+--   scenario("on Retail", { flavor = "retail" }, function(sim) ... end)
 --
--- Every scenario gets a fresh client with the repository's addon (the TOC at the root) registered. It fails on an
--- error from its code, on any error the addon caused (one raised in its code or in execution it tainted), and on
--- any gamepad-interface taint the addon left, unless its options say `allowErrors = true` or
+-- The client flavor defaults to --flavor=NAME, then FOREVER_SIM_FLAVOR, else Forever; a scenario's `flavor` option
+-- overrides it. Every scenario gets a fresh client with the repository's addon (the TOC at the root) registered. It
+-- fails on an error from its code, on any error the addon caused (one raised in its code or in execution it tainted),
+-- and on any gamepad-interface taint the addon left, unless its options say `allowErrors = true` or
 -- `allowGamepadTaint = true`. It also fails on any object-form hooksecurefunc whose receiver is not proved
 -- addon-created (WFA-38); that check has no exemption option. After the declared scenarios, the runner runs
 -- Sim:exercise() for the repository's addon, so a repository needs no scenario file for it; a declared scenario
@@ -27,12 +29,15 @@ local Clock = require("clock")
 local args = { ... }
 local verbose = false
 local filter
+local cliFlavor
 local paths = {}
 for _, a in ipairs(args) do
 	if a == "-v" then
 		verbose = true
 	elseif a:match("^%-%-only=") then
 		filter = a:match("^%-%-only=(.*)$")
+	elseif a:match("^%-%-flavor=") then
+		cliFlavor = a:match("^%-%-flavor=(.*)$")
 	else
 		paths[#paths + 1] = a
 	end
@@ -40,6 +45,7 @@ end
 if #paths == 0 then
 	paths = { "tests/sim" }
 end
+local defaultFlavor = Loader.flavor(cliFlavor or os.getenv("FOREVER_SIM_FLAVOR") or Loader.DEFAULT_FLAVOR)
 
 local function listFiles(path)
 	local out = {}
@@ -69,7 +75,7 @@ end
 -- its dependency headers stops at its dependency guard without it, so its UI is never built and the exercise proves
 -- nothing. Consumers name it in `## OptionalDeps` and an older release in `## Dependencies`. The checkout is
 -- Sim.foreverCoreDir: $FOREVER_CORE, else the sibling forever-core, and none for a package that embeds core.
-local function dependencyAddons(file)
+local function dependencyAddons(file, flavor)
 	if not file then
 		return nil
 	end
@@ -78,7 +84,7 @@ local function dependencyAddons(file)
 	if handle then
 		handle:close()
 	end
-	local toc = text and Loader.parseToc(text)
+	local toc = text and Loader.parseToc(text, flavor)
 	for _, list in ipairs({ toc and toc.deps or {}, toc and toc.optional or {} }) do
 		for _, dep in ipairs(list) do
 			if dep == "ForeverCore" then
@@ -132,8 +138,9 @@ local function runScenario(sc)
 	local t0 = os.clock()
 	local opts = sc.options
 	local sim
+	local flavor = Loader.flavor(opts.flavor or defaultFlavor)
 	local ok, err = xpcall(function()
-		sim = Sim.new({ locale = opts.locale, cache = opts.cache, verbose = verbose })
+		sim = Sim.new({ locale = opts.locale, cache = opts.cache, verbose = verbose, flavor = flavor.key })
 		for name, stubOptions in pairs(opts.stubs or {}) do
 			sim:stub(name, stubOptions)
 		end
@@ -197,7 +204,7 @@ end
 -- and still walks only the repository's own widgets.
 local exerciseScenario = {
 	name = "exercise: every surface and the addon's own widgets",
-	options = { addons = dependencyAddons(addonToc) },
+	options = { addons = dependencyAddons(addonToc, defaultFlavor), flavor = defaultFlavor.key },
 	file = "forever_sim/run.lua",
 	fn = function(sim)
 		sim:exercise({ addons = { addonName } })

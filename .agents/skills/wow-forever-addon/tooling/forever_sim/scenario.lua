@@ -821,6 +821,7 @@ function M.install(Sim)
 			opts[k] = v
 		end
 		opts.screenWidth, opts.screenHeight = self.screenWidth, self.screenHeight
+		opts.flavor = self.flavor
 		local sim = Sim.new(opts)
 		for _, name in ipairs(self.bootBlizzard) do
 			sim:loadBlizzard(name)

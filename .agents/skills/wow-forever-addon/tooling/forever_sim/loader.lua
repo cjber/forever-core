@@ -1,9 +1,104 @@
--- TOC loading for Blizzard's addons (from the pinned UI source) and the addons under test: the Forever client's
--- game type (camelot, in the mainline family), [Family]/[Game] folders, load conditions, dependencies, saved
--- variables and ADDON_LOADED.
+-- TOC loading for Blizzard's addons (from the pinned UI source) and the addons under test. An explicit client flavor
+-- (Forever, Retail, Mists Classic, Anniversary or Classic Era) supplies the interface number, the game type tokens
+-- TOC conditions match, the [Family]/[Game] folders and the TOC suffix search order, then loads files, dependencies,
+-- saved variables and ADDON_LOADED.
 local M = {}
 
-M.GAME_TYPES = { camelot = true, mainline = true }
+-- The playable clients the simulator can represent. `game_types` is every token an AllowLoadGameType or
+-- ExcludeLoadGameType condition matches: the client's game type, its aliases and its family. `family` and `game`
+-- expand [Family] and [Game] in file paths. `toc_suffixes` is the client's TOC search order, most specific first.
+M.FLAVORS = {
+	forever = {
+		key = "forever",
+		name = "Forever",
+		interface = 16001,
+		project = 18,
+		family = "Mainline",
+		game = "Camelot",
+		game_types = { camelot = true, forever = true, mainline = true },
+		toc_suffixes = { "_Camelot", "_Forever", "_Mainline", "" },
+		version = "1.60.1",
+		build = "70425",
+		date = "Oct 16 2026",
+	},
+	retail = {
+		key = "retail",
+		name = "Retail",
+		interface = 120107,
+		project = 1,
+		family = "Mainline",
+		game = "Standard",
+		game_types = { standard = true, mainline = true },
+		toc_suffixes = { "_Standard", "_Mainline", "" },
+		version = "12.1.7",
+	},
+	mists = {
+		key = "mists",
+		name = "Mists Classic",
+		interface = 50504,
+		project = 19,
+		family = "Classic",
+		game = "Mists",
+		game_types = { mists = true, classic = true },
+		toc_suffixes = { "_Mists", "_Classic", "" },
+		version = "5.5.4",
+	},
+	anniversary = {
+		key = "anniversary",
+		name = "Anniversary",
+		interface = 20506,
+		project = 5,
+		family = "Classic",
+		game = "TBC",
+		game_types = { tbc = true, classic = true },
+		toc_suffixes = { "_TBC", "_Classic", "" },
+		version = "2.5.6",
+	},
+	classic = {
+		key = "classic",
+		name = "Classic Era",
+		interface = 11509,
+		project = 2,
+		family = "Classic",
+		game = "Vanilla",
+		game_types = { vanilla = true, classic = true },
+		toc_suffixes = { "_Vanilla", "_Classic", "" },
+		version = "1.15.9",
+	},
+}
+M.FLAVOR_ORDER = { "forever", "retail", "mists", "anniversary", "classic" }
+M.DEFAULT_FLAVOR = "forever"
+
+local ALIASES = {
+	forever = "forever",
+	camelot = "forever",
+	retail = "retail",
+	standard = "retail",
+	mists = "mists",
+	mists_classic = "mists",
+	anniversary = "anniversary",
+	tbc = "anniversary",
+	classic = "classic",
+	classic_era = "classic",
+	vanilla = "classic",
+}
+
+-- Resolves a flavor name (or returns a flavor table unchanged) to its entry, naming every choice on an unknown name.
+function M.flavor(value)
+	if type(value) == "table" then
+		return value
+	end
+	if value == nil or value == "" then
+		return M.FLAVORS[M.DEFAULT_FLAVOR]
+	end
+	local key = tostring(value):lower():gsub("[%s%-]+", "_")
+	key = ALIASES[key] or key
+	local flavor = M.FLAVORS[key]
+	if not flavor then
+		error(string.format("unknown flavor %s; use one of %s", tostring(value), table.concat(M.FLAVOR_ORDER, ", ")), 2)
+	end
+	return flavor
+end
 
 -- Heavy Blizzard addons a dependency pulls in whose frames no scenario uses (action bars, chat, unit frames,
 -- the shop). Skipped as dependencies, to keep a scenario's boot in seconds; a scenario can still load one
@@ -39,7 +134,6 @@ for _, name in ipairs({
 }) do
 	M.SKIP_DEPS[name] = true
 end
-M.FAMILY, M.GAME = "Mainline", "Camelot"
 
 local function readFile(path)
 	local f = io.open(path, "rb")
@@ -68,13 +162,14 @@ local function tokens(list)
 	return out
 end
 
--- True when a TOC line's bracketed conditions allow the Forever client.
-function M.allowed(conditions)
+-- True when a TOC line's bracketed conditions allow the selected client flavor.
+function M.allowed(conditions, value)
+	local flavor = M.flavor(value)
 	for kind, list in conditions:gmatch("%[(%a+)%s+([^%]]*)%]") do
 		if kind == "AllowLoadGameType" then
 			local ok = false
 			for _, t in ipairs(tokens(list)) do
-				if M.GAME_TYPES[t] then
+				if flavor.game_types[t] then
 					ok = true
 				end
 			end
@@ -83,7 +178,7 @@ function M.allowed(conditions)
 			end
 		elseif kind == "ExcludeLoadGameType" then
 			for _, t in ipairs(tokens(list)) do
-				if M.GAME_TYPES[t] then
+				if flavor.game_types[t] then
 					return false
 				end
 			end
@@ -101,26 +196,27 @@ function M.allowed(conditions)
 end
 
 -- Addon metadata and file conditions use the same game and environment restrictions.
-function M.eligible(metadata)
+function M.eligible(metadata, value)
 	local conditions = ""
 	for _, kind in ipairs({ "AllowLoad", "AllowLoadGameType", "ExcludeLoadGameType" }) do
 		if metadata[kind] then
 			conditions = conditions .. "[" .. kind .. " " .. metadata[kind] .. "]"
 		end
 	end
-	return M.allowed(conditions)
+	return M.allowed(conditions, value)
 end
 
 -- Parses a TOC: { metadata = {key = value}, files = { relative paths }, deps = {...} }.
-function M.parseToc(text)
+function M.parseToc(text, value)
+	local flavor = M.flavor(value)
 	local toc = { metadata = {}, files = {}, deps = {}, optional = {}, bootstrap = {} }
 	for raw in text:gmatch("[^\r\n]+") do
 		local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
-		local key, value = line:match("^##%s*([^:]+):%s*(.-)%s*$")
+		local key, subvalue = line:match("^##%s*([^:]+):%s*(.-)%s*$")
 		if key then
-			local conditions = value:match("(%[.*%])%s*$") or ""
-			local plainValue = value:gsub("%s*%[.*%]%s*$", "")
-			if M.allowed(conditions) then
+			local conditions = subvalue:match("(%[.*%])%s*$") or ""
+			local plainValue = subvalue:gsub("%s*%[.*%]%s*$", "")
+			if M.allowed(conditions, flavor) then
 				toc.metadata[key] = toc.metadata[key] and (toc.metadata[key] .. ", " .. plainValue) or plainValue
 				local k = key:lower()
 				if
@@ -141,8 +237,8 @@ function M.parseToc(text)
 			end
 		elseif line ~= "" and not line:match("^#") then
 			local file, conditions = line:match("^(%S+)%s*(.*)$")
-			if file and M.allowed(conditions or "") then
-				file = file:gsub("%[Family%]", M.FAMILY):gsub("%[Game%]", M.GAME):gsub("\\", "/")
+			if file and M.allowed(conditions or "", flavor) then
+				file = file:gsub("%[Family%]", flavor.family):gsub("%[Game%]", flavor.game):gsub("\\", "/")
 				toc.files[#toc.files + 1] = file
 				if conditions:find("[Bootstrap]", 1, true) then
 					toc.bootstrap[file] = true
@@ -153,8 +249,22 @@ function M.parseToc(text)
 	return toc
 end
 
+-- Every TOC suffix the simulator knows, lower-cased a suffix token maps to its client.
+local SUFFIX_WORDS = {}
+for _, flavor in pairs(M.FLAVORS) do
+	for _, suffix in ipairs(flavor.toc_suffixes) do
+		local word = suffix:match("^_(.+)$")
+		if word then
+			SUFFIX_WORDS[word:lower()] = true
+		end
+	end
+end
+
 function M.build(sim)
-	local L = { loaded = {}, partialLoaded = {}, loading = {}, addons = {}, order = {} }
+	local flavor = M.flavor(sim.flavorInfo or sim.flavor)
+	sim.flavorInfo = flavor
+	sim.flavor = flavor.key
+	local L = { loaded = {}, partialLoaded = {}, loading = {}, addons = {}, order = {}, flavor = flavor }
 	sim.loader = L
 	local bootstrapped = {}
 
@@ -163,7 +273,7 @@ function M.build(sim)
 	end
 
 	local function findToc(dir, name)
-		for _, suffix in ipairs({ "_" .. M.GAME, "_" .. M.FAMILY, "_Vanilla", "" }) do
+		for _, suffix in ipairs(flavor.toc_suffixes) do
 			local path = dir .. "/" .. name .. suffix .. ".toc"
 			if exists(path) then
 				return path
@@ -213,8 +323,8 @@ function M.build(sim)
 			local tocPath = findToc(dir, name)
 			local text = tocPath and readFile(tocPath)
 			if text then
-				local toc = M.parseToc(text)
-				if M.eligible(toc.metadata) then
+				local toc = M.parseToc(text, flavor)
+				if M.eligible(toc.metadata, flavor) then
 					for _, rel in ipairs(toc.files) do
 						if toc.bootstrap[rel] and not bootstrapped[dir .. "/" .. rel] then
 							loadFiles(dir, name, { files = { rel } })
@@ -238,8 +348,8 @@ function M.build(sim)
 			-- Only the TOC entries of a Blizzard addon whose path matches one of the |-separated words.
 			local dir = blizzardDir(subset)
 			local tocPath = findToc(dir, subset)
-			local toc = tocPath and M.parseToc(readFile(tocPath))
-			if not toc or not M.eligible(toc.metadata) then
+			local toc = tocPath and M.parseToc(readFile(tocPath), flavor)
+			if not toc or not M.eligible(toc.metadata, flavor) then
 				return false
 			end
 			local files = {}
@@ -266,8 +376,8 @@ function M.build(sim)
 			-- One file of a Blizzard addon.
 			local dir = blizzardDir(addon)
 			local tocPath = findToc(dir, addon)
-			local toc = tocPath and M.parseToc(readFile(tocPath))
-			if not toc or not M.eligible(toc.metadata) then
+			local toc = tocPath and M.parseToc(readFile(tocPath), flavor)
+			if not toc or not M.eligible(toc.metadata, flavor) then
 				return false
 			end
 			loadFiles(dir, addon, { files = { rel }, bootstrap = toc and toc.bootstrap })
@@ -279,8 +389,8 @@ function M.build(sim)
 		if not tocPath then
 			return false
 		end
-		local toc = M.parseToc(readFile(tocPath))
-		if not M.eligible(toc.metadata) then
+		local toc = M.parseToc(readFile(tocPath), flavor)
+		if not M.eligible(toc.metadata, flavor) then
 			return false
 		end
 		L.loading[name] = true
@@ -316,9 +426,9 @@ function M.build(sim)
 			local tocPath = findToc(dir, name)
 			local text = tocPath and readFile(tocPath)
 			if text then
-				local toc = M.parseToc(text)
+				local toc = M.parseToc(text, flavor)
 				local md = toc.metadata
-				local ok = md.LoadOnDemand ~= "1" and M.eligible(md)
+				local ok = md.LoadOnDemand ~= "1" and M.eligible(md, flavor)
 				if (md.DefaultState or ""):lower() == "disabled" then
 					ok = false
 				end
@@ -347,7 +457,7 @@ function M.build(sim)
 			for f in p:lines() do
 				if f:match("%.toc$") and not name then
 					name = f:gsub("%.toc$", ""):gsub("_%a+$", function(s)
-						return (s == "_Mainline" or s == "_Vanilla" or s == "_Classic") and "" or s
+						return SUFFIX_WORDS[s:sub(2):lower()] and "" or s
 					end)
 				end
 			end
@@ -355,9 +465,15 @@ function M.build(sim)
 		end
 		local tocPath = findToc(dir, name)
 		assert(tocPath, "no TOC for " .. tostring(name) .. " in " .. dir)
-		local toc = M.parseToc(readFile(tocPath))
+		local toc = M.parseToc(readFile(tocPath), flavor)
 		sim.taint.registerAddon(name, name)
-		local entry = { name = name, dir = dir, toc = toc, ns = sim.taint.markTableCreation({}, name) }
+		local entry = {
+			name = name,
+			dir = dir,
+			toc = toc,
+			eligible = M.eligible(toc.metadata, flavor),
+			ns = sim.taint.markTableCreation({}, name),
+		}
 		L.addons[name] = entry
 		L.addons[#L.addons + 1] = entry
 		return entry
@@ -368,6 +484,9 @@ function M.build(sim)
 		local entry = L.addons[name]
 		if not entry or entry.loaded then
 			return entry ~= nil
+		end
+		if entry.eligible == false then
+			return false
 		end
 		if entry.compileFailed then
 			return false
