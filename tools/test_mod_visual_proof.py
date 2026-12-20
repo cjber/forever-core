@@ -109,7 +109,6 @@ class VisibleTest(unittest.TestCase):
             "mead/gradle/wrapper/gradle-wrapper.properties",
             "mod/gradlew",
             "capture/gradlew.bat",
-            "capture/.github/workflows/ci.yml",
         ]:
             self.assertTrue(mvp.not_visible(path), path)
 
@@ -117,6 +116,10 @@ class VisibleTest(unittest.TestCase):
         for path in [
             "src/main/java/Mod.java",
             "src/main/resources/assets/m/lang/en_us.json",
+            "mod/src/main/java/com/example/media/Hud.java",
+            "Mod/scripts/Hud.cs",
+            "mod/docs/store.json",
+            "mod/src/main/resources/src/test/recipe.json",
             "src/main/resources/assets/m/tests/fixture.json",
             "src/main/resources/data/m/scripts/data.json",
             "src/main/resources/assets/m/gradlew",
@@ -183,6 +186,12 @@ class VersionTest(unittest.TestCase):
         repo.write("Mod/build.txt", "author = cjber\nversion = 1.1.0\ndisplayName = Soapy Shoes\n")
         repo.commit("both")
         self.assertEqual(mvp.required(repo.root, repo.base), ["Mod/build.txt"])
+
+    def test_a_nested_harness_change_needs_no_proof(self):
+        repo = Repo()
+        repo.write("capture/src/gametest/java/Captures.java", "class Captures {}")
+        repo.commit("capture harness")
+        self.assertEqual(mvp.required(repo.root, repo.base), [])
 
     def test_each_stardew_csproj_version_field_bump_needs_no_proof(self):
         for tag in ("Version", "AssemblyVersion", "FileVersion"):

@@ -13,8 +13,8 @@ Player-visible is every tracked file except the ones in `not_visible`: repositor
 other than the store copy, and the gallery itself (checked image by image instead). The input digest is the sha256
 of the sorted `path<TAB>blob` lines of the visible files at HEAD, so committing the proof and its images does not
 change it, and any later visible change does. `docs/store.json` counts by its content without the store project ids,
-and a version manifest (Terraria build.txt, Minecraft gradle.properties, Stardew manifest.json) without its version,
-so adding an id or bumping a release version needs no proof.
+and build.txt, gradle.properties, pack.toml, manifest.json and csproj files omit release versions.
+Adding an id or bumping a release version needs no proof.
 
     python3 tools/mod_visual_proof.py check --base <sha>     # CI: fail a visible change without a current proof
     python3 tools/mod_visual_proof.py check                  # verify the proof whatever changed
@@ -97,19 +97,22 @@ def not_visible(path: str) -> bool:
     """True for a file no player sees: plumbing, tests, scripts, non-store docs, and the gallery itself."""
     if path in STORE_COPY:
         return False
+    first = path.split("/", 1)[0]
+    if first.startswith("."):
+        return True  # .github, .gitignore, .visual-proof.json, editor and tool config
+    if "/" not in path and (path.endswith(".md") or path.startswith("LICENSE") or path in NOT_VISIBLE_FILES):
+        return True  # README, CHANGELOG, AGENTS and the other root documents
+    if path.startswith(NOT_VISIBLE_DIRS):
+        return True
+    # Only Gradle's harness paths repeat inside subprojects. A production Java package
+    # can itself be called media or scripts, and resources can contain wrapper names.
     parts = path.split("/")
-    for i, part in enumerate(parts):
-        rest = parts[i:]
-        if part == "assets" or rest[:3] == ["src", "main", "resources"]:
-            return False  # player resources and assets stay visible whatever their contents are named
-        if part.startswith("."):
-            return True  # .github, .gitignore, .visual-proof.json, editor and tool config
-        suffix = "/".join(rest)
-        if len(rest) == 1 and (part.endswith(".md") or part.startswith("LICENSE") or part in NOT_VISIBLE_FILES):
-            return True  # README, CHANGELOG, AGENTS and the other documents at a project boundary
-        if suffix.startswith(NOT_VISIBLE_DIRS):
-            return True  # tests, scripts, gradle and docs in the root or any nested project
-    return False
+    for i, part in enumerate(parts[:-1]):
+        if part in ("assets", "src"):
+            return part == "src" and parts[i + 1] in ("test", "gametest")
+        if part == "gradle" and parts[i + 1] == "wrapper":
+            return True
+    return parts[-1] in NOT_VISIBLE_FILES
 
 
 def xml_name(tag: str) -> str:
@@ -141,12 +144,16 @@ def content_id(root: Path, path: str, blob: str) -> str:
             return blob
         if xml_name(project.tag) != "Project":
             return blob
+        has_version = False
         for group in project:
             if xml_name(group.tag) != "PropertyGroup":
                 continue
             for child in list(group):
                 if xml_name(child.tag) in CSPROJ_VERSIONS:
-                    group.remove(child)
+                    child.text = None
+                    has_version = True
+        if not has_version:
+            return blob
         return hashlib.sha256(ET.tostring(project, encoding="utf-8")).hexdigest()
     return blob
 
