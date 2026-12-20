@@ -249,13 +249,80 @@ function M.parseToc(text, value)
 	return toc
 end
 
--- Every TOC suffix the simulator knows, lower-cased a suffix token maps to its client.
-local SUFFIX_WORDS = {}
-for _, flavor in pairs(M.FLAVORS) do
+-- Every TOC suffix the simulator knows, longest first so a compound suffix wins, plus the base-name and TOC
+-- resolution helpers shared by the loader, the addon registry and the scenario runner.
+local KNOWN_SUFFIXES = {}
+for _, key in ipairs(M.FLAVOR_ORDER) do
+	for _, suffix in ipairs(M.FLAVORS[key].toc_suffixes) do
+		if suffix ~= "" and not KNOWN_SUFFIXES[suffix] then
+			KNOWN_SUFFIXES[suffix] = true
+		end
+	end
+end
+local SUFFIX_ORDER = {}
+for suffix in pairs(KNOWN_SUFFIXES) do
+	SUFFIX_ORDER[#SUFFIX_ORDER + 1] = suffix
+end
+table.sort(SUFFIX_ORDER, function(a, b)
+	if #a ~= #b then
+		return #a > #b
+	end
+	return a < b
+end)
+
+local function tocFiles(dir)
+	local files = {}
+	local p = io.popen('ls "' .. dir .. '" 2>/dev/null')
+	if p then
+		for file in p:lines() do
+			if file:match("%.toc$") then
+				files[#files + 1] = file
+			end
+		end
+		p:close()
+	end
+	table.sort(files)
+	return files
+end
+
+-- A TOC filename split into its addon base name and one known flavor suffix, or "" for a plain TOC.
+function M.tocName(file)
+	local stem = file:gsub("%.toc$", "")
+	for _, suffix in ipairs(SUFFIX_ORDER) do
+		if #stem > #suffix and stem:sub(-#suffix) == suffix then
+			return stem:sub(1, #stem - #suffix), suffix
+		end
+	end
+	return stem, ""
+end
+
+-- The addon's folder-independent name from its root TOC: strip one known flavor suffix from a suffix-only root.
+function M.addonBaseName(dir)
+	for _, file in ipairs(tocFiles(dir)) do
+		local base = M.tocName(file)
+		if base ~= "" then
+			return base
+		end
+	end
+end
+
+-- Resolve the TOC the selected client loads. Exact <name><suffix>.toc files win in flavor order; a TOC whose base
+-- differs from its folder (Blizzard_BarberShopUI) is accepted only with a suffix compatible with this flavor.
+function M.findToc(dir, name, value)
+	local flavor = M.flavor(value)
 	for _, suffix in ipairs(flavor.toc_suffixes) do
-		local word = suffix:match("^_(.+)$")
-		if word then
-			SUFFIX_WORDS[word:lower()] = true
+		local path = dir .. "/" .. name .. suffix .. ".toc"
+		if exists(path) then
+			return path
+		end
+	end
+	local files = tocFiles(dir)
+	for _, suffix in ipairs(flavor.toc_suffixes) do
+		for _, file in ipairs(files) do
+			local _, found = M.tocName(file)
+			if found == suffix then
+				return dir .. "/" .. file
+			end
 		end
 	end
 end
@@ -273,23 +340,7 @@ function M.build(sim)
 	end
 
 	local function findToc(dir, name)
-		for _, suffix in ipairs(flavor.toc_suffixes) do
-			local path = dir .. "/" .. name .. suffix .. ".toc"
-			if exists(path) then
-				return path
-			end
-		end
-		-- A TOC named differently from its folder (Blizzard_BarberShopUI).
-		local p = io.popen('ls "' .. dir .. '" 2>/dev/null')
-		if p then
-			for f in p:lines() do
-				if f:match("%.toc$") then
-					p:close()
-					return dir .. "/" .. f
-				end
-			end
-			p:close()
-		end
+		return M.findToc(dir, name, flavor)
 	end
 
 	local function loadFiles(dir, folder, toc, ns)
@@ -453,15 +504,7 @@ function M.build(sim)
 	-- Registers an addon under test: `dir` holds `<Name>.toc`; its files run tainted by Name.
 	function L.addon(dir, name)
 		if not name then
-			local p = io.popen('ls "' .. dir .. '"')
-			for f in p:lines() do
-				if f:match("%.toc$") and not name then
-					name = f:gsub("%.toc$", ""):gsub("_%a+$", function(s)
-						return SUFFIX_WORDS[s:sub(2):lower()] and "" or s
-					end)
-				end
-			end
-			p:close()
+			name = M.addonBaseName(dir)
 		end
 		local tocPath = findToc(dir, name)
 		assert(tocPath, "no TOC for " .. tostring(name) .. " in " .. dir)

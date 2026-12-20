@@ -871,5 +871,19 @@ test("each client flavor loads only its TOC conditions, folders and suffix", fun
 	eq(flavor.interface, 120107, "loader flavor interface")
 end)
 
+test("loader resolves suffix-only roots and rejects incompatible-only TOCs", function()
+	local dir = fixtures .. "SimFlavorClassicOnly"
+	eq(Loader.addonBaseName(dir), "SimFlavorClassicOnly", "suffix-only addon base")
+	eq(Loader.tocName("SimFlavorClassicOnly_Classic.toc"), "SimFlavorClassicOnly", "base strip")
+	eq(Loader.findToc(dir, "SimFlavorClassicOnly", "classic"), dir .. "/SimFlavorClassicOnly_Classic.toc")
+	eq(Loader.findToc(dir, "SimFlavorClassicOnly", "retail"), nil, "Retail rejects a Classic-only directory")
+	eq(Loader.findToc(dir, "DifferentBase", "forever"), nil, "alternate basename rejects incompatible suffix")
+	eq(
+		Loader.findToc(fixtures .. "SimFlavorToc", "SimFlavorToc", "retail"),
+		fixtures .. "SimFlavorToc/SimFlavorToc_Standard.toc",
+		"exact Retail suffix"
+	)
+end)
+
 print(string.format("integration_spec: %d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -60,17 +60,6 @@ local function listFiles(path)
 	return out
 end
 
-local function tocFile()
-	local p = io.popen("ls *.toc 2>/dev/null")
-	local file = p:read("*l")
-	p:close()
-	return file
-end
-
-local function tocName(file)
-	return file and file:gsub("%.toc$", "")
-end
-
 -- The extra addon the automatic exercise loads beside the repository's own: an addon whose TOC names ForeverCore in
 -- its dependency headers stops at its dependency guard without it, so its UI is never built and the exercise proves
 -- nothing. Consumers name it in `## OptionalDeps` and an older release in `## Dependencies`. The checkout is
@@ -95,8 +84,8 @@ local function dependencyAddons(file, flavor)
 	end
 end
 
-local addonToc = tocFile()
-local addonName = tocName(addonToc)
+local addonName = Loader.addonBaseName(".")
+local addonToc = addonName and Loader.findToc(".", addonName, defaultFlavor)
 local scenarios = {}
 local function declare(name, options, fn)
 	if type(options) == "function" then

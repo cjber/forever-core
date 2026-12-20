@@ -100,5 +100,15 @@ test("an addon that names ForeverCore in OptionalDeps gets that checkout loaded 
 	lacks(out, "ForeverCore was not registered before the dependent addon")
 end)
 
+test("a suffix-only root selects the flavor TOC and its own optional dependencies", function()
+	local core = fixtures .. "SimExerciseCore/ForeverCore"
+	local forever = runFixture("SimExerciseFlavorOnly", 'FOREVER_CORE="' .. core .. '" ')
+	has(forever, "ok   exercise: every surface and the addon")
+	has(forever, "1 passed, 0 failed")
+	local retail = runFixture("SimExerciseFlavorOnly", 'FOREVER_SIM_FLAVOR=retail FOREVER_CORE="' .. core .. '" ')
+	has(retail, "ok   exercise: every surface and the addon")
+	has(retail, "1 passed, 0 failed")
+end)
+
 print(string.format("exercise_spec: %d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)
