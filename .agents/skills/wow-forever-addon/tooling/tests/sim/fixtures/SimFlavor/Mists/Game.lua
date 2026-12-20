@@ -1,2 +1,2 @@
-_G.SimFlavorTrace = _G.SimFlavorTrace or {}
-_G.SimFlavorTrace[#_G.SimFlavorTrace + 1] = "game:Mists"
+SimFlavorTrace = SimFlavorTrace or {}
+SimFlavorTrace[#SimFlavorTrace + 1] = "game:Mists"
