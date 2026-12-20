@@ -19,6 +19,20 @@ def png(width: int, height: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + struct.pack(">II", width, height) + b"\x08\x02\x00\x00\x00"
 
 
+def csproj(version: str = "1.0.0", extra: str = "") -> str:
+    return (
+        '<Project Sdk="Microsoft.NET.Sdk">\n'
+        "  <PropertyGroup>\n"
+        f"    <Version>{version}</Version>\n"
+        f"    <AssemblyVersion>{version}</AssemblyVersion>\n"
+        f"    <FileVersion>{version}</FileVersion>\n"
+        "    <OutputPath>bin</OutputPath>\n"
+        "  </PropertyGroup>\n"
+        f"{extra}"
+        "</Project>\n"
+    )
+
+
 CAPTURE = "#!/bin/sh\nprintf x >> docs/screenshots/a.png\n"
 VERDICTS = {
     "reviewer": "model:test",
@@ -90,6 +104,12 @@ class VisibleTest(unittest.TestCase):
             "src/test/java/T.java",
             "src/gametest/java/G.java",
             "gradlew",
+            "mod/src/test/java/T.java",
+            "capture/src/gametest/java/Captures.java",
+            "mead/gradle/wrapper/gradle-wrapper.properties",
+            "mod/gradlew",
+            "capture/gradlew.bat",
+            "capture/.github/workflows/ci.yml",
         ]:
             self.assertTrue(mvp.not_visible(path), path)
 
@@ -97,6 +117,11 @@ class VisibleTest(unittest.TestCase):
         for path in [
             "src/main/java/Mod.java",
             "src/main/resources/assets/m/lang/en_us.json",
+            "src/main/resources/assets/m/tests/fixture.json",
+            "src/main/resources/data/m/scripts/data.json",
+            "src/main/resources/assets/m/gradlew",
+            "Mod/assets/mod/tests/icon.png",
+            "capture/src/main/resources/assets/m/media/font.json",
             "Mod/Localization/en-US.hjson",
             "Mod/i18n/default.json",
             "build.gradle",
@@ -159,6 +184,69 @@ class VersionTest(unittest.TestCase):
         repo.commit("both")
         self.assertEqual(mvp.required(repo.root, repo.base), ["Mod/build.txt"])
 
+    def test_each_stardew_csproj_version_field_bump_needs_no_proof(self):
+        for tag in ("Version", "AssemblyVersion", "FileVersion"):
+            repo = Repo()
+            text = (
+                "<Project>\n  <PropertyGroup>\n"
+                f"    <{tag}>1.0.0</{tag}>\n    <AssemblyName>Mod</AssemblyName>\n"
+                "  </PropertyGroup>\n</Project>\n"
+            )
+            repo.write("Mod/Mod.csproj", text)
+            repo.base = repo.commit("project")
+            repo.write("Mod/Mod.csproj", text.replace("1.0.0", "1.1.0"))
+            repo.commit("version")
+            self.assertEqual(mvp.required(repo.root, repo.base), [], tag)
+
+    def test_a_package_reference_version_change_needs_a_proof(self):
+        versions = [
+            ('<PackageReference Include="P" Version="1.0.0" />', '<PackageReference Include="P" Version="2.0.0" />'),
+            (
+                '<PackageReference Include="P">\n      <Version>1.0.0</Version>\n    </PackageReference>',
+                '<PackageReference Include="P">\n      <Version>2.0.0</Version>\n    </PackageReference>',
+            ),
+        ]
+        for old_ref, new_ref in versions:
+            repo = Repo()
+            old = csproj(extra=f"  <ItemGroup>\n    {old_ref}\n  </ItemGroup>\n")
+            new = old.replace(old_ref, new_ref)
+            repo.write("Mod/Mod.csproj", old)
+            repo.base = repo.commit("project")
+            repo.write("Mod/Mod.csproj", new)
+            repo.commit("package")
+            self.assertEqual(mvp.required(repo.root, repo.base), ["Mod/Mod.csproj"], old_ref)
+
+    def test_a_malformed_csproj_counts_as_changed(self):
+        for old, new in [
+            (csproj(), "<Project><PropertyGroup><Version>1.1.0</PropertyGroup></Project>"),
+            ("<Project>", "<Project>\n"),
+        ]:
+            repo = Repo()
+            repo.write("Mod/Mod.csproj", old)
+            repo.base = repo.commit("project")
+            repo.write("Mod/Mod.csproj", new)
+            repo.commit("broken")
+            self.assertEqual(mvp.required(repo.root, repo.base), ["Mod/Mod.csproj"])
+
+    def test_a_csproj_path_change_with_a_version_bump_needs_a_proof(self):
+        old = csproj(extra='  <ItemGroup>\n    <Compile Include="A.cs" />\n  </ItemGroup>\n')
+        new = old.replace("1.0.0", "1.1.0").replace("A.cs", "B.cs")
+        repo = Repo()
+        repo.write("Mod/Mod.csproj", old)
+        repo.base = repo.commit("project")
+        repo.write("Mod/Mod.csproj", new)
+        repo.commit("path and version")
+        self.assertEqual(mvp.required(repo.root, repo.base), ["Mod/Mod.csproj"])
+
+    def test_a_renamed_csproj_needs_a_proof(self):
+        repo = Repo()
+        repo.write("Mod/Mod.csproj", csproj())
+        repo.base = repo.commit("project")
+        repo.git("rm", "-q", "Mod/Mod.csproj")
+        repo.write("Other/Other.csproj", csproj())
+        repo.commit("rename")
+        self.assertEqual(mvp.required(repo.root, repo.base), ["Mod/Mod.csproj", "Other/Other.csproj"])
+
 
 class CheckTest(unittest.TestCase):
     def test_a_change_no_player_sees_needs_no_proof(self):
@@ -167,6 +255,22 @@ class CheckTest(unittest.TestCase):
         repo.write(".github/workflows/ci.yml", "name: CI\n")
         repo.commit("docs")
         self.assertEqual(repo.check(), 0)
+
+    def test_a_nested_projects_harness_and_tests_need_no_proof(self):
+        repo = Repo()
+        repo.write("capture/src/gametest/java/Captures.java", "class Captures {}\n")
+        repo.write("capture/gradlew", "#!/bin/sh\n")
+        repo.write("mead/gradle/wrapper/gradle-wrapper.properties", "distributionUrl=x\n")
+        repo.write("mod/src/test/java/T.java", "class T {}\n")
+        repo.commit("harness")
+        self.assertEqual(mvp.required(repo.root, repo.base), [])
+        self.assertEqual(repo.check(), 0)
+
+    def test_a_resource_with_a_plumbing_name_still_needs_a_proof(self):
+        repo = Repo()
+        repo.write("src/main/resources/assets/mod/tests/fixture.json", "{}")
+        repo.commit("asset")
+        self.assertEqual(repo.check(), 1)
 
     def test_a_code_change_without_a_proof_fails(self):
         repo = Repo()
@@ -198,6 +302,21 @@ class CheckTest(unittest.TestCase):
         repo.write("docs/store.json", json.dumps({"name": "Mod", "summary": "New.", "modrinth_project_id": "x"}))
         repo.commit("summary and id")
         self.assertEqual(mvp.required(repo.root, repo.base), ["docs/store.json"])
+
+    def test_a_version_only_stardew_bump_keeps_the_proof_valid(self):
+        repo = Repo()
+        repo.write("Mod/Mod.csproj", csproj())
+        repo.write("Mod/manifest.json", json.dumps({"Name": "Mod", "Version": "1.0.0"}))
+        repo.commit("project")
+        repo.prove()
+        repo.base = repo.git("rev-parse", "HEAD").strip()
+        repo.write("Mod/Mod.csproj", csproj("1.1.0"))
+        repo.write("Mod/manifest.json", json.dumps({"Name": "Mod", "Version": "1.1.0"}))
+        repo.write("CHANGELOG.md", "# Changes\n")
+        repo.commit("release")
+        self.assertEqual(mvp.required(repo.root, repo.base), [])
+        self.assertEqual(mvp.verify(repo.root), [])
+        self.assertEqual(repo.check(), 0)
 
     def test_a_malformed_store_file_counts_as_changed(self):
         repo = Repo()

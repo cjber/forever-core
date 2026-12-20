@@ -50,6 +50,7 @@ import struct
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,14 +71,16 @@ NOT_VISIBLE_FILES = {"gradlew", "gradlew.bat"}
 VERSION_LINE = re.compile(r"^\s*(mod_)?version\s*[=:]")
 VERSIONED = ("build.txt", "gradle.properties", "pack.toml")  # packwiz: the pack version is release plumbing
 MANIFEST = "manifest.json"  # Stardew: the Version field is release plumbing
+CSPROJ_VERSIONS = {"Version", "AssemblyVersion", "FileVersion"}  # Stardew: project metadata, never PackageReference
 LOCK_POLL_S = 1.0
 LOCK_REPORT_S = 60.0
 MUTED = {"SDL_AUDIODRIVER": "dummy", "ALSOFT_DRIVERS": "null"}  # MOD-11b: a background game never plays sound
 MIN_CAPTURE_WIDTH = 1280  # LOOK-8
 ICON_SIZE = 400  # LOOK-10
 # Raise it whenever `digest` or `content_id` would give the same tree another value: 1 hid the store ids, 2 also the
-# Terraria, Minecraft and Stardew release versions (#1297), 3 also the packwiz pack version (#1302).
-DIGEST_SCHEME = 3
+# Terraria, Minecraft and Stardew release versions (#1297), 3 also the packwiz pack version (#1302), 4 also the Stardew
+# csproj version metadata (#1315).
+DIGEST_SCHEME = 4
 REVIEWER = re.compile(r"^(person|model):\S+$")
 ZERO_SHA = re.compile(r"^0+$")
 
@@ -94,18 +97,29 @@ def not_visible(path: str) -> bool:
     """True for a file no player sees: plumbing, tests, scripts, non-store docs, and the gallery itself."""
     if path in STORE_COPY:
         return False
-    first = path.split("/", 1)[0]
-    if first.startswith("."):
-        return True  # .github, .gitignore, .visual-proof.json, editor and tool config
-    if "/" not in path and (path.endswith(".md") or path.startswith("LICENSE") or path in NOT_VISIBLE_FILES):
-        return True  # README, CHANGELOG, AGENTS and the other root documents
-    return path.startswith(NOT_VISIBLE_DIRS)
+    parts = path.split("/")
+    for i, part in enumerate(parts):
+        rest = parts[i:]
+        if part == "assets" or rest[:3] == ["src", "main", "resources"]:
+            return False  # player resources and assets stay visible whatever their contents are named
+        if part.startswith("."):
+            return True  # .github, .gitignore, .visual-proof.json, editor and tool config
+        suffix = "/".join(rest)
+        if len(rest) == 1 and (part.endswith(".md") or part.startswith("LICENSE") or part in NOT_VISIBLE_FILES):
+            return True  # README, CHANGELOG, AGENTS and the other documents at a project boundary
+        if suffix.startswith(NOT_VISIBLE_DIRS):
+            return True  # tests, scripts, gradle and docs in the root or any nested project
+    return False
+
+
+def xml_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
 
 
 def content_id(root: Path, path: str, blob: str) -> str:
     """The blob, or for a file that carries release plumbing what a player sees of it: docs/store.json without the
     project ids, a build.txt, gradle.properties or packwiz pack.toml without its version line, a Stardew manifest
-    without its Version."""
+    without its Version, and a csproj without its version metadata in a project PropertyGroup."""
     name = path.rsplit("/", 1)[-1]
     if path == STORE_JSON or name == MANIFEST:
         try:
@@ -120,6 +134,20 @@ def content_id(root: Path, path: str, blob: str) -> str:
     if name in VERSIONED:
         lines = git(root, "cat-file", "blob", blob).splitlines(keepends=True)
         return hashlib.sha256("".join(line for line in lines if not VERSION_LINE.match(line)).encode()).hexdigest()
+    if name.endswith(".csproj"):
+        try:
+            project = ET.fromstring(git(root, "cat-file", "blob", blob))
+        except ET.ParseError:
+            return blob
+        if xml_name(project.tag) != "Project":
+            return blob
+        for group in project:
+            if xml_name(group.tag) != "PropertyGroup":
+                continue
+            for child in list(group):
+                if xml_name(child.tag) in CSPROJ_VERSIONS:
+                    group.remove(child)
+        return hashlib.sha256(ET.tostring(project, encoding="utf-8")).hexdigest()
     return blob
 
 
