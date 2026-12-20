@@ -51,6 +51,15 @@
 ---@field ShowSupport fun(): boolean always false
 ---@field Register fun(category: table, ...): table the category it was given
 
+-- The client flavors core detects. Core/Flavor.lua sets ns.Flavor and ForeverCore.flavor from these.
+---@alias ForeverFlavorId "forever"|"retail"|"mists"|"anniversary"|"classic"
+
+---@class ForeverFlavor
+---@field id? ForeverFlavorId nil on a client core does not know
+---@field name? string
+---@field interface? integer
+---@field project? integer
+
 -- UI/SettingsPage.lua, the shared settings canvas a consumer's settings page is drawn on.
 ---@class ForeverSettingsPageModule
 ---@field Register fun(name: string, build: function, L?: table<string, string>, safeCall?: function): table?, Frame?
@@ -151,7 +160,8 @@
 
 ---@class ForeverCoreAPI
 ---@field API integer the interface version; 2 retired leaderboards and peer stats
----@field minor integer raised with each member core adds outside a module; 1 added Registered, 3 CharacterKey, 4 HostTimings
+---@field minor integer raised with each member core adds outside a module; 1 added Registered, 3 CharacterKey, 4 HostTimings, 5 flavor
+---@field flavor? ForeverFlavorId the client flavor, nil on an unknown client (minor 5)
 ---@field Register fun(addonName: string, spec?: ForeverCoreSpec): ForeverCoreAddon
 ---@field Registered fun(addonName: string): boolean whether that addon reached Register, so its files started
 ---@field TrackerHost? ForeverTrackerHostAPI
@@ -287,6 +297,7 @@ ForeverCore = nil
 ---@field OpenMap fun(mapID?: integer): boolean
 ---@field OpenSettingsPanel fun(categoryID?: integer, element?: string): boolean
 ---@field CharacterKey fun(): string?
+---@field Flavor? ForeverFlavor
 ---@field SettingsPage? ForeverSettingsPageModule
 ---@field MapCanvas? ForeverCanvasAPI
 ---@field MinimapButton? ForeverMinimapButtonAPI

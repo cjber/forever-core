@@ -35,6 +35,7 @@ for _, path in ipairs({
 	"Core/OpenSettings.lua",
 	"Core/Text.lua",
 	"Core/Character.lua",
+	"Core/Flavor.lua",
 	"Core/APIKit.lua",
 	"UI/Art.lua",
 	"UI/Report.lua",
@@ -258,9 +259,10 @@ end
 ns.HostTimings = function()
 	return {}
 end
+ns.Flavor = { id = "forever" }
 
 env.SlashCmdList = {}
-ns.CoreAPI = { version = 2, minor = 4 }
+ns.CoreAPI = { version = 2, minor = 5 }
 local framesBeforeExpose = #coreFrames
 local expose = assert(loadfile("Expose.lua"))
 setfenv(expose, env)
@@ -270,6 +272,7 @@ local ForeverCore = env.ForeverCore
 check(type(ForeverCore) == "table", "Expose.lua publishes the core")
 check(ForeverCore.name == "ForeverCore", "the core knows its name")
 check(ForeverCore.API == 2, "the interface is version 2 after the leaderboards retired")
+check(ForeverCore.flavor == "forever", "the core publishes the client flavor")
 for _, field in ipairs({
 	"TrackerHost",
 	"TrackerSection",

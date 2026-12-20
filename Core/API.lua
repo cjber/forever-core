@@ -5,7 +5,7 @@
 local _, ns = ...
 
 -- `version` is the interface number (docs/api.md); `minor` is the core table's own minor.
-local API = { version = 2, minor = 4 }
+local API = { version = 2, minor = 5 }
 
 -- Whether an addon reached Register; Expose.lua defines it once the contexts exist.
 ---@param addonName string

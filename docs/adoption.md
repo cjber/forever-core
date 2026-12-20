@@ -151,6 +151,8 @@ for the client and one column's settings move every section together.
 
 ## Other modules
 
+- `ForeverCore.flavor` names the client the addon is running on: `forever`, `retail`, `mists`, `anniversary` or
+  `classic`, or nil on an unknown client. Read it instead of branching on `WOW_PROJECT_ID` or an interface number.
 - `ForeverCore.MinimapButton` draws nothing: no Forever addon has a minimap button. Its `Create`, `Refresh`,
   `SetShown` and `Destroy` stay one release as no-ops so an older addon release still loads; drop the calls.
 - `ForeverCore.ContextMenu(owner, generator)` opens the suite's own context menu, with the same generator shape as

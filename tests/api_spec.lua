@@ -39,7 +39,8 @@ end
 local ForeverCore = env.ForeverCore
 check(type(ForeverCore) == "table", "the TOC publishes ForeverCore")
 equal(ForeverCore.API, 2, "the interface version is 2")
-equal(ForeverCore.minor, 4, "the core table's own minor is 4")
+equal(ForeverCore.minor, 5, "the core table's own minor is 5")
+equal(ForeverCore.flavor, "forever", "the fake client is detected as Forever")
 -- The fake client is a Forever realm: no realm name, so the key is the full name and the GUID's server (#999).
 equal(ForeverCore.CharacterKey(), "Tester Surname-6941", "the character key on a realm with no name")
 equal(ns.CoreAPI.CharacterKey, ForeverCore.CharacterKey, "the published API carries the same CharacterKey")

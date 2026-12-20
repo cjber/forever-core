@@ -49,6 +49,7 @@ equal(
 		"lua Core/Performance.lua",
 		"lua Core/Text.lua",
 		"lua Core/Character.lua",
+		"lua Core/Flavor.lua",
 		"lua UI/Art.lua",
 		"lua UI/Report.lua",
 		"lua UI/Credits.lua",

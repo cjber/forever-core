@@ -94,12 +94,14 @@ end
 ns.DebugCommand = function()
 	return true
 end
+ns.Flavor = { id = "forever" }
 
 setfenv(assert(loadfile("Expose.lua")), env)("ForeverCore", ns)
 check(env.ForeverCore == nil, "converted Expose never publishes the global facade")
 check(type(ns.ForeverCore) == "table", "the converted facade lives on the namespace")
 equal(ns.ForeverCore.loaderSchema, 1, "the converted facade declares the loader schema")
 equal(ns.ForeverCore.build, 1012001, "the converted facade carries the sealed build")
+equal(ns.ForeverCore.flavor, "forever", "the converted facade carries the client flavor")
 
 -- Attaching core's own history reads the namespace store, not the standalone global.
 ns.attached = nil

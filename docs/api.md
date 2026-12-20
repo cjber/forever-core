@@ -35,10 +35,23 @@ end
 TOC makes the client load before your files when core is installed. Do not use `## Dependencies`: the client would skip
 your addon when core is missing. Show a missing core with the vendored `Core/ForeverRequire.lua` instead.
 
-`minor` is the core table's own version and rises with each member this page adds outside a module. It is `4` today,
+`minor` is the core table's own version and rises with each member this page adds outside a module. It is `5` today,
 and `Registered` arrived in minor 1. Minor 2 adds `Open` and the registration fields `open` and `openSecure`. Minor 3
-adds `CharacterKey`, and minor 4 adds `HostTimings`. A member added here keeps `API` and raises `minor`, so check it
-before you use such a member: `if (ForeverCore.minor or 0) >= 1 and ForeverCore.Registered then ... end`.
+adds `CharacterKey`, minor 4 adds `HostTimings`, and minor 5 adds `ForeverCore.flavor`. A member added here keeps
+`API` and raises `minor`, so check it before you use such a member:
+`if (ForeverCore.minor or 0) >= 1 and ForeverCore.Registered then ... end`.
+
+## `ForeverCore.flavor`
+
+```lua
+ForeverCore.flavor -- "forever"|"retail"|"mists"|"anniversary"|"classic"|nil
+```
+
+The WoW client flavor this copy is running on, detected from the client's `WOW_PROJECT_ID` and `GetBuildInfo`
+interface number: `"forever"` for WoW: Forever, `"retail"` for standard Retail, `"mists"` for Mists Classic,
+`"anniversary"` for Burning Crusade Classic Anniversary and `"classic"` for Classic Era. It is nil on a client core does
+not recognise. Read this instead of branching on `WOW_PROJECT_ID` or an interface number yourself. A client that lacks
+the field is older core; check `(ForeverCore.minor or 0) >= 5` before reading it. (minor 5)
 
 ## `ForeverCore.Registered`
 
@@ -321,6 +334,7 @@ addons that own a tracker section or a window; a third-party addon builds its ow
 instead.
 
 `SettingsPage.Register(name, build, L, safeCall)` builds a canvas page using the caller's locale table and callbacks.
+`ForeverCore.flavor` is the client flavor string described above, or nil on a client core does not know.
 Inside `build(panel, page)`, `page.AddHeader(panel, label, tooltip?)` returns a native settings section header.
 Both phrases read through that page's `L`, falling back to the supplied text. Add related controls with `AddCheck`,
 `AddSlider` or `AddButton` after each header. The header claims space in the same row cursor, using the native
