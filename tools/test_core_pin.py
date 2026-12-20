@@ -235,8 +235,8 @@ class CorePinTest(unittest.TestCase):
 
     def test_a_consumer_without_a_bundle_still_checks_its_pin(self):
         self.pin.write_text("v1.3.2\n", encoding="utf-8")
-        self.pkgmeta.write_text("package-as: KilnForever\n", encoding="utf-8")
-        (self.root / "KilnForever.toc").write_text("## Interface: 16001\n", encoding="utf-8")
+        self.pkgmeta.write_text("package-as: ExampleForever\n", encoding="utf-8")
+        (self.root / "ExampleForever.toc").write_text("## Interface: 16001\n", encoding="utf-8")
         failures = core_pin.check(self.root, "v1.4.0")
         self.assertEqual(len(failures), 1)
         self.assertIn("pin v1.3.2, core's latest release is v1.4.0", failures[0])

@@ -169,7 +169,7 @@ class MissingRemoteTest(unittest.TestCase):
 
         out = io.StringIO()
         with (
-            mock.patch.object(check_consumers, "VENDORED", {"UI/TrackerHost.lua": ("kiln-forever",)}),
+            mock.patch.object(check_consumers, "VENDORED", {"UI/TrackerHost.lua": ("example-forever",)}),
             mock.patch.object(check_consumers, "source", lambda path: path),
             mock.patch.object(check_consumers, "commit_sha", return_value="0" * 40),
             mock.patch.object(check_consumers, "remote", side_effect=missing),
@@ -178,7 +178,7 @@ class MissingRemoteTest(unittest.TestCase):
             code = check_consumers.main([])
 
         self.assertEqual(code, 1)
-        self.assertIn("kiln-forever: addon/KilnForever/UI/TrackerHost.lua: missing", out.getvalue())
+        self.assertIn("example-forever: UI/TrackerHost.lua: missing", out.getvalue())
         self.assertIn("private repo without a token", out.getvalue())
 
 

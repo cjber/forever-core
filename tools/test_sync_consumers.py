@@ -48,12 +48,6 @@ class SyncConsumersTest(unittest.TestCase):
         self.write(root, ".luacheckrc", LUACHECK.encode())
         return root
 
-    def kiln_consumer(self):
-        root = self.checkouts / "kiln-forever"
-        self.write(root, "addon/KilnForever/KilnForever.toc", TOC.encode())
-        self.write(root, ".luacheckrc", LUACHECK.encode())
-        return root
-
     def run_sync(self, *argv, only=("tools/deadcode.py",)):
         out = io.StringIO()
         arguments = [str(self.checkouts)]
@@ -118,14 +112,6 @@ class SyncConsumersTest(unittest.TestCase):
         self.assertIn("legacy-forever: not checked out", out)
         self.assertIn("0 file(s) changed", out)
 
-    def test_a_consumer_with_an_addon_folder_syncs_below_it(self):
-        root = self.kiln_consumer()
-        code, out = self.run_sync(only=("tools/check_core_shared.py",))
-        self.assertEqual(code, 0, out)
-        self.assertEqual((root / "addon/KilnForever/tools/check_core_shared.py").read_bytes(), CHECKER)
-        self.assertFalse((root / "tools/check_core_shared.py").exists())
-        self.assertIn("kiln-forever: tools/check_core_shared.py", out)
-
     def test_the_drift_workflow_keeps_its_consumer_path(self):
         self.write(self.core, "tools/core-shared-drift.yml", b"# workflow\n")
         root = self.consumer()
@@ -140,21 +126,6 @@ class SyncConsumersTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual((root / ".github/workflows/visual-proof.yml").read_bytes(), b"# visual workflow\n")
         self.assertIn("full forever_tools sync", out)
-
-    def test_kiln_does_not_take_the_drift_workflow(self):
-        self.write(self.core, "tools/core-shared-drift.yml", b"# workflow\n")
-        root = self.kiln_consumer()
-        code, out = self.run_sync(only=(".github/workflows/core-shared-drift.yml",))
-        self.assertEqual(code, 0, out)
-        self.assertFalse((root / "addon/KilnForever/.github/workflows/core-shared-drift.yml").exists())
-
-    def test_kiln_does_not_take_the_visual_proof_workflow(self):
-        self.write(self.core, "tools/visual-proof.yml", b"# visual workflow\n")
-        root = self.kiln_consumer()
-        code, out = self.run_sync(only=(".github/workflows/visual-proof.yml",))
-        self.assertEqual(code, 0, out)
-        self.assertFalse((root / "addon/KilnForever/.github/workflows/visual-proof.yml").exists())
-        self.assertFalse((root / ".github/workflows/visual-proof.yml").exists())
 
     def test_unreadable_vendored_target_does_not_stop_later_consumer(self):
         path = "tools/deadcode.py"
@@ -359,7 +330,7 @@ jobs:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
 """
 
-KILN_RELEASE_WORKFLOW = """name: Release
+CUSTOM_RELEASE_WORKFLOW = """name: Release
 
 jobs:
   release:
@@ -453,14 +424,14 @@ class ReleaseGateTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("0 file(s) changed", out)
 
-    def test_wago_cleanup_dry_run_and_nested_addon(self):
+    def test_wago_cleanup_dry_run(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            path = root / "addon/KilnForever/KilnForever.toc"
+            path = root / "Example.toc"
             self.write(root, str(path.relative_to(root)), "## X-Wago-ID: old\n")
-            self.assertEqual(sync.sync_store_channels(root, "kiln-forever", True), 1)
+            self.assertEqual(sync.sync_store_channels(root, "example-forever", True), 1)
             self.assertIn("X-Wago-ID", path.read_text())
-            self.assertEqual(sync.sync_store_channels(root, "kiln-forever", False), 1)
+            self.assertEqual(sync.sync_store_channels(root, "example-forever", False), 1)
             self.assertEqual(path.read_text(), "")
 
     def test_the_gate_lands_directly_above_the_packager(self):
@@ -496,10 +467,10 @@ class ReleaseGateTest(unittest.TestCase):
         self.assertEqual(self.release(), RELEASE_WORKFLOW)
 
     def test_a_workflow_without_the_packager_is_left_alone_and_the_step_is_printed(self):
-        self.write(self.root, sync.RELEASE_WORKFLOW, KILN_RELEASE_WORKFLOW)
+        self.write(self.root, sync.RELEASE_WORKFLOW, CUSTOM_RELEASE_WORKFLOW)
         code, out = self.run_sync()
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.release(), KILN_RELEASE_WORKFLOW)
+        self.assertEqual(self.release(), CUSTOM_RELEASE_WORKFLOW)
         self.assertIn("has no BigWigs packager step", out)
         self.assertIn("python3 -m tools.forever_tools.core_pin --latest", out)
 
@@ -573,9 +544,9 @@ class TagStepTest(unittest.TestCase):
         self.assertEqual(self.check(), [])
 
     def test_a_workflow_without_the_steps_is_left_alone(self):
-        self.workflow.write_text(KILN_RELEASE_WORKFLOW, encoding="utf-8")
+        self.workflow.write_text(CUSTOM_RELEASE_WORKFLOW, encoding="utf-8")
         self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 0)
-        self.assertEqual(self.workflow.read_text(encoding="utf-8"), KILN_RELEASE_WORKFLOW)
+        self.assertEqual(self.workflow.read_text(encoding="utf-8"), CUSTOM_RELEASE_WORKFLOW)
 
     def step_script(self, name):
         core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
@@ -833,11 +804,11 @@ class VersionStepTest(unittest.TestCase):
         self.assertEqual([failure for failure in failures if "validated ZIP" not in failure], [])
 
     def test_a_workflow_without_a_packager_is_left_alone(self):
-        (self.root / sync.RELEASE_WORKFLOW).write_text(KILN_RELEASE_WORKFLOW, encoding="utf-8")
+        (self.root / sync.RELEASE_WORKFLOW).write_text(CUSTOM_RELEASE_WORKFLOW, encoding="utf-8")
         (self.root / sync.CI_WORKFLOW).unlink()
         self.assertEqual(self.check(), [])
         self.assertEqual(self.run_sync(), 0)
-        self.assertEqual((self.root / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8"), KILN_RELEASE_WORKFLOW)
+        self.assertEqual((self.root / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8"), CUSTOM_RELEASE_WORKFLOW)
 
     def test_the_named_build_step_gets_one_version_step_and_the_upload_only_step_none(self):
         updated = sync.version_step_edit(self.NAMED)
@@ -1146,12 +1117,3 @@ class PkgmetaIgnoreTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         expected = text.replace("    - AGENTS.md\r\n", "    - AGENTS.md\r\n    - CLAUDE.md\r\n")
         self.assertEqual((self.root / ".pkgmeta").read_bytes(), expected.encode())
-
-    def test_kiln_forevers_addon_folder_pkgmeta_is_found(self):
-        kiln = self.checkouts / "kiln-forever"
-        self.write(kiln, "addon/KilnForever/.pkgmeta", PKGMETA)
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(sync.sync_pkgmeta_ignore(kiln, "kiln-forever", dry_run=False), 1)
-        text = (kiln / "addon/KilnForever/.pkgmeta").read_text()
-        self.assertIn("  - AGENTS.md\n  - CLAUDE.md\n", text)
-        self.assertFalse((kiln / ".pkgmeta").exists())

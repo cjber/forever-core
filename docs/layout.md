@@ -176,8 +176,7 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
 - `.github/actions/toolchain`: the one composite action that installs a tool pin, reading the calling repository's
   `tools/toolchain.json` through its `manifest` input, which defaults to that file and resolves against the workspace,
   so the pins a job installs are the ones the same checkout's `tools/typecheck.sh` and
-  `tools/forever_tools/doctor.py` check for. Kiln Forever, whose copies sit under its addon folder, names
-  `addon/KilnForever/tools/toolchain.json` through that input. The caller checks out first. Its `tools` input is a
+  `tools/forever_tools/doctor.py` check for. The caller checks out first. Its `tools` input is a
   space-separated subset of `lua` (LuaJIT, the PUC Lua 5.1.5 compiler `luac5.1` and interpreter `lua5.1`, luacheck,
   built from the pinned commits by `build.sh`), `luals`, `stylua` and `gitleaks` (`install.sh` downloads the entry's
   asset and verifies its sha256). Each tool is cached under a key hashed from its manifest entry and from the contents

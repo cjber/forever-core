@@ -45,8 +45,8 @@ dispatch, so a release that started since the plan is reported as waiting instea
     python3 tools/release_consumers.py
 
 Set `GH_TOKEN` to the `CONSUMER_SYNC_TOKEN` secret, a fine-grained PAT with Contents, Pull requests, Workflows and
-Actions write on the consumer repositories (Actions write is what dispatches their `release.yml`). The token must also
-reach the private `kiln-forever` repository. Without a token the script prints a notice and exits 0, so the workflow
+Actions write on the consumer repositories (Actions write is what dispatches their `release.yml`).
+Without a token the script exits 0, so the workflow
 stays green until the owner adds the secret.
 """
 
