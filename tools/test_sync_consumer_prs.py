@@ -312,12 +312,40 @@ class RestPrTest(unittest.TestCase):
                 ),
                 mock.patch.object(sync, "enable_auto_merge", side_effect=sync.SyncError("GraphQL: no quota")),
             ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
+                result = sync.sync_consumer(
+                    "legacy-forever", root, root, "abc123", get_key=lambda: Path("key"), auto_merge=True
+                )
 
         self.assertEqual(result.status, "opened")
         self.assertEqual(result.url, "https://example.test/pull/9")
         self.assertIn("waiting for a manual merge", result.detail)
         self.assertIn("GraphQL: no quota", result.detail)
+
+    def test_no_auto_merge_leaves_the_new_pr_unarmed_without_a_graphql_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                mock.patch.object(sync, "clone", return_value=root / "repo"),
+                mock.patch.object(sync, "open_sync_prs", return_value=[]),
+                mock.patch.object(
+                    sync, "git", return_value=subprocess.CompletedProcess([], 0, "UI/TrackerHost.lua\0", "")
+                ),
+                mock.patch.object(sync, "fetch_branch", return_value=None),
+                mock.patch.object(sync, "sync_checkout"),
+                mock.patch.object(sync.signed_commit, "push"),
+                mock.patch.object(sync.signed_commit, "commit"),
+                mock.patch.object(
+                    sync,
+                    "open_or_update_pr",
+                    return_value=(9, "https://example.test/pull/9", "opened", "PR_9"),
+                ),
+                mock.patch.object(sync, "enable_auto_merge") as armed,
+            ):
+                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
+
+        self.assertEqual(result.status, "opened")
+        self.assertIsNone(result.detail)
+        armed.assert_not_called()
 
     def test_an_open_pr_is_armed_only_when_auto_merge_is_off(self):
         def listing(auto_merge):
@@ -1743,7 +1771,7 @@ class MainTest(unittest.TestCase):
         for needs_commit in (False, True):
             paths = []
 
-            def sync_all(get_key, needs_commit=needs_commit, paths=paths):
+            def sync_all(get_key, needs_commit=needs_commit, paths=paths, **_kwargs):
                 self.assertNotIn("SYNC_SIGNING_KEY", os.environ)
                 if needs_commit:
                     path = get_key()
@@ -1762,6 +1790,41 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(sync.main(), 0)
             if needs_commit:
                 self.assertFalse(paths[0].exists())
+
+    def test_manual_run_passes_selected_consumers_and_auto_merge_opt_in(self):
+        calls = []
+
+        def sync_all(get_key, consumers=None, *, auto_merge=False):
+            calls.append((consumers, auto_merge))
+            return 0
+
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "test"}),
+            mock.patch.object(sync, "sync_all", side_effect=sync_all),
+        ):
+            self.assertEqual(sync.main(["--consumer", "legacy-forever, tweaks-forever"]), 0)
+            self.assertEqual(sync.main(["--consumer", "hud-forever", "--auto-merge"]), 0)
+        self.assertEqual(calls, [(["legacy-forever", "tweaks-forever"], False), (["hud-forever"], True)])
+
+    def test_sync_all_limits_to_selected_consumers_and_rejects_unknown_names(self):
+        seen = []
+
+        def fake_sync(repo, *_args, get_key=None, auto_merge=False, **_kwargs):
+            seen.append((repo, auto_merge))
+            return sync.Result(repo, "up to date")
+
+        with (
+            mock.patch.object(sync, "discover_tooling_repos", return_value=set()),
+            mock.patch.object(sync, "consumer_repos", return_value=["a-forever", "b-forever"]),
+            mock.patch.object(sync, "git", return_value=subprocess.CompletedProcess([], 0, "a" * 40 + "\n", "")),
+            mock.patch.object(sync, "latest_core_release", return_value=None),
+            mock.patch.object(sync, "sync_consumer", side_effect=fake_sync),
+            mock.patch.object(sync, "write_summary"),
+        ):
+            self.assertEqual(sync.sync_all(lambda: Path("key"), consumers=["b-forever"], auto_merge=True), 0)
+            with self.assertRaisesRegex(sync.SyncError, "unknown consumer.*missing-forever"):
+                sync.sync_all(lambda: Path("key"), consumers=["missing-forever"])
+        self.assertEqual(seen, [("b-forever", True)])
 
     def test_private_clone_and_all_remote_reads_use_the_github_header(self):
         with (

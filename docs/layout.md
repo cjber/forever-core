@@ -203,9 +203,10 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   job also runs `forever_tools/widget_handlers.py` over the packaged files, so a widget method that takes parameters
   passed straight as a script handler fails before it can reach a player. `.github/workflows/drift.yml` runs the
   checker on a schedule only, so a core change never blocks on consumer release timing.
-- `tools/sync_consumer_prs.py`: the automatic tooling sync behind `.github/workflows/sync-consumers.yml`. On every push
-  to main, and again from the release workflow once a release is published (a tag a workflow creates with
-  `GITHUB_TOKEN` fires no push event), it derives the consumers from `VENDORED` plus the live repositories that vendor
+- `tools/sync_consumer_prs.py`: the tooling sync behind `.github/workflows/sync-consumers.yml`. The release workflow
+  dispatches it once a release is published (a tag a workflow creates with `GITHUB_TOKEN` fires no push event), and a
+  manual workflow run can sync every consumer or only named ones without arming auto-merge. It derives the consumers
+  from `VENDORED` plus the live repositories that vendor
   `tools/forever_tools/` or `tools/forever_sim/`, runs the same syncs as `sync_consumers.py`, regenerates each
   consumer's `Locales/phrases.txt` when it has `tools/phrases.py`, and moves each consumer's `tools/forever-core.txt`
   pin to core's latest release when it lags (one API read per run, and a failed read leaves the pins alone). Every run
@@ -214,7 +215,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   core and its latest released tag bundles a core different from the pin, adds `changes/forever-core-sync.md`,
   never a dated pin-only release entry; for a consumer still carrying notes under `## [Unreleased]`, the shared bullet
   joins those notes instead. The run signs a local commit and pushes it with a
-  lease on the observed branch head before opening or updating an auto-merging PR. It appends to an open sync-only PR
+  lease on the observed branch head before opening or updating a PR, arming squash auto-merge only when the run passes
+  `--auto-merge` (release runs do; manual runs leave it off). It appends to an open sync-only PR
   that contains main and rebuilds a sync-only branch from main when it falls behind. A PR with other commits, such as
   a recorded visual proof, is held. Without `CONSUMER_SYNC_TOKEN` the job prints a notice and stays green.
   Publishing a commit requires `CONSUMER_SYNC_SIGNING_KEY`. A sync PR that changes runtime
