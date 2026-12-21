@@ -7,14 +7,14 @@ visible in `git status` for the consumer's own PR.
 The shared load warning is copied into each addon and wired into its TOC ahead of `Core/Require.lua`. It must
 be available even when the loaded ForeverCore cannot provide the API the addon requires.
 
-A consumer whose addon lives below its repo root (kiln-forever, whose repository also carries a bridge) gets every file
+A consumer whose addon lives below its repo root gets every file
 under the addon folder CONSUMER_ROOT names. The visual-proof workflow stays a root file and reaches only the published
 addons; its job imports tools/forever_tools/visual_proof.py, so a rollout that changes it also carries the full
 forever_tools sync, never the workflow alone.
 
 The release workflow is not a vendored file: each addon keeps its own. A full sync therefore inserts the ForeverCore
 release gate directly above the BigWigs packager step in every consumer that has one, idempotently, so a core release
-that lands between CI and the upload is still caught. A workflow with no packager step (kiln-forever's own tar build)
+that lands between CI and the upload is still caught. A workflow with no packager step
 is left alone and its exact step is printed for the maintainer. The same full sync inserts the release-prep pin gate
 (`forever_tools.core_pin --latest-if-release-prep`) into each consumer's CI workflow right after its changelog check,
 so a release-prep PR with a stale pin fails before tagging while normal PRs stay unaffected. It also puts the bare
@@ -479,7 +479,7 @@ def sync_pkgmeta_ignore(root, repo, dry_run):
 def sync_release_steps(root, repo, dry_run):
     """Replace each of `repo`'s RELEASE_STEPS with core's own, returning whether any changed.
 
-    A missing step goes directly after the one before it. A workflow without the first (Kiln Forever's own build) is
+    A missing step goes directly after the one before it. A workflow without the first is
     left alone: it has no manual release to tag.
     """
     path = root / RELEASE_WORKFLOW

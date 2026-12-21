@@ -23,7 +23,7 @@ builds:
   - addon: forever-core
     sha: b2ba8950aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     prs: [876]
-  - addon: kiln-forever
+  - addon: legacy-forever
     sha: 1234567
     regression: false
 checks:
@@ -78,7 +78,7 @@ class ChecklistTest(unittest.TestCase):
         ids = [c["id"] for c in r["checks"]]
         self.assertEqual(ids[:2], ["menus", "opt"])
         self.assertIn("reg:forever-core:reload-clean", ids)
-        self.assertFalse([i for i in ids if i.startswith("reg:kiln-forever")])
+        self.assertFalse([i for i in ids if i.startswith("reg:legacy-forever")])
         self.assertTrue(all(c["sha"].startswith("b2ba895") for c in r["checks"] if c["addon"] == "forever-core"))
         self.assertEqual([g["addon"] for g in r["groups"]], ["forever-core"])
 

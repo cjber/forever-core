@@ -26,10 +26,8 @@ jobs:
           persist-credentials: false
       - name: Release every consumer whose sync landed
         env:
-          # Fine-grained PAT with Contents, Pull requests, Workflows and Actions write on the consumers, the private
-          # kiln-forever repository included. Actions write is what dispatches their release.yml. When it is unset the
-          # script prints a notice and the job stays green; a token without access to a consumer reports it as failed
-          # rather than skipping it silently.
+          # Fine-grained PAT with Contents, Pull requests, Workflows and Actions write on the consumers.
+          # Actions write allows release dispatch. Missing consumer access fails the job.
           GH_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
           # Core API key: a release waits while the addon's newest CurseForge file is under 2 hours old.
           CF_API_KEY: ${{ secrets.CF_API_KEY }}

@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 import sys
-import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -13,7 +12,6 @@ from pathlib import Path
 from urllib.parse import quote
 
 from check_consumers import read_pkgmeta, root_toc
-from check_core_shared import KILN_CONSUMERS
 
 # check_consumers loads the producer tooling onto sys.path.
 from forever_tools import core_archive, core_pin  # noqa: E402
@@ -27,7 +25,6 @@ from released_consumers import (
     download,
     extract,
     latest_release,
-    member_path,
 )
 
 CORE_REPO = "forever-core"
@@ -45,7 +42,6 @@ READ_ERRORS = (
     TypeError,
     AttributeError,
     RuntimeError,
-    tarfile.TarError,
     zipfile.BadZipFile,
 )
 
@@ -94,22 +90,7 @@ def curseforge_asset(project, *, fetch=cf_json, key=None):
             raise NoApprovedRelease(f"CurseForge project {project} has no approved Forever release")
 
 
-def extract_kiln(archive: Path, target: Path) -> Path:
-    """Kiln's installer ships a tarball and installs only its addon/ subtree."""
-    with tarfile.open(archive) as package:
-        files = []
-        for member in package.getmembers():
-            path = member_path(member.name)
-            if path.parts[:1] != ("addon",):
-                continue
-            if not (member.isdir() or member.isfile()):
-                raise ReleasedError(f"refusing non-file Kiln member {member.name!r}")
-            files.append(member)
-        package.extractall(target, members=files, filter="data")
-    return target / "addon"
-
-
-def inspect_package(folder, latest, *, core_grace, allow_no_core=False, awaiting_approval=False):
+def inspect_package(folder, latest, *, core_grace, awaiting_approval=False):
     copies, failures = core_archive.inspect(folder)
     addons = addon_folders(folder)
     if not addons:
@@ -126,7 +107,7 @@ def inspect_package(folder, latest, *, core_grace, allow_no_core=False, awaiting
             expected = f"{name}/Libs/ForeverCore".casefold()
             if not any(copy.path.casefold() == expected for copy in copies):
                 failures.append(f"{name}: opted in to embedding but is missing Libs/ForeverCore")
-    if not copies and not allow_no_core:
+    if not copies:
         failures.append("package carries no ForeverCore")
     latest_version = core_archive.version(latest)
     for copy in copies:
@@ -181,7 +162,6 @@ def audit(
         return reports, [f"Could not establish audit inputs: {error}"]
 
     for repo in names:
-        kiln = repo in KILN_CONSUMERS
         projects = set()
         release_tag = "(unavailable)"
         assets = []
@@ -197,9 +177,6 @@ def audit(
                 raise ReleasedError("latest published release unavailable")
             release_tag = github["tag_name"]
             assets = addon_assets(github)
-            if not assets and kiln:
-                filename = f"kiln-forever-{release_tag.removeprefix('v')}.tar.gz"
-                assets = [file for file in github["assets"] if file["name"] == filename]
             if not assets:
                 raise ReleasedError(f"{release_tag} ships no downloadable addon archive")
             if github.get("published_at"):
@@ -213,13 +190,8 @@ def audit(
             try:
                 archive = fetch_asset(asset, cache / f"{repo}-{index}.github")
                 folder = cache / f"{repo}-{index}-github"
-                if kiln and asset["name"].endswith(".tar.gz"):
-                    folder = extract_kiln(archive, folder)
-                else:
-                    extract(archive, folder)
-                report, problems, asset_projects = inspect_package(
-                    folder, latest, core_grace=core_grace, allow_no_core=kiln
-                )
+                extract(archive, folder)
+                report, problems, asset_projects = inspect_package(folder, latest, core_grace=core_grace)
                 projects.update(asset_projects)
                 reports.append(f"{label}: {report}")
                 github_failures.extend(f"{label}: {problem}" for problem in problems)
@@ -227,7 +199,7 @@ def audit(
                 github_failures.append(f"{label}: {error}")
         failures.extend(github_failures)
         github_names = {asset["name"] for asset in assets}
-        if not projects and not kiln:
+        if not projects:
             try:
                 project = lookup_project(repo)
             except READ_ERRORS as error:

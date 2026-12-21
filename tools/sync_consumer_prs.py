@@ -49,7 +49,7 @@ and can say what is. The changelog decision is that same fact rather than whethe
 the consumer's newest released tag on `origin` and the core that release bundles (its `.pkgmeta` ForeverCore external,
 or its root TOC's `## X-Forever-Core:` field) and adds the sync fragment when that core differs from the pin, so a
 re-run repairs a consumer whose `main` already pins the new core while its last release still ships an older one. A
-consumer that neither ships the external nor embeds core (kiln-forever) gets only the CI pin update.
+consumer that neither ships the external nor embeds core gets only the CI pin update.
 A consumer whose `## [Unreleased]`
 section holds notes gets the plain shared-code bullet joined to those notes instead. Every other consumer gets a
 `changes/forever-core-sync.md` fragment, so the core ships in the addon's own next player-facing release and the sync
@@ -62,9 +62,8 @@ release entry gets a notice and no fragment.
 Set `GH_TOKEN` to the `CONSUMER_SYNC_TOKEN` secret, a fine-grained PAT with Contents, Pull requests, Workflows and
 Actions write on the consumer repositories (Workflows because `.github/workflows/core-shared-drift.yml` and
 `.github/workflows/visual-proof.yml` are vendored,
-Actions because `tools/release_consumers.py` dispatches each consumer's `release.yml`). The token must also reach the
-private `kiln-forever` repository, which is in the vendoring map; without access its sync is reported as failed in the
-run summary rather than silently leaving that consumer behind. Without a token at all the script prints a notice and
+Actions because `tools/release_consumers.py` dispatches each consumer's `release.yml`).
+Without a token at all the script prints a notice and
 exits 0, so the workflow stays green until the owner adds the secret. Runs that need to commit read
 `SYNC_SIGNING_KEY` from the `CONSUMER_SYNC_SIGNING_KEY` secret, an OpenSSH private key whose public key is
 registered for signing on GitHub.

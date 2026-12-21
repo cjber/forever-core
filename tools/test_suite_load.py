@@ -12,8 +12,7 @@ import suite_load
 
 class SuiteLoadTest(unittest.TestCase):
     def test_suite_covers_every_published_consumer(self):
-        # Kiln Forever is private and has no store package, so the suite never clones it.
-        expected = set(check_core_shared.SUITE_CONSUMERS) - {"kiln-forever"}
+        expected = set(check_core_shared.SUITE_CONSUMERS)
         listed = {repo for repo, _ in suite_load.ADDONS}
         self.assertEqual(set(), expected - listed, "the suite omits these consumers")
         self.assertIn("forever-core", listed, "ForeverCore itself loads first")

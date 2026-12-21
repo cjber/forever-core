@@ -455,7 +455,7 @@ def check_release_gate(repo, revision, local):
 
     The workflow is not vendorable: each addon keeps its own. This is the one check that the step `sync_consumers.py`
     inserts is still present and still the last thing before the upload, so a hand edit cannot quietly reopen the gap
-    between a green CI run and a stale pin. A workflow with no BigWigs packager step (kiln-forever's own tar build)
+    between a green CI run and a stale pin. A workflow with no BigWigs packager step
     has no packager to gate and is left alone.
     """
     path = consumer_path(repo, RELEASE_WORKFLOW)
@@ -1244,7 +1244,6 @@ def main(argv=None):
         if repo in revisions:
             failures += check_visual_workflow(repo, revisions[repo], arguments.local)
     # The published addons are the ones with a visual-proof workflow, and every one of them packages with BigWigs.
-    # Kiln Forever's own tar build has no packager to gate, so it is not in this list.
     for repo in VENDORED.get(VISUAL_WORKFLOW, ()):
         if repo not in revisions:
             continue

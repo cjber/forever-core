@@ -1071,14 +1071,6 @@ class PinTest(unittest.TestCase):
         self.assertIsNone(self.bump(self.root, "v1.4.0"))
         self.assertEqual(sorted(self.pin.parent.iterdir()), [])
 
-    def test_a_prefixed_consumer_uses_the_repository_pin(self):
-        root = Path(self.tmp.name) / "kiln-forever"
-        pin = root / "tools" / "forever-core.txt"
-        pin.parent.mkdir(parents=True)
-        pin.write_text("v1.0.0\n", encoding="utf-8")
-        self.assertEqual(self.bump(root, "v1.4.0"), "v1.0.0")
-        self.assertEqual(pin.read_text(encoding="utf-8"), "v1.4.0\n")
-
     def test_a_failed_latest_release_read_warns_and_bumps_nothing(self):
         self.write_pin("v1.3.2\n")
         out = io.StringIO()
@@ -1578,34 +1570,16 @@ class BundleTest(unittest.TestCase):
         self.assertIn("has no `## OptionalDeps:` or `## Dependencies:` line", out.getvalue())
 
     def test_a_non_bundling_addon_only_moves_its_ci_pin(self):
-        root = Path(self.tmp.name) / "kiln-forever"
+        root = Path(self.tmp.name) / "example-forever"
         pin = root / sync.PIN_PATH
         pin.parent.mkdir(parents=True)
         pin.write_text("v1.0.0\n", encoding="utf-8")
-        toc = root / "addon" / "KilnForever" / "KilnForever.toc"
-        toc.parent.mkdir(parents=True)
+        toc = root / "Example.toc"
         required = "## OptionalDeps: Blizzard_ObjectiveTracker\n## Dependencies: ForeverCore\n"
         toc.write_text(required, encoding="utf-8")
         self.assertEqual(sync.bump_pin(root, "v1.4.0"), "v1.0.0")
         self.assertEqual(pin.read_text(encoding="utf-8"), "v1.4.0\n")
         self.assertEqual(toc.read_text(encoding="utf-8"), required)
-
-    def test_a_nested_addon_gets_its_bundle_below_its_addon_folder(self):
-        root = Path(self.tmp.name) / "kiln-forever"
-        addon = root / "addon" / "KilnForever"
-        addon.mkdir(parents=True)
-        (root / "tools").mkdir()
-        (root / "tools" / "forever-core.txt").write_text("v1.3.2\n", encoding="utf-8")
-        (addon / ".pkgmeta").write_text(self.PKGMETA.replace("LegacyForever", "KilnForever"), encoding="utf-8")
-        (addon / "KilnForever.toc").write_text(self.TOC, encoding="utf-8")
-        (root / "CHANGELOG.md").write_text(self.CHANGELOG, encoding="utf-8")
-
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(sync.bump_pin(root, "v1.4.0"), "v1.3.2")
-
-        self.assertIn("v1.4.0/ForeverCore-v1.4.0-forever.zip", (addon / ".pkgmeta").read_text(encoding="utf-8"))
-        self.assertIn("## X-Forever-Core: v1.4.0\n", (addon / "KilnForever.toc").read_text(encoding="utf-8"))
-        self.assertIn(sync.SYNC_BULLET, (root / "CHANGELOG.md").read_text(encoding="utf-8"))
 
 
 class OptionalDependencyTest(unittest.TestCase):
@@ -1794,10 +1768,10 @@ class MainTest(unittest.TestCase):
             mock.patch.dict(os.environ, {"GH_TOKEN": "test"}),
             mock.patch.object(sync, "run") as run,
         ):
-            root = sync.clone("kiln-forever", Path("workspace"))
+            root = sync.clone("example-forever", Path("workspace"))
             sync.git(root, "fetch", "--depth=1", "origin", "refs/heads/forever-core-sync")
             sync.git(root, "ls-remote", "--tags", "origin")
-        self.assertIn("https://github.com/cjber/kiln-forever.git", run.call_args_list[0].args[0])
+        self.assertIn("https://github.com/cjber/example-forever.git", run.call_args_list[0].args[0])
         for call in run.call_args_list:
             env = call.kwargs["env"]
             index = int(env["GIT_CONFIG_COUNT"]) - 1
