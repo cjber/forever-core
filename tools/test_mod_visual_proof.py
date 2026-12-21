@@ -502,6 +502,7 @@ class CheckTest(unittest.TestCase):
             {"images": [{"path": "docs/screenshots/a.png", "sha256": "x", "checks": None, "note": "x"}]},
             {"review": []},
             {"review": {"reviewer": "model:test", "coverage": []}},
+            {"review": {"reviewer": "model:test", "coverage": {"verdict": "pass", "note": None}}},
             {"capture": []},
             {"source_commit": "HEAD"},
             {"digest_scheme": None},
@@ -751,6 +752,7 @@ class MigrateTest(unittest.TestCase):
             {"review": []},
             {"capture": []},
             {"review": {"reviewer": "model:test", "coverage": None}},
+            {"review": {"reviewer": "model:test", "coverage": {"verdict": "pass", "note": None}}},
         ]
         for change in cases:
             repo, _ = self.legacy_repo(0)

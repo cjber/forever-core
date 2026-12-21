@@ -311,10 +311,12 @@ def shape_problems(proof: object) -> list[str]:
         coverage = review.get("coverage")
         if not isinstance(coverage, dict):
             problems.append("review.coverage must be an object")
-        elif coverage.get("verdict") != "pass" or not str(coverage.get("note", "")).strip():
-            problems.append(
-                "review.coverage needs verdict 'pass' and a note on how the gallery covers the README (LOOK-9)"
-            )
+        else:
+            note = coverage.get("note")
+            if coverage.get("verdict") != "pass" or not isinstance(note, str) or not note.strip():
+                problems.append(
+                    "review.coverage needs verdict 'pass' and a note on how the gallery covers the README (LOOK-9)"
+                )
     capture = proof.get("capture")
     if not isinstance(capture, dict):
         problems.append("capture must be an object")
