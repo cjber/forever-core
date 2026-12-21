@@ -405,6 +405,13 @@ def verify_unchanged_gallery(root: Path, proof: dict, shown: dict[str, str], sel
         path = root / p
         if not path.is_file():
             raise ProofError(f"{p} is missing from the checkout ({when}); run a full capture instead of --only")
+        size = png_size(path)
+        if size is None:
+            raise ProofError(f"{p} is not a PNG ({when}); run a full capture instead of --only (LOOK-8)")
+        if kind == "icon" and size != (ICON_SIZE, ICON_SIZE):
+            raise ProofError(f"{p} icon is {size[0]}x{size[1]}, expected {ICON_SIZE}x{ICON_SIZE} ({when}; LOOK-10)")
+        if kind == "capture" and size[0] < MIN_CAPTURE_WIDTH:
+            raise ProofError(f"{p} capture is {size[0]} px wide, under {MIN_CAPTURE_WIDTH} ({when}; LOOK-8)")
         if sha256(path) != image["sha256"]:
             raise ProofError(
                 f"{p} does not match its recorded {PROOF} sha256 ({when}); run a full capture instead of --only"
@@ -727,15 +734,22 @@ def visible_dirty(root: Path) -> list[str]:
     entries = iter(git(root, "status", "--porcelain", "-z").split("\0"))
     dirty = []
     for entry in entries:
+        if not entry:
+            continue
         if entry[:1] in ("R", "C"):
-            next(entries)  # -z puts a rename's source path in the following entry
-        if entry and not not_visible(entry[3:]):
+            src = next(entries, "")  # -z puts a rename's source path in the following entry
+            if src and not not_visible(src):
+                dirty.append(src)
+        if not not_visible(entry[3:]):
             dirty.append(entry[3:])
     return dirty
 
 
 def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = None) -> int:
     head_before = git(root, "rev-parse", "HEAD").strip()
+    ref_before = subprocess.run(
+        ["git", "-C", str(root), "symbolic-ref", "-q", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
     files_before = tree(root, head_before)
     dirty = visible_dirty(root)
     if dirty:
@@ -768,15 +782,27 @@ def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = Non
         env.pop("CAPTURE_ONLY", None)
         if only:
             env["CAPTURE_ONLY"] = ",".join(shot_stem(p) for p in selected)
+        proof_path = root / PROOF
+        proof_before = sha256(proof_path) if proof_path.is_file() else None
         subprocess.run([str(root / script)], cwd=root, check=True, env=env)
         head_after = git(root, "rev-parse", "HEAD").strip()
+        ref_after = subprocess.run(
+            ["git", "-C", str(root), "symbolic-ref", "-q", "HEAD"], capture_output=True, text=True
+        ).stdout.strip()
         if head_after != head_before:
             raise ProofError(
                 f"{script} moved HEAD from {head_before} to {head_after}: capture scripts must not change HEAD"
             )
+        if ref_after != ref_before:
+            raise ProofError(
+                f"{script} changed HEAD ref from {ref_before or 'detached HEAD'} to"
+                f" {ref_after or 'detached HEAD'}: capture scripts must not change HEAD"
+            )
         dirty_after = visible_dirty(root)
         if dirty_after:
             raise ProofError(f"{script} left uncommitted player-visible changes: {', '.join(dirty_after[:10])}")
+        if proof_before is not None and (not proof_path.is_file() or sha256(proof_path) != proof_before):
+            raise ProofError(f"{script} modified or deleted {PROOF} during capture")
         shown_after = gallery(root, on_disk(root))
         if only:
             verify_unchanged_gallery(root, proof, {**shown_before, **shown_after}, set(selected), "after capture")
@@ -824,22 +850,36 @@ def record(root: Path, pending: Path, verdicts_path: Path, keep_unchanged: bool 
     retaken: set[str] = set()
     if isinstance(capture_meta, dict) and "only" in capture_meta:
         only_paths = capture_meta["only"]
-        if not isinstance(only_paths, list) or not all(isinstance(item, str) for item in only_paths):
-            raise ProofError(f"{pending}: capture.only must be a list of shot paths")
+        if (
+            not isinstance(only_paths, list)
+            or not only_paths
+            or not all(isinstance(item, str) and item for item in only_paths)
+        ):
+            raise ProofError(f"{pending}: capture.only must be a non-empty list of capture shot paths")
+        capture_paths = {
+            image.get("path")
+            for image in run.get("images", [])
+            if isinstance(image, dict) and image.get("kind") == "capture"
+        }
+        unknown = [item for item in only_paths if item not in capture_paths]
+        if unknown:
+            raise ProofError(
+                f"{pending}: capture.only names paths that are not capture images in the record: {', '.join(unknown)}"
+            )
         retaken = set(only_paths)
     old_images: dict[str, dict] = {}
-    old_gallery: dict[str, str] | None = None
+    old_gallery: dict[str, str] = {}
     if keep_unchanged:
         old = existing_proof(root, "--keep-unchanged")
+        require_current_proof(root, old, tree(root))
+        try:
+            old_gallery = gallery(root, on_disk(root))
+        except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+            raise ProofError(f"cannot keep unchanged verdicts: {STORE_JSON} is malformed: {exc}") from exc
+        verify_proof_gallery(root, old, old_gallery, "--keep-unchanged")
         old_images = {item["path"]: item for item in old["images"]}
 
     def prior_kind(path: str, image: dict) -> str:
-        nonlocal old_gallery
-        if old_gallery is None:
-            try:
-                old_gallery = gallery(root, on_disk(root))
-            except (json.JSONDecodeError, AttributeError, TypeError) as exc:
-                raise ProofError(f"cannot keep unchanged verdicts: {STORE_JSON} is malformed: {exc}") from exc
         return old_gallery.get(path, image.get("kind", "capture"))
 
     def prior_verdict(path: str, image: dict) -> dict:
@@ -885,6 +925,11 @@ def record(root: Path, pending: Path, verdicts_path: Path, keep_unchanged: bool 
         },
         "images": images,
     }
+    problems = verify_proof(root, proof)
+    if problems:
+        for problem in problems:
+            print(f"::error::visual-proof: {problem}")
+        return 1
     (root / PROOF).write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
     if pending.resolve().is_relative_to(root):
         pending.unlink()  # a downloaded CI capture record; it never belongs in a commit
