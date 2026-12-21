@@ -80,9 +80,13 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   source for the Forever build (Gethe/wow-ui-source, branch `forever`). Never custom-styled frames,
   fonts or colours, except that chat prefixes use the family's mint `|cff33ff99`; addon-drawn art
   only where no atlas exists, in the atlas's palette.
-- **WFA-5** Objective tracker sections sit above quests with a unique negative `uiOrder`. Registry:
+- **WFA-5** Objective tracker sections sit in ForeverCore's own column with a unique negative `uiOrder`
+  (`opts.order`), which orders them. Registry:
   Legacy Forever `0` and `-1`, SkillUp Forever `-2`, Shortest Path Forever `-3`, Adventure Guide Forever `-4`, Kiln Forever `-5`, Ledger Forever `-6`. A new addon takes the
-  next free number and adds it here. Attach by hooking `ObjectiveTrackerManager:AddContainer`.
+  next free number and adds it here. Build one with `ForeverCore.TrackerSection.Create`, or attach a module with
+  `ForeverCore.TrackerHost.Attach`; never register it with Blizzard's `ObjectiveTrackerManager`, since the quest
+  tracker is only read, never written to. Attach and render only after `PLAYER_ENTERING_WORLD` and
+  `VARIABLES_LOADED`, deferred one frame, so Blizzard finishes its own initialization.
 - **WFA-6** Copy talks to the player in the game's voice: short, plain, no jargon or internal names.
   After an update, tell them to `/reload`, never to restart the game.
 - **WFA-26** An audio cue is the sound the game itself makes for that thing: a ship's dock bell for a
