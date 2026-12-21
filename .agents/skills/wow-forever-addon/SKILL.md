@@ -31,10 +31,10 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   suite's shared library, not a second addon the player has to choose. The root TOC also names that release in
   `## X-Forever-Core: <tag>`, so a player's other Forever addon can say a sibling bundles a different core. An addon that sets `## X-Forever-Core-Embed: 1` also ships core inside itself at
   `Libs/ForeverCore/`: its release and CI package job run `python3 -m tools.forever_tools.embed` before the packager
-  (core's `docs/dependency-transition.md`, "Packaging"); never commit `Libs/ForeverCore/`. Every core
-  release re-releases every addon automatically: the core sync PR moves the pin and the TOC field (and a bridge
-  consumer's external), and adds a marked `CHANGELOG.md` entry, then `release-consumers.yml` dispatches each addon's own release once
-  its full CI on main is green. Each addon's `Core/Require.lua` computes `ready` from feature checks of every
+  (core's `docs/dependency-transition.md`, "Packaging"); never commit `Libs/ForeverCore/`. The core
+  sync PR moves the pin and the TOC field and adds a `changes/forever-core-sync.md` fragment, never a dated
+  `CHANGELOG.md` entry, so a core release reaches players in each addon's next player-facing release; a pin-only
+  release is held (`wow-addon-publish`, "Requiring ForeverCore"). Each addon's `Core/Require.lua` computes `ready` from feature checks of every
   post-API-1 ForeverCore member it calls, never a version comparison, and calls `ns.ForeverRequire(ready, slash)`, `slash` being `{ key = <SlashCmdList key>, <words>... }`, so a
   stopped addon's slash words and compartment entry repeat the line instead of doing nothing; the vendored file is
   never edited in a consumer. The pin gate (`forever_tools.require_slash`, run by `core_pin`) fails when the addon's own
@@ -80,9 +80,15 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   source for the Forever build (Gethe/wow-ui-source, branch `forever`). Never custom-styled frames,
   fonts or colours, except that chat prefixes use the family's mint `|cff33ff99`; addon-drawn art
   only where no atlas exists, in the atlas's palette.
-- **WFA-5** Objective tracker sections sit above quests with a unique negative `uiOrder`. Registry:
-  Legacy Forever `0` and `-1`, SkillUp Forever `-2`, Shortest Path Forever `-3`, Adventure Guide Forever `-4`, Kiln Forever `-5`, Ledger Forever `-6`. A new addon takes the
-  next free number and adds it here. Attach by hooking `ObjectiveTrackerManager:AddContainer`.
+- **WFA-5** Objective tracker sections sit in ForeverCore's own column, ordered by `uiOrder` (`opts.order`), lowest
+  first; a section without one follows the numbered ones, and equal numbers keep attach order. Registry: Ledger Forever
+  `-6`, Legacy Forever's zone section `-5`, Adventure Guide Forever `-4`, Shortest Path Forever `-3`, Legacy Forever
+  `0`, Field Guide Forever `10`, Gathering Guide Forever and Kiln Forever `20`, SkillUp Forever none. A new section
+  takes an unused number and adds it here. Build one with `ForeverCore.TrackerSection.Create`, or attach a module with
+  `ForeverCore.TrackerHost.Attach`; never register it with Blizzard's `ObjectiveTrackerManager`, since the quest
+  tracker is only read, never written to. Sections render only after `PLAYER_ENTERING_WORLD` and `VARIABLES_LOADED`, so
+  Blizzard finishes its own initialization: the column holds its first layout until both, and `Create` attaches one
+  frame after them. A new direct `Attach` call waits the same way.
 - **WFA-6** Copy talks to the player in the game's voice: short, plain, no jargon or internal names.
   After an update, tell them to `/reload`, never to restart the game.
 - **WFA-26** An audio cue is the sound the game itself makes for that thing: a ship's dock bell for a
