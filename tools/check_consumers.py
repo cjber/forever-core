@@ -692,7 +692,7 @@ def check_embed(repo, revision, local):
 
 # Addon Gazette (cjber/forever-core#1278): an addon opts in with `## X-AddonGazette: 1` in its root TOC, and the sync
 # puts these steps around each workflow's package build. The action is pinned by its full commit SHA.
-GAZETTE_ACTION = "simonjacknine/addongazette@99f4c6d2fff8d401f26451861b38f3d7a125c053 # v1.4.1"
+GAZETTE_ACTION = "simonjacknine/addongazette@2863392d383ed35a11b04737b9b8bbe2c6c6c49d # v1.4.2"
 GAZETTE_COMMAND = "tools.forever_tools.gazette"
 GAZETTE_PREPARE = "Prepare the Addon Gazette notes"
 GAZETTE_GENERATE = "Generate the Addon Gazette provider"

@@ -909,6 +909,21 @@ class GazetteCheckTest(unittest.TestCase):
         failures = self.check()
         self.assertIn("release.yml: opts in to Addon Gazette but runs no BigWigs package build", failures[0])
 
+    def test_an_outdated_action_pin_fails_and_syncs_to_v1_4_2(self):
+        old_pin = "simonjacknine/addongazette@99f4c6d2fff8d401f26451861b38f3d7a125c053 # v1.4.1"
+        current_pin = "simonjacknine/addongazette@2863392d383ed35a11b04737b9b8bbe2c6c6c49d # v1.4.2"
+        self.assertEqual(check_consumers.GAZETTE_ACTION, current_pin)
+        release = check_consumers.gazette_edit(self.release, True, True).replace(current_pin, old_pin)
+        ci = check_consumers.gazette_edit(self.ci, False, True).replace(current_pin, old_pin)
+        self.write(opted=True, release=release, ci=ci)
+        self.assertEqual(len(self.check()), 2)
+        self.write(
+            opted=True,
+            release=check_consumers.gazette_edit(release, True, True),
+            ci=check_consumers.gazette_edit(ci, False, True),
+        )
+        self.assertEqual(self.check(), [])
+
 
 class SpeedpatrolCheckTest(unittest.TestCase):
     """A consumer's speedpatrol workflow installs the version core's toolchain pins."""
