@@ -241,6 +241,8 @@ end
 sim:expectNoErrors()
 
 assert(sim.templates.loadXML(here .. "template_intrinsic.xml", "SimTests", "template_intrinsic.xml"))
+eq(G.SimInheritAppend.order, "childbase", "append runs the inherited script last")
+eq(G.SimInheritPrepend.order, "basechild", "prepend runs the inherited script first")
 for _, button in ipairs({
 	G.CreateFrame("Button", nil, G.UIParent, "SimIntrinsicLeafTemplate"),
 	G.CreateFrame("SimIntrinsicButton", nil, G.UIParent, "SimIntrinsicLeafTemplate"),
