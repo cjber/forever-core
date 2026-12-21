@@ -23,7 +23,7 @@
     "natives.lua": "bed663c22173fbba91df42b08e74f15a9ad5f9edc4567f641bb5a8f2fb2f861d",
     "restrictions.txt": "9a0fade77d3f15663ab66e0bc1c645be23b7278869a9c941a8292689e9ebae58",
     "run.lua": "58cbf7c236542b5ddac3a4d4121d457f7c76f87b9d2e0f27d8aa6711ccd89aba",
-    "scenario.lua": "01cf49baccdbb3f7d83e17b9360b839eea5dcc69c4224a9fe71380287b08a26d",
+    "scenario.lua": "ae21bc6ca6ad2d868af399bb622754d74ee3f4b4504a929ae1533262843e59ab",
     "sim.lua": "7b1e5f7eb06095f5219143a5f2efef1e0847727ff8878f9a60ce2b58b662715e",
     "stubgen.lua": "ff82e619af5c08966b4af6026fc2560a2535b5c05bbb0282d388e04147294c76",
     "stubs/Auctionator/Auctionator.lua": "86341db427d1a11728402a7afda87b0dc56f395e50087d015576fdb1db5fa72d",

@@ -824,6 +824,7 @@ function M.install(Sim)
 		opts.screenWidth, opts.screenHeight = self.screenWidth, self.screenHeight
 		local sim = Sim.new(opts)
 		sim.world.chatWindows = deep(self.world.chatWindows)
+		sim.world.player.level = self.world.player.level
 		for _, name in ipairs(self.bootBlizzard) do
 			sim:loadBlizzard(name)
 		end
