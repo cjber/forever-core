@@ -270,11 +270,16 @@ def shot_stem(path: str) -> str:
 
 
 def capture_source(path: str) -> bool:
-    """True for a capture harness source file: capture/... or .../src/capture/... ."""
+    """True for a capture harness source file: capture/... or <subproject>/src/capture/... ."""
     if path.startswith("capture/"):
         return True
     parts = path.split("/")
-    return any(part == "src" and i + 2 < len(parts) and parts[i + 1] == "capture" for i, part in enumerate(parts))
+    for i, part in enumerate(parts[:-1]):
+        if part == "assets":
+            return False
+        if part == "src":
+            return len(parts) > i + 2 and parts[i + 1] == "capture"
+    return False
 
 
 def parse_only(raw: list[str] | None) -> list[str]:
@@ -308,6 +313,15 @@ def resolve_only(root: Path, files: dict[str, str], names: list[str]) -> list[st
         if len(matches) > 1:
             raise ProofError(f"--only {name!r} is ambiguous: matches {', '.join(matches)}")
         selected.add(matches[0])
+    stems: dict[str, list[str]] = {}
+    for p in captures:
+        stems.setdefault(shot_stem(p), []).append(p)
+    conflicts = {p: [q for q in stems[shot_stem(p)] if q != p] for p in selected if len(stems[shot_stem(p)]) > 1}
+    if conflicts:
+        details = "; ".join(f"{shot_stem(p)}: {', '.join(paths)}" for p, paths in sorted(conflicts.items()))
+        raise ProofError(
+            f"--only cannot retake shots with duplicate stems via CAPTURE_ONLY ({details}); run a full capture"
+        )
     return sorted(selected)
 
 
@@ -328,15 +342,19 @@ def existing_proof(root: Path, purpose: str) -> dict:
     return proof
 
 
-def require_current_proof(root: Path, proof: dict) -> None:
+def require_current_proof(root: Path, proof: dict, files: dict[str, str]) -> None:
     """Refuse --only when anything player-visible outside capture sources changed since the proof."""
-    if proof["input_digest"] == digest(tree(root)):
+    if proof["input_digest"] == digest(files):
         return
     source = proof.get("source_commit")
     if not isinstance(source, str) or not has_commit(root, source):
         raise ProofError(
             f"--only requires a full capture: {PROOF} input_digest does not match HEAD and its source commit is"
             " unavailable"
+        )
+    if digest(tree(root, source)) != proof["input_digest"]:
+        raise ProofError(
+            f"--only requires a full capture: {PROOF} input_digest does not match its source_commit {source}"
         )
     moved = [p for p in changed(root, source) if not not_visible(p) and not capture_source(p)]
     if moved:
@@ -348,13 +366,42 @@ def proof_image_map(proof: dict) -> dict[str, dict]:
     return {image["path"]: image for image in proof["images"]}
 
 
-def verify_unchanged_shots(root: Path, proof: dict, captures: set[str], selected: set[str], when: str) -> None:
-    """Require every non-selected capture to exist in the proof and match its recorded sha256 on disk."""
+def verify_proof_gallery(root: Path, proof: dict, shown: dict[str, str], when: str) -> None:
+    """Require the proof and the checkout gallery to name exactly the same images."""
+    proof_paths = set(proof_image_map(proof))
+    shown_paths = set(shown)
+    missing = sorted(shown_paths - proof_paths)
+    extra = sorted(proof_paths - shown_paths)
+    if missing or extra:
+        details = []
+        if missing:
+            details.append(f"gallery images missing from {PROOF}: {', '.join(missing)}")
+        if extra:
+            details.append(f"{PROOF} images missing from the gallery: {', '.join(extra)}")
+        raise ProofError(f"--only requires a full capture ({when}): {'; '.join(details)}")
+
+
+def verify_unchanged_gallery(root: Path, proof: dict, shown: dict[str, str], selected: set[str], when: str) -> None:
+    """Require every non-selected gallery image, icon included, to be reviewed and unchanged."""
     images = proof_image_map(proof)
-    for p in sorted(captures - selected):
+    for p, kind in sorted(shown.items()):
+        if p in selected:
+            continue
         image = images.get(p)
         if image is None:
             raise ProofError(f"{p} is not in {PROOF} ({when}); run a full capture instead of --only")
+        wanted = ICON_CHECKS if kind == "icon" else CAPTURE_CHECKS
+        checks = image.get("checks")
+        if not isinstance(checks, dict):
+            checks = {}
+        failed = [c for c in wanted if checks.get(c) != "pass"]
+        if failed:
+            raise ProofError(
+                f"{p} has no passing {', '.join(failed)} in {PROOF} ({when}); run a full capture or review it"
+            )
+        note = image.get("note")
+        if not isinstance(note, str) or not note.strip():
+            raise ProofError(f"{p} has an empty review note in {PROOF} ({when}); review it first")
         path = root / p
         if not path.is_file():
             raise ProofError(f"{p} is missing from the checkout ({when}); run a full capture instead of --only")
@@ -675,7 +722,8 @@ def acquire_lock(stack: ExitStack, lock_path: str, root: Path) -> None:
     handle.flush()
 
 
-def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = None) -> int:
+def visible_dirty(root: Path) -> list[str]:
+    """Player-visible paths in a dirty working tree from `git status --porcelain -z`."""
     entries = iter(git(root, "status", "--porcelain", "-z").split("\0"))
     dirty = []
     for entry in entries:
@@ -683,13 +731,19 @@ def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = Non
             next(entries)  # -z puts a rename's source path in the following entry
         if entry and not not_visible(entry[3:]):
             dirty.append(entry[3:])
+    return dirty
+
+
+def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = None) -> int:
+    head_before = git(root, "rev-parse", "HEAD").strip()
+    files_before = tree(root, head_before)
+    dirty = visible_dirty(root)
     if dirty:
         raise ProofError(f"commit the player-visible changes first, the proof is for HEAD: {', '.join(dirty[:10])}")
     if not (root / script).is_file():
         raise ProofError(f"{script} is missing: every mod needs a capture script (MOD-11)")
     names = parse_only(only_raw)
     only = bool(names)
-    selected = resolve_only(root, on_disk(root), names) if only else []
     with ExitStack() as stack:
         lock_path = os.environ.get("MOD_CAPTURE_LOCK")  # the machine's shared capture queue, when it has one
         if lock_path:
@@ -700,8 +754,9 @@ def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = Non
         if only:
             selected = resolve_only(root, on_disk(root), names)
             proof = existing_proof(root, "--only")
-            require_current_proof(root, proof)
-            verify_unchanged_shots(root, proof, captures_before, set(selected), "before capture")
+            require_current_proof(root, proof, files_before)
+            verify_proof_gallery(root, proof, shown_before, "before capture")
+            verify_unchanged_gallery(root, proof, shown_before, set(selected), "before capture")
         shots = selected if only else sorted(captures_before)
         before = {}
         for p in shots:
@@ -710,13 +765,21 @@ def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = Non
                 raise ProofError(f"{p} is missing from the checkout: capture it from the script or remove it")
             before[p] = path.stat().st_mtime_ns
         env = {**os.environ, **MUTED}
+        env.pop("CAPTURE_ONLY", None)
         if only:
             env["CAPTURE_ONLY"] = ",".join(shot_stem(p) for p in selected)
         subprocess.run([str(root / script)], cwd=root, check=True, env=env)
+        head_after = git(root, "rev-parse", "HEAD").strip()
+        if head_after != head_before:
+            raise ProofError(
+                f"{script} moved HEAD from {head_before} to {head_after}: capture scripts must not change HEAD"
+            )
+        dirty_after = visible_dirty(root)
+        if dirty_after:
+            raise ProofError(f"{script} left uncommitted player-visible changes: {', '.join(dirty_after[:10])}")
         shown_after = gallery(root, on_disk(root))
-        captures_after = {p for p, kind in shown_after.items() if kind == "capture"}
         if only:
-            verify_unchanged_shots(root, proof, captures_before | captures_after, set(selected), "after capture")
+            verify_unchanged_gallery(root, proof, {**shown_before, **shown_after}, set(selected), "after capture")
             stale = [p for p in selected if not (root / p).is_file() or (root / p).stat().st_mtime_ns == before[p]]
             if stale:
                 raise ProofError(
@@ -729,7 +792,6 @@ def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = Non
                 raise ProofError(
                     f"{script} did not rewrite {', '.join(stale)}: capture it from the script or remove it"
                 )
-    files = tree(root)
     images = [{"path": p, "kind": kind, "sha256": sha256(root / p)} for p, kind in shown_after.items()]
     run = os.environ.get("GITHUB_RUN_ID")
     where = (
@@ -739,9 +801,9 @@ def capture(root: Path, script: str, out: Path, only_raw: list[str] | None = Non
     if only:
         meta["only"] = sorted(selected)
     record = {
-        "input_digest": digest(files),
+        "input_digest": digest(files_before),
         "digest_scheme": DIGEST_SCHEME,
-        "source_commit": git(root, "rev-parse", "HEAD").strip(),
+        "source_commit": head_before,
         "capture": meta,
         "images": images,
     }
@@ -759,29 +821,43 @@ def record(root: Path, pending: Path, verdicts_path: Path, keep_unchanged: bool 
         raise ProofError(f"capture digest is stale. Capture again.{scheme_mismatch(run)}")
     reviewed = verdicts.get("images", {})
     capture_meta = run.get("capture")
-    retaken = set(capture_meta.get("only", [])) if isinstance(capture_meta, dict) else set()
-    old_images: dict[str, dict] | None = None
+    retaken: set[str] = set()
+    if isinstance(capture_meta, dict) and "only" in capture_meta:
+        only_paths = capture_meta["only"]
+        if not isinstance(only_paths, list) or not all(isinstance(item, str) for item in only_paths):
+            raise ProofError(f"{pending}: capture.only must be a list of shot paths")
+        retaken = set(only_paths)
+    old_images: dict[str, dict] = {}
+    old_gallery: dict[str, str] | None = None
+    if keep_unchanged:
+        old = existing_proof(root, "--keep-unchanged")
+        old_images = {item["path"]: item for item in old["images"]}
+
+    def prior_kind(path: str, image: dict) -> str:
+        nonlocal old_gallery
+        if old_gallery is None:
+            try:
+                old_gallery = gallery(root, on_disk(root))
+            except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+                raise ProofError(f"cannot keep unchanged verdicts: {STORE_JSON} is malformed: {exc}") from exc
+        return old_gallery.get(path, image.get("kind", "capture"))
 
     def prior_verdict(path: str, image: dict) -> dict:
-        nonlocal old_images
-        if old_images is None:
-            old_path = root / PROOF
-            old_images = {}
-            if old_path.is_file():
-                try:
-                    old = json.loads(old_path.read_text(encoding="utf-8"))
-                except json.JSONDecodeError as exc:
-                    raise ProofError(f"cannot keep unchanged verdicts: {PROOF} is not JSON: {exc}") from exc
-                if not isinstance(old, dict) or not isinstance(old.get("images"), list):
-                    raise ProofError(f"cannot keep unchanged verdicts: {PROOF} is not a proof object")
-                for item in old["images"]:
-                    if isinstance(item, dict) and isinstance(item.get("path"), str):
-                        old_images[item["path"]] = item
         prior = old_images.get(path)
         if prior is None:
             raise ProofError(f"{path} has no verdict: review every gallery image")
         if prior.get("sha256") != image["sha256"]:
             raise ProofError(f"{path} changed since {PROOF}; review it or capture again")
+        wanted = ICON_CHECKS if prior_kind(path, image) == "icon" else CAPTURE_CHECKS
+        checks = prior.get("checks")
+        if not isinstance(checks, dict):
+            checks = {}
+        failed = [c for c in wanted if checks.get(c) != "pass"]
+        if failed:
+            raise ProofError(f"{path} cannot keep unchanged verdict from {PROOF}: {', '.join(failed)} not passed")
+        note = prior.get("note")
+        if not isinstance(note, str) or not note.strip():
+            raise ProofError(f"{path} cannot keep unchanged verdict from {PROOF}: the review note is empty")
         return prior
 
     images = []
