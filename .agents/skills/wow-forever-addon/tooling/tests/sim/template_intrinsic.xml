@@ -14,4 +14,13 @@
  <Frame name="SimInheritPrepend" inherits="SimOrderBase">
   <Scripts><OnLoad inherit="prepend">self.order=(self.order or "").."child"</OnLoad></Scripts>
  </Frame>
+ <Frame name="SimOrderMiddle" inherits="SimOrderBase" virtual="true">
+  <Scripts><OnLoad inherit="prepend">self.order=self.order.."middle"</OnLoad></Scripts>
+ </Frame>
+ <Frame name="SimOrderPre" inherits="SimOrderMiddle">
+  <Scripts><OnLoad intrinsicOrder="precall">self.order=(self.order or "").."pre"</OnLoad></Scripts>
+ </Frame>
+ <Frame name="SimOrderPost" inherits="SimOrderMiddle">
+  <Scripts><OnLoad intrinsicOrder="postcall">self.order=self.order.."post"</OnLoad></Scripts>
+ </Frame>
 </Ui>
