@@ -1401,6 +1401,76 @@ function M.build(sim)
 		end
 	end
 
+	-- A fresh chat profile has no saved window geometry. Blizzard initializes the tab names and lock state.
+	W.chatWindows = {}
+	local function chatWindow(id)
+		id = Secret.unwrap(id)
+		if not W.chatWindows[id] then
+			W.chatWindows[id] = { name = "", shown = id == 1, locked = false }
+		end
+		return W.chatWindows[id]
+	end
+	impl.GetChatWindowInfo = function(id)
+		local w = chatWindow(id)
+		return w.name, 0, 0, 0, 0, 0.25, w.shown, w.locked, nil, false
+	end
+	impl.SetChatWindowName = function(id, name)
+		chatWindow(id).name = Secret.unwrap(name)
+	end
+	impl.SetChatWindowShown = function(id, shown)
+		chatWindow(id).shown = Secret.unwrap(shown)
+	end
+	impl.SetChatWindowLocked = function(id, locked)
+		chatWindow(id).locked = Secret.unwrap(locked)
+	end
+	impl.GetChatWindowSavedDimensions = function(id)
+		local w = chatWindow(id)
+		return w.width, w.height
+	end
+	impl.GetChatWindowSavedPosition = function(id)
+		local w = chatWindow(id)
+		return w.point, w.x, w.y
+	end
+
+	-- The simulated player knows the faction language only.
+	impl.GetDefaultLanguage = function()
+		if W.player.faction == "Horde" then
+			return "Orcish", 1
+		end
+		return "Common", 7
+	end
+	impl.GetAlternativeDefaultLanguage = function()
+		return nil
+	end
+	impl.GetNumLanguages = function()
+		return 1
+	end
+	impl.GetLanguageByIndex = function(index)
+		if Secret.unwrap(index) == 1 then
+			return impl.GetDefaultLanguage()
+		end
+	end
+
+	-- Chat colors need distinct IDs. Use simulator-local indices, independent of Lua table iteration order.
+	local chatTypes, chatCount = {}, 0
+	impl.GetChatTypeIndex = function(chatType)
+		chatType = Secret.unwrap(chatType)
+		if chatCount == 0 or (not chatTypes[chatType] and G.ChatAdditionalColors) then
+			local names = {}
+			for name in pairs(chatCount == 0 and G.ChatTypeInfo or G.ChatAdditionalColors) do
+				names[#names + 1] = name
+			end
+			table.sort(names)
+			for _, name in ipairs(names) do
+				if not chatTypes[name] then
+					chatCount = chatCount + 1
+					chatTypes[name] = chatCount
+				end
+			end
+		end
+		return chatTypes[chatType]
+	end
+
 	-- Undocumented globals implemented above get a plain function.
 	for k in pairs(impl) do
 		if not k:find(".", 1, true) and G[k] == nil then
