@@ -403,7 +403,40 @@ class CheckTest(unittest.TestCase):
         (repo.root / mvp.PROOF).write_text(json.dumps({**proof, "input_digest": "0" * 64, "digest_scheme": 2}))
         repo.commit("older tool")
         problems = mvp.verify(repo.root)
-        self.assertTrue(any("digest scheme 2" in p and "pins" in p for p in problems), problems)
+        self.assertEqual(len(problems), 1, problems)
+        message = problems[0]
+        self.assertIn("digest scheme 2", message)
+        self.assertIn(f"scheme {mvp.DIGEST_SCHEME}", message)
+        self.assertIn("forever-core commit", message)
+        self.assertIn("pins", message)
+        self.assertIn("no player-visible files changed", message)
+        self.assertNotIn("recorded:", message)
+
+    def test_a_foreign_scheme_proof_still_reports_a_real_visible_change(self):
+        repo = Repo()
+        repo.prove()
+        proof = json.loads((repo.root / mvp.PROOF).read_text())
+        (repo.root / mvp.PROOF).write_text(json.dumps({**proof, "input_digest": "0" * 64, "digest_scheme": 2}))
+        repo.write("src/main/Mod.java", "class Mod { int x; }\n")
+        repo.commit("real change")
+        message = next(p for p in mvp.verify(repo.root) if p.startswith("input_digest"))
+        self.assertIn("player-visible files changed since the proof was recorded: src/main/Mod.java", message)
+        self.assertIn("digest scheme 2", message)
+        self.assertIn("pins", message)
+
+    def test_a_foreign_scheme_proof_with_unavailable_source_still_fails(self):
+        repo = Repo()
+        repo.prove()
+        proof = json.loads((repo.root / mvp.PROOF).read_text())
+        (repo.root / mvp.PROOF).write_text(
+            json.dumps({**proof, "source_commit": "f" * 40, "input_digest": "0" * 64, "digest_scheme": 2})
+        )
+        repo.commit("unavailable source")
+        message = next(p for p in mvp.verify(repo.root) if p.startswith("input_digest"))
+        self.assertIn("source commit is unavailable", message)
+        self.assertIn("digest scheme 2", message)
+        self.assertIn("pins", message)
+        self.assertNotIn("recorded:", message)
 
     def test_a_stale_proof_from_this_digest_scheme_blames_only_the_files(self):
         repo = Repo()

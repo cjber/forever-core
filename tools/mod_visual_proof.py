@@ -242,12 +242,16 @@ def verify(root: Path) -> list[str]:
     if proof.get("standard") != STANDARD:
         problems.append(f"standard is {proof.get('standard')!r}: review again against {STANDARD}")
     if proof.get("input_digest") != digest(files):
-        stale = "player-visible files changed since the proof was recorded"
         source = proof.get("source_commit", "")
+        detail = "the source commit is unavailable"
         if source and has_commit(root, source):
             moved = [p for p in changed(root, source) if not not_visible(p)]
-            stale += f": {', '.join(moved[:10])}{' ...' if len(moved) > 10 else ''}"
-        problems.append(f"input_digest is stale, {stale}; capture and review again{scheme_mismatch(proof)}")
+            detail = "no player-visible files changed since the proof was recorded"
+            if moved:
+                paths = ", ".join(moved[:10]) + (" ..." if len(moved) > 10 else "")
+                detail = f"player-visible files changed since the proof was recorded: {paths}"
+        advice = scheme_mismatch(proof) or " Capture and review again."
+        problems.append(f"input_digest is stale, {detail}.{advice}")
     review = proof.get("review") or {}
     if not REVIEWER.match(str(review.get("reviewer", ""))):
         problems.append("review.reviewer must be 'person:<login>' or 'model:<model id>'")
@@ -304,14 +308,14 @@ def check(root: Path, base: str | None) -> int:
 
 
 def scheme_mismatch(record: dict) -> str:
-    """Why a digest mismatch may be the tool's version, not the files: empty when the record has this tool's scheme."""
+    """Name incompatible digest rules without assuming they explain every stale proof."""
     scheme = record.get("digest_scheme")
     if scheme == DIGEST_SCHEME:
         return ""
     written = f"digest scheme {scheme}" if scheme else "a tool from before digest schemes were recorded"
     return (
-        f" (or, if nothing changed, a tool version mismatch: it was written with {written} and this tool computes"
-        f" scheme {DIGEST_SCHEME}; run this tool from the forever-core commit the repository's workflow pins)"
+        f" Digest scheme mismatch. The record used {written} and this tool uses scheme {DIGEST_SCHEME}."
+        " Run the tool from the forever-core commit the repository's workflow pins."
     )
 
 
@@ -484,7 +488,7 @@ def record(root: Path, pending: Path, verdicts_path: Path) -> int:
     run = json.loads(pending.read_text(encoding="utf-8"))
     verdicts = json.loads(verdicts_path.read_text(encoding="utf-8"))
     if run["input_digest"] != digest(tree(root)):
-        raise ProofError(f"player-visible files changed since the capture; capture again{scheme_mismatch(run)}")
+        raise ProofError(f"capture digest is stale. Capture again.{scheme_mismatch(run)}")
     reviewed = verdicts.get("images", {})
     images = []
     for image in run["images"]:
