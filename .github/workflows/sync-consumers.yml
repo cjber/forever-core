@@ -45,10 +45,7 @@ jobs:
         run: |
           args=()
           if [ -n "$CONSUMERS" ]; then
-            read -r -a consumers <<< "${CONSUMERS//,/ }"
-            for repo in "${consumers[@]}"; do
-              args+=(--consumer "$repo")
-            done
+            args+=("--consumer=$CONSUMERS")
           fi
           if [ "$AUTO_MERGE" = "true" ]; then
             args+=(--auto-merge)

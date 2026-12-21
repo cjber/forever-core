@@ -770,7 +770,7 @@ class InPlaceSyncTest(unittest.TestCase):
         commit.assert_not_called()
         push.assert_not_called()
 
-    def run_fresh(self, root, heads, branch_heads, listings, push_errors):
+    def run_fresh(self, root, heads, branch_heads, listings, push_errors, auto_merge=False):
         """A sync whose open PR goes away mid-run."""
 
         def fake_git(root, *args, check=True):
@@ -789,16 +789,19 @@ class InPlaceSyncTest(unittest.TestCase):
             mock.patch.object(sync.signed_commit, "push", side_effect=push_errors) as push,
             mock.patch.object(sync, "left_alone") as alone,
             mock.patch.object(
-                sync, "open_or_update_pr", return_value=(8, "https://example.test/pull/8", "opened", None)
+                sync, "open_or_update_pr", return_value=(8, "https://example.test/pull/8", "opened", "PR_8")
             ) as opened,
+            mock.patch.object(sync, "enable_auto_merge") as armed,
         ):
-            result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: root / "key")
-        return result, git, push, alone, opened
+            result = sync.sync_consumer(
+                "legacy-forever", root, root, "abc123", get_key=lambda: root / "key", auto_merge=auto_merge
+            )
+        return result, git, push, alone, opened, armed
 
     def test_a_pr_whose_branch_is_already_gone_gets_a_fresh_branch_from_main(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result, git, push, alone, opened = self.run_fresh(
+            result, git, push, alone, opened, _armed = self.run_fresh(
                 root, iter(["mainoid"]), [None], [[self.PULL], []], [None]
             )
 
@@ -811,7 +814,7 @@ class InPlaceSyncTest(unittest.TestCase):
     def test_a_pr_that_merges_before_the_push_is_synced_again_from_the_new_main(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result, git, push, alone, opened = self.run_fresh(
+            result, git, push, alone, opened, _armed = self.run_fresh(
                 root,
                 iter(["mainoid", "newmainoid"]),
                 ["proid", None],
@@ -831,6 +834,24 @@ class InPlaceSyncTest(unittest.TestCase):
         )
         alone.assert_not_called()
         self.assertIsNone(opened.call_args.args[2])
+
+    def test_a_retry_after_a_lease_rejection_keeps_auto_merge_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result, _git, _push, alone, opened, armed = self.run_fresh(
+                root,
+                iter(["mainoid", "newmainoid"]),
+                ["proid", None],
+                [[self.PULL], [], [], []],
+                [sync.signed_commit.LeaseRejected("stale info"), None],
+                auto_merge=True,
+            )
+
+        self.assertEqual(result.status, "opened")
+        self.assertIsNone(result.detail)
+        alone.assert_not_called()
+        self.assertEqual(opened.call_count, 1)
+        armed.assert_called_once_with("PR_8")
 
 
 class StaleBranchTest(unittest.TestCase):
@@ -1803,8 +1824,27 @@ class MainTest(unittest.TestCase):
             mock.patch.object(sync, "sync_all", side_effect=sync_all),
         ):
             self.assertEqual(sync.main(["--consumer", "legacy-forever, tweaks-forever"]), 0)
+            self.assertEqual(sync.main(["--consumer", "\nlegacy-forever\n tweaks-forever\n"]), 0)
             self.assertEqual(sync.main(["--consumer", "hud-forever", "--auto-merge"]), 0)
-        self.assertEqual(calls, [(["legacy-forever", "tweaks-forever"], False), (["hud-forever"], True)])
+        self.assertEqual(
+            calls,
+            [
+                (["legacy-forever", "tweaks-forever"], False),
+                (["legacy-forever", "tweaks-forever"], False),
+                (["hud-forever"], True),
+            ],
+        )
+
+    def test_an_explicit_consumer_input_with_no_names_is_rejected(self):
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "test"}),
+            mock.patch.object(sync, "sync_all") as synced,
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(sync.main(["--consumer", ", ,\n"]), 1)
+        synced.assert_not_called()
+        self.assertIn("named no consumers", out.getvalue())
 
     def test_sync_all_limits_to_selected_consumers_and_rejects_unknown_names(self):
         seen = []

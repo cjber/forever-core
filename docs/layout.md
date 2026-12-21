@@ -216,7 +216,7 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   never a dated pin-only release entry; for a consumer still carrying notes under `## [Unreleased]`, the shared bullet
   joins those notes instead. The run signs a local commit and pushes it with a
   lease on the observed branch head before opening or updating a PR, arming squash auto-merge only when the run passes
-  `--auto-merge` (release runs do; manual runs leave it off). It appends to an open sync-only PR
+  `--auto-merge` (release runs do; manual runs leave it off by default). It appends to an open sync-only PR
   that contains main and rebuilds a sync-only branch from main when it falls behind. A PR with other commits, such as
   a recorded visual proof, is held. Without `CONSUMER_SYNC_TOKEN` the job prints a notice and stays green.
   Publishing a commit requires `CONSUMER_SYNC_SIGNING_KEY`. A sync PR that changes runtime

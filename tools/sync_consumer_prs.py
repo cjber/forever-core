@@ -62,8 +62,8 @@ release entry gets a notice and no fragment.
     python3 tools/sync_consumer_prs.py [--consumer REPO ...] [--auto-merge]
 
 Without `--consumer`, every consumer is synced. Each `--consumer` value may name one repository or a comma- or
-space-separated list; an unknown name fails the run before any consumer is touched. Without `--auto-merge`, opened or
-updated PRs wait for a manual merge.
+space-separated list; an unknown or empty selection fails the run before any consumer is touched. Without
+`--auto-merge`, newly opened PRs are left unarmed and existing auto-merge settings are left as they are.
 
 Set `GH_TOKEN` to the `CONSUMER_SYNC_TOKEN` secret, a fine-grained PAT with Contents, Pull requests, Workflows and
 Actions write on the consumer repositories (Workflows because `.github/workflows/core-shared-drift.yml` and
@@ -1084,7 +1084,16 @@ def sync_consumer(
             if pull is None:
                 raise
             if retry and not open_sync_prs(repo):
-                return sync_consumer(repo, core_root, workspace / "retry", sha, latest, get_key=get_key, retry=False)
+                return sync_consumer(
+                    repo,
+                    core_root,
+                    workspace / "retry",
+                    sha,
+                    latest,
+                    get_key=get_key,
+                    retry=False,
+                    auto_merge=auto_merge,
+                )
             return left_alone(repo, pull, str(error))
         listed = open_sync_prs(repo)
         pull = listed[0] if listed else None
@@ -1153,6 +1162,9 @@ def parse_args(argv: list[str] | None = None):
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     consumers = sorted({name for value in args.consumer for name in re.split(r"[,\s]+", value.strip()) if name})
+    if args.consumer and not consumers:
+        print("::error::--consumer was given but named no consumers")
+        return 1
     key = os.environ.pop("SYNC_SIGNING_KEY", "")
     if not os.environ.get("GH_TOKEN"):
         print("::notice::CONSUMER_SYNC_TOKEN is not set; skipping the consumer sync.")
