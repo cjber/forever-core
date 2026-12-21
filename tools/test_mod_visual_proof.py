@@ -948,5 +948,270 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(mvp.main(["--repo", str(repo.root), "capture"]), 1)
 
 
+class OnlyCaptureTest(unittest.TestCase):
+    CAPTURE = """#!/bin/sh
+shots="a b"
+if [ -n "${CAPTURE_ONLY:-}" ]; then
+  shots="$(printf '%s' "$CAPTURE_ONLY" | tr ',' ' ')"
+fi
+for shot in $shots; do
+  printf x >> "docs/screenshots/$shot.png"
+done
+"""
+
+    def make_repo(self) -> Repo:
+        repo = Repo()
+        repo.write("docs/screenshots/b.png", png(1600, 900))
+        repo.write("scripts/capture.sh", self.CAPTURE)
+        os.chmod(repo.root / "scripts/capture.sh", 0o755)
+        repo.base = repo.commit("two shots")
+        return repo
+
+    def verdicts(self) -> dict:
+        return {
+            "reviewer": "model:test",
+            "coverage": {"verdict": "pass", "note": "shows both features"},
+            "images": {
+                "docs/screenshots/a.png": {"checks": {c: "pass" for c in mvp.CAPTURE_CHECKS}, "note": "a"},
+                "docs/screenshots/b.png": {"checks": {c: "pass" for c in mvp.CAPTURE_CHECKS}, "note": "b"},
+                "media/icon-400.png": {"checks": {"LOOK-10": "pass"}, "note": "icon"},
+            },
+        }
+
+    def retake(self, repo: Repo, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = mvp.main(["--repo", str(repo.root), "capture", *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def record(self, repo: Repo, verdicts: dict, *args: str) -> tuple[int, str, str]:
+        verdicts_path = repo.root.parent / f"{repo.root.name}-verdicts.json"
+        verdicts_path.write_text(json.dumps(verdicts))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = mvp.main(["--repo", str(repo.root), "record", "--verdicts", str(verdicts_path), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_only_retake_with_current_proof_rewrites_selected_and_records_all(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        old_proof = json.loads((repo.root / mvp.PROOF).read_text())
+        old_a = (repo.root / "docs/screenshots/a.png").read_bytes()
+        old_b = (repo.root / "docs/screenshots/b.png").read_bytes()
+        old_b_mtime = (repo.root / "docs/screenshots/b.png").stat().st_mtime_ns
+        code, _, err = self.retake(repo, "--only", "docs/screenshots/a.png")
+        self.assertEqual(code, 0, err)
+        self.assertNotEqual((repo.root / "docs/screenshots/a.png").read_bytes(), old_a)
+        self.assertEqual((repo.root / "docs/screenshots/b.png").read_bytes(), old_b)
+        self.assertEqual((repo.root / "docs/screenshots/b.png").stat().st_mtime_ns, old_b_mtime)
+        pending = json.loads(mvp.pending_path(repo.root).read_text())
+        self.assertEqual(pending["input_digest"], mvp.digest(mvp.tree(repo.root)))
+        self.assertEqual(pending["source_commit"], repo.git("rev-parse", "HEAD").strip())
+        self.assertEqual(pending["digest_scheme"], mvp.DIGEST_SCHEME)
+        self.assertEqual(pending["capture"]["only"], ["docs/screenshots/a.png"])
+        self.assertEqual(
+            [image["path"] for image in pending["images"]],
+            ["docs/screenshots/a.png", "docs/screenshots/b.png", "media/icon-400.png"],
+        )
+        old_images = {image["path"]: image for image in old_proof["images"]}
+        new_images = {image["path"]: image for image in pending["images"]}
+        self.assertEqual(new_images["docs/screenshots/b.png"]["sha256"], old_images["docs/screenshots/b.png"]["sha256"])
+        self.assertNotEqual(
+            new_images["docs/screenshots/a.png"]["sha256"], old_images["docs/screenshots/a.png"]["sha256"]
+        )
+
+    def test_only_accepts_comma_separated_repeated_and_alias_names_and_dedupes(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        code, _, err = self.retake(repo, "--only", "a.png,b", "--only", "docs/screenshots/a.png")
+        self.assertEqual(code, 0, err)
+        pending = json.loads(mvp.pending_path(repo.root).read_text())
+        self.assertEqual(pending["capture"]["only"], ["docs/screenshots/a.png", "docs/screenshots/b.png"])
+
+    def test_only_empty_keeps_full_capture_behavior(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        old_a = (repo.root / "docs/screenshots/a.png").read_bytes()
+        old_b = (repo.root / "docs/screenshots/b.png").read_bytes()
+        code, _, err = self.retake(repo, "--only", "")
+        self.assertEqual(code, 0, err)
+        self.assertNotEqual((repo.root / "docs/screenshots/a.png").read_bytes(), old_a)
+        self.assertNotEqual((repo.root / "docs/screenshots/b.png").read_bytes(), old_b)
+        pending = json.loads(mvp.pending_path(repo.root).read_text())
+        self.assertNotIn("only", pending["capture"])
+
+    def test_only_allowed_when_only_capture_source_changed_since_source_commit(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        repo.write("fabric/src/capture/java/Captures.java", "class Captures {}\n")
+        repo.commit("capture harness")
+        self.assertNotEqual(mvp.verify(repo.root), [])
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 0, err)
+        pending = json.loads(mvp.pending_path(repo.root).read_text())
+        self.assertEqual(pending["input_digest"], mvp.digest(mvp.tree(repo.root)))
+        self.assertEqual(pending["source_commit"], repo.git("rev-parse", "HEAD").strip())
+
+    def test_only_rejected_after_player_visible_change_since_source_commit(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        old_a = (repo.root / "docs/screenshots/a.png").read_bytes()
+        repo.write("src/main/Mod.java", "class Mod { int changed; }\n")
+        repo.commit("code")
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("full capture", err)
+        self.assertIn("player-visible", err)
+        self.assertIn("src/main/Mod.java", err)
+        self.assertEqual((repo.root / "docs/screenshots/a.png").read_bytes(), old_a)
+
+    def test_only_rejects_unknown_icon_and_ambiguous_names(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        for args, text in [
+            (("--only", "missing-shot"), "matches no gallery capture"),
+            (("--only", "media/icon-400.png"), "icon"),
+            (("--only", "icon-400.png"), "icon"),
+            (("--only", "icon-400"), "icon"),
+            (("--only", "a,,b"), "empty"),
+        ]:
+            code, _, err = self.retake(repo, *args)
+            self.assertEqual(code, 1, args)
+            self.assertIn(text, err, args)
+        repo.write("docs/screenshots/dup.png", png(1600, 900))
+        repo.write("media/dup.png", png(1600, 900))
+        for name in ("dup", "dup.png"):
+            code, _, err = self.retake(repo, "--only", name)
+            self.assertEqual(code, 1, name)
+            self.assertIn("ambiguous", err, name)
+
+    def test_only_rejected_when_selected_shot_not_rewritten(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        repo.write("scripts/capture.sh", "#!/bin/sh\ntrue\n")
+        os.chmod(repo.root / "scripts/capture.sh", 0o755)
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/screenshots/a.png", err)
+        self.assertIn("did not rewrite", err)
+
+    def test_only_rejected_when_non_selected_shot_differs_from_proof(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        original_b = (repo.root / "docs/screenshots/b.png").read_bytes()
+        repo.write("docs/screenshots/b.png", png(1600, 900) + b"other")
+        old_a = (repo.root / "docs/screenshots/a.png").read_bytes()
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/screenshots/b.png", err)
+        self.assertIn("sha256", err)
+        self.assertIn("before capture", err)
+        self.assertEqual((repo.root / "docs/screenshots/a.png").read_bytes(), old_a)
+        repo.write("docs/screenshots/b.png", original_b)
+        repo.write(
+            "scripts/capture.sh",
+            "#!/bin/sh\nprintf x >> docs/screenshots/a.png\nprintf x >> docs/screenshots/b.png\n",
+        )
+        os.chmod(repo.root / "scripts/capture.sh", 0o755)
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/screenshots/b.png", err)
+        self.assertIn("after capture", err)
+        repo.write("docs/screenshots/b.png", original_b)
+        repo.write(
+            "scripts/capture.sh",
+            "#!/bin/sh\nrm docs/screenshots/b.png\nprintf x >> docs/screenshots/a.png\n",
+        )
+        os.chmod(repo.root / "scripts/capture.sh", 0o755)
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/screenshots/b.png", err)
+        self.assertIn("missing", err)
+
+    def test_record_keep_unchanged_carries_untouched_verdicts_and_applies_new(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        old_proof = json.loads((repo.root / mvp.PROOF).read_text())
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 0, err)
+        new_checks = {c: "pass" for c in mvp.CAPTURE_CHECKS}
+        code, _, err = self.record(
+            repo,
+            {
+                "reviewer": "person:reviewer",
+                "coverage": {"verdict": "pass", "note": "coverage after retake"},
+                "images": {"docs/screenshots/a.png": {"checks": new_checks, "note": "a after retake"}},
+            },
+            "--keep-unchanged",
+        )
+        self.assertEqual(code, 0, err)
+        proof = json.loads((repo.root / mvp.PROOF).read_text())
+        old_images = {image["path"]: image for image in old_proof["images"]}
+        images = {image["path"]: image for image in proof["images"]}
+        self.assertEqual(proof["review"]["reviewer"], "person:reviewer")
+        self.assertEqual(proof["review"]["coverage"]["note"], "coverage after retake")
+        self.assertEqual(images["docs/screenshots/a.png"]["checks"], new_checks)
+        self.assertEqual(images["docs/screenshots/a.png"]["note"], "a after retake")
+        self.assertEqual(images["docs/screenshots/a.png"]["sha256"], mvp.sha256(repo.root / "docs/screenshots/a.png"))
+        for path in ("docs/screenshots/b.png", "media/icon-400.png"):
+            self.assertEqual(images[path]["checks"], old_images[path]["checks"], path)
+            self.assertEqual(images[path]["note"], old_images[path]["note"], path)
+            self.assertEqual(images[path]["sha256"], old_images[path]["sha256"], path)
+        self.assertEqual(mvp.verify(repo.root), [])
+        repo.commit("subset proof")
+        self.assertEqual(repo.check(), 0)
+
+    def test_record_keep_unchanged_uses_a_new_verdict_when_supplied_for_unchanged_shot(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 0, err)
+        code, _, err = self.record(
+            repo,
+            {
+                "reviewer": "person:reviewer",
+                "coverage": {"verdict": "pass", "note": "coverage"},
+                "images": {
+                    "docs/screenshots/a.png": {
+                        "checks": {c: "pass" for c in mvp.CAPTURE_CHECKS},
+                        "note": "a retaken",
+                    },
+                    "docs/screenshots/b.png": {
+                        "checks": {c: "pass" for c in mvp.CAPTURE_CHECKS},
+                        "note": "b re-reviewed",
+                    },
+                },
+            },
+            "--keep-unchanged",
+        )
+        self.assertEqual(code, 0, err)
+        proof = json.loads((repo.root / mvp.PROOF).read_text())
+        images = {image["path"]: image for image in proof["images"]}
+        self.assertEqual(images["docs/screenshots/b.png"]["note"], "b re-reviewed")
+        self.assertEqual(images["media/icon-400.png"]["note"], "icon")
+        self.assertEqual(mvp.verify(repo.root), [])
+
+    def test_record_without_keep_unchanged_still_requires_every_verdict(self):
+        repo = self.make_repo()
+        self.assertEqual(repo.prove(self.verdicts()), 0)
+        code, _, err = self.retake(repo, "--only", "a")
+        self.assertEqual(code, 0, err)
+        code, _, err = self.record(
+            repo,
+            {
+                "reviewer": "model:test",
+                "coverage": {"verdict": "pass", "note": "coverage"},
+                "images": {
+                    "docs/screenshots/a.png": {
+                        "checks": {c: "pass" for c in mvp.CAPTURE_CHECKS},
+                        "note": "a retaken",
+                    }
+                },
+            },
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("has no verdict", err)
+
+
 if __name__ == "__main__":
     unittest.main()
