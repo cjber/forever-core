@@ -39,10 +39,13 @@ mismatch against a record or proof from a tool with other rules names the possib
 from the forever-core commit the repository's workflow pins.
 
 `migrate` moves a proof from a legacy scheme (or from before schemes were recorded) to the current one without
-recapturing. It recomputes the old digest at the proof's `source_commit` with the older rules, requires it to equal
-the recorded `input_digest`, and rewrites only `input_digest` and `digest_scheme`, leaving the images, verdicts and
-capture unchanged. It refuses when the source commit is unavailable, the legacy rules are unknown, the recorded
-digest does not verify, or player-visible files changed since the source commit.
+recapturing. It recomputes the old digest at the proof's full `source_commit` with the older rules, requires it to
+equal the recorded `input_digest`, validates the result in memory, and atomically replaces only `input_digest`
+and `digest_scheme`, leaving the images, verdicts and capture unchanged. It refuses when the source commit is
+unavailable or not a full commit ID, the legacy rules are unknown, the recorded digest does not verify, or
+player-visible files changed since the source commit. Update a repository's workflow pin from an older forever-core
+commit to one that reads digest scheme 4 before migrating, since an older pinned tool rejects the migrated proof
+as a digest mismatch.
 
 There is no label or flag that waives the check. Exit status: 0 pass or not required, 1 failure, 2 usage error.
 """
@@ -56,6 +59,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from contextlib import ExitStack
@@ -91,6 +95,7 @@ DIGEST_SCHEME = 4
 LEGACY_SCHEMES = (0, 1, 2, 3)  # 0 predates the recorded scheme; 1-3 are the rules pinned for those proofs
 REVIEWER = re.compile(r"^(person|model):\S+$")
 ZERO_SHA = re.compile(r"^0+$")
+FULL_SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")  # the full commit ID capture records, SHA-1 or SHA-256
 
 
 class ProofError(Exception):
@@ -279,25 +284,83 @@ def required(root: Path, base: str) -> list[str]:
     return [p for p in changed(root, base) if not not_visible(p) or p in shown or p == PROOF]
 
 
-def verify(root: Path) -> list[str]:
-    """Every reason the committed proof does not prove HEAD; empty when it does."""
-    path = root / PROOF
-    if not path.is_file():
-        return [f"{PROOF} is missing: run capture, review every image against {STANDARD}, then record"]
-    try:
-        proof = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return [f"{PROOF} is not JSON: {exc}"]
-    files = tree(root)
+def shape_problems(proof: object) -> list[str]:
+    """Every reason the proof is malformed or names the wrong schema, review or capture, before digest checks."""
+    if not isinstance(proof, dict):
+        return [f"{PROOF} is not a proof object"]
     problems = []
     if proof.get("schema") != SCHEMA:
         problems.append(f"schema is {proof.get('schema')!r}, expected {SCHEMA!r}")
     if proof.get("standard") != STANDARD:
         problems.append(f"standard is {proof.get('standard')!r}: review again against {STANDARD}")
+    if "digest_scheme" in proof:
+        scheme = proof["digest_scheme"]
+        if isinstance(scheme, bool) or not isinstance(scheme, int):
+            problems.append(f"digest_scheme is {scheme!r}, expected an integer")
+    source = proof.get("source_commit")
+    if not isinstance(source, str) or FULL_SHA.fullmatch(source) is None:
+        problems.append(f"source commit (source_commit) is {source!r}, expected the full commit ID")
+    if not isinstance(proof.get("input_digest"), str):
+        problems.append(f"input_digest is {proof.get('input_digest')!r}, expected a sha256 string")
+    review = proof.get("review")
+    if not isinstance(review, dict):
+        problems.append("review must be an object")
+    else:
+        if not REVIEWER.match(str(review.get("reviewer", ""))):
+            problems.append("review.reviewer must be 'person:<login>' or 'model:<model id>'")
+        coverage = review.get("coverage")
+        if not isinstance(coverage, dict):
+            problems.append("review.coverage must be an object")
+        elif coverage.get("verdict") != "pass" or not str(coverage.get("note", "")).strip():
+            problems.append(
+                "review.coverage needs verdict 'pass' and a note on how the gallery covers the README (LOOK-9)"
+            )
+    capture = proof.get("capture")
+    if not isinstance(capture, dict):
+        problems.append("capture must be an object")
+    elif not (
+        isinstance(capture.get("script"), str)
+        and capture["script"]
+        and isinstance(capture.get("finished_at"), str)
+        and capture["finished_at"]
+    ):
+        problems.append("capture must name the script and when it finished")
+    images = proof.get("images")
+    if not isinstance(images, list):
+        problems.append("images must be a list")
+    else:
+        seen = set()
+        for i, image in enumerate(images):
+            if not isinstance(image, dict):
+                problems.append(f"images[{i}] must be an object")
+                continue
+            path = image.get("path")
+            if not isinstance(path, str) or not path:
+                problems.append(f"images[{i}].path must be a non-empty string")
+                continue
+            if path in seen:
+                problems.append(f"images has more than one entry for {path}")
+                continue
+            seen.add(path)
+            if not isinstance(image.get("sha256"), str):
+                problems.append(f"{path}: sha256 must be a string")
+            if not isinstance(image.get("checks"), dict):
+                problems.append(f"{path}: checks must be an object")
+            if not isinstance(image.get("note"), str):
+                problems.append(f"{path}: note must be a string")
+    return problems
+
+
+def verify_proof(root: Path, proof: object) -> list[str]:
+    """Every reason `proof` does not prove the current checkout; empty when it does."""
+    problems = shape_problems(proof)
+    if not isinstance(proof, dict):
+        return problems
+    files = tree(root)
     if proof.get("input_digest") != digest(files):
         source = proof.get("source_commit", "")
         detail = "the source commit is unavailable"
-        if source and has_commit(root, source):
+        if isinstance(source, str) and FULL_SHA.fullmatch(source) and has_commit(root, source):
             moved = [p for p in changed(root, source) if not not_visible(p)]
             detail = "no player-visible files changed since the proof was recorded"
             if moved:
@@ -305,17 +368,17 @@ def verify(root: Path) -> list[str]:
                 detail = f"player-visible files changed since the proof was recorded: {paths}"
         advice = scheme_mismatch(proof) or " Capture and review again."
         problems.append(f"input_digest is stale, {detail}.{advice}")
-    review = proof.get("review") or {}
-    if not REVIEWER.match(str(review.get("reviewer", ""))):
-        problems.append("review.reviewer must be 'person:<login>' or 'model:<model id>'")
-    coverage = review.get("coverage") or {}
-    if coverage.get("verdict") != "pass" or not str(coverage.get("note", "")).strip():
-        problems.append("review.coverage needs verdict 'pass' and a note on how the gallery covers the README (LOOK-9)")
-    capture = proof.get("capture") or {}
-    if not capture.get("script") or not capture.get("finished_at"):
-        problems.append("capture must name the script and when it finished")
-    images = {i.get("path"): i for i in proof.get("images", [])}
-    shown = gallery(root, on_disk(root))
+    try:
+        shown = gallery(root, on_disk(root))
+    except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+        problems.append(f"{STORE_JSON} is malformed: {exc}")
+        return problems
+    images = {}
+    raw_images = proof.get("images")
+    if isinstance(raw_images, list):
+        for image in raw_images:
+            if isinstance(image, dict) and isinstance(image.get("path"), str) and image["path"] not in images:
+                images[image["path"]] = image
     if "capture" not in shown.values():
         problems.append("the gallery has no capture under docs/screenshots/")
     for p in sorted(set(shown) - set(images)):
@@ -328,12 +391,15 @@ def verify(root: Path) -> list[str]:
             continue
         if image.get("sha256") != sha256(root / p):
             problems.append(f"{p}: sha256 differs from the proof; the reviewed image is not the committed one")
-        checks = image.get("checks") or {}
+        checks = image.get("checks")
+        if not isinstance(checks, dict):
+            checks = {}
         wanted = ICON_CHECKS if kind == "icon" else CAPTURE_CHECKS
         failed = [c for c in wanted if checks.get(c) != "pass"]
         if failed:
             problems.append(f"{p}: {', '.join(failed)} not passed")
-        if not str(image.get("note", "")).strip():
+        note = image.get("note")
+        if isinstance(note, str) and not note.strip():
             problems.append(f"{p}: the review note saying what the image shows is empty")
         size = png_size(root / p)
         if size is None:
@@ -343,6 +409,18 @@ def verify(root: Path) -> list[str]:
         elif kind == "capture" and size[0] < MIN_CAPTURE_WIDTH:
             problems.append(f"{p}: capture is {size[0]} px wide, under {MIN_CAPTURE_WIDTH} (LOOK-8)")
     return problems
+
+
+def verify(root: Path) -> list[str]:
+    """Every reason the committed proof does not prove HEAD; empty when it does."""
+    path = root / PROOF
+    if not path.is_file():
+        return [f"{PROOF} is missing: run capture, review every image against {STANDARD}, then record"]
+    try:
+        proof = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"{PROOF} is not JSON: {exc}"]
+    return verify_proof(root, proof)
 
 
 def check(root: Path, base: str | None) -> int:
@@ -572,31 +650,71 @@ def record(root: Path, pending: Path, verdicts_path: Path) -> int:
     return check(root, None)
 
 
+def replace_atomically(path: Path, data: bytes) -> None:
+    """Write `data` to a sibling temporary file and replace `path` atomically, leaving `path` untouched on failure."""
+    mode = path.stat().st_mode & 0o7777
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                fd = -1
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        finally:
+            if fd != -1:
+                os.close(fd)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def migrate(root: Path) -> int:
     """Move a legacy proof to the current digest scheme after verifying its old digest at its source commit."""
     path = root / PROOF
     if not path.is_file():
         raise ProofError(f"{PROOF} is missing: nothing to migrate")
-    original = path.read_text(encoding="utf-8")
+    original = path.read_bytes()
     try:
-        proof = json.loads(original)
+        text = original.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ProofError(f"{PROOF} is not UTF-8: {exc}") from exc
+    try:
+        proof = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ProofError(f"{PROOF} is not JSON: {exc}") from exc
     if not isinstance(proof, dict):
         raise ProofError(f"{PROOF} is not a proof object")
-    scheme = proof.get("digest_scheme")
+    schema = proof.get("schema")
+    if schema != SCHEMA:
+        raise ProofError(f"cannot migrate {PROOF}: schema is {schema!r}, expected {SCHEMA!r}")
+    missing_scheme = "digest_scheme" not in proof
+    scheme = None if missing_scheme else proof["digest_scheme"]
+    if not missing_scheme and (
+        isinstance(scheme, bool)
+        or not isinstance(scheme, int)
+        or (scheme != DIGEST_SCHEME and scheme not in LEGACY_SCHEMES)
+    ):
+        raise ProofError(
+            f"cannot migrate {PROOF}: digest scheme {scheme!r} (digest_scheme) is not a legacy scheme this tool"
+            " knows; it must be an integer"
+        )
+    problems = shape_problems(proof)
+    if problems:
+        raise ProofError(f"cannot migrate {PROOF}: {'; '.join(problems)}")
     if scheme == DIGEST_SCHEME:
         print(f"migrate: {PROOF} already uses digest scheme {DIGEST_SCHEME}")
         return 0
-    if scheme is not None and (isinstance(scheme, bool) or not isinstance(scheme, int) or scheme not in LEGACY_SCHEMES):
-        raise ProofError(f"cannot migrate {PROOF}: digest scheme {scheme!r} is not a legacy scheme this tool knows")
-    source = proof.get("source_commit")
-    if not isinstance(source, str) or not source or not has_commit(root, source):
+    source = proof["source_commit"]
+    if not has_commit(root, source):
         raise ProofError(f"cannot migrate {PROOF}: source commit {source!r} is unavailable")
-    candidates = LEGACY_SCHEMES if scheme is None else (scheme,)
-    recorded = proof.get("input_digest")
+    candidates = LEGACY_SCHEMES if missing_scheme else (scheme,)
+    recorded = proof["input_digest"]
     if not any(legacy_digest(root, source, s) == recorded for s in candidates):
-        which = "any legacy digest scheme" if scheme is None else f"digest scheme {scheme}"
+        which = "any legacy digest scheme" if missing_scheme else f"digest scheme {scheme}"
         raise ProofError(
             f"cannot migrate {PROOF}: input_digest does not match {source} under {which}; capture and review again"
         )
@@ -607,11 +725,12 @@ def migrate(root: Path) -> int:
         detail = f"player-visible files changed since {source}: {paths}" if moved else f"files changed since {source}"
         raise ProofError(f"cannot migrate {PROOF}: {detail}; capture and review again")
     migrated = {**proof, "input_digest": new_digest, "digest_scheme": DIGEST_SCHEME}
-    path.write_text(json.dumps(migrated, indent=2) + "\n", encoding="utf-8")
-    code = check(root, None)
-    if code:
-        path.write_text(original, encoding="utf-8")
-        return code
+    problems = verify_proof(root, migrated)
+    if problems:
+        for problem in problems:
+            print(f"::error::visual-proof: {problem}")
+        return 1
+    replace_atomically(path, (json.dumps(migrated, indent=2) + "\n").encode("utf-8"))
     print(f"migrate: moved {PROOF} to digest scheme {DIGEST_SCHEME}; commit it")
     return 0
 

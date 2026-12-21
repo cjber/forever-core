@@ -494,6 +494,63 @@ class CheckTest(unittest.TestCase):
         verdicts = {**VERDICTS, "reviewer": "someone"}
         self.assertEqual(repo.prove(verdicts), 1)
 
+    def test_malformed_nested_proof_fields_fail_cleanly(self):
+        cases = [
+            {"images": None},
+            {"images": "x"},
+            {"images": [1]},
+            {"images": [{"path": "docs/screenshots/a.png", "sha256": "x", "checks": None, "note": "x"}]},
+            {"review": []},
+            {"review": {"reviewer": "model:test", "coverage": []}},
+            {"capture": []},
+            {"source_commit": "HEAD"},
+            {"digest_scheme": None},
+            {"digest_scheme": 4.0},
+        ]
+        for change in cases:
+            repo = Repo()
+            self.assertEqual(repo.prove(), 0)
+            path = repo.root / mvp.PROOF
+            proof = json.loads(path.read_text())
+            proof.update(change)
+            path.write_text(json.dumps(proof, indent=2) + "\n")
+            repo.commit("malformed")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = mvp.main(["--repo", str(repo.root), "check"])
+            self.assertEqual(code, 1, change)
+            self.assertNotIn("Traceback", out.getvalue() + err.getvalue())
+
+
+class LegacyDigestVectorTest(unittest.TestCase):
+    def test_scheme_1_and_2_match_historical_tool_vectors(self):
+        repo = Repo()
+        files = {
+            "src/main/Mod.java": "class Mod {}\n",
+            "README.md": "# Mod\n",
+            "gradle.properties": "minecraft_version=1.20.1\nmod_version=1.0.0\n",
+            "Mod/build.txt": "author = cjber\nversion = 1.0.0\ndisplayName = Soapy Boots\n",
+            "Mod/manifest.json": json.dumps({"Name": "Mod", "Version": "1.0.0", "Author": "cjber"}, indent=2) + "\n",
+            "pack/pack.toml": 'name = "Pack"\nversion = "1.0.0"\n\n[versions]\nminecraft = "1.21"\n',
+            "docs/store.json": json.dumps(
+                {"name": "Mod", "summary": "Does a thing.", "curseforge_project_id": 123, "modrinth_project_id": "abc"},
+                indent=2,
+            )
+            + "\n",
+            "docs/screenshots/a.png": "png",
+            "media/icon-400.png": "png",
+        }
+        for path, text in files.items():
+            repo.write(path, text)
+        source = repo.commit("vector")
+        # Expected digests were produced by the historical tools at c881420 (scheme 1) and 49372d8 (scheme 2).
+        self.assertEqual(
+            mvp.legacy_digest(repo.root, source, 1), "57a14c582537bc668cf8823c0b4ac5d8ed96ad900990de27c73f5fe69e4ccc4d"
+        )
+        self.assertEqual(
+            mvp.legacy_digest(repo.root, source, 2), "0e8174246526efe6e6a6787750b6d78d93af2159289fce9ebc108931c789d9f4"
+        )
+
 
 class MigrateTest(unittest.TestCase):
     def legacy_repo(self, scheme: int = 0, extra: dict[str, str] | None = None, recorded: bool = False):
@@ -645,6 +702,134 @@ class MigrateTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(f"already uses digest scheme {mvp.DIGEST_SCHEME}", out)
         self.assertEqual(path.read_text(), before)
+
+    def test_an_invalid_schema_is_refused_even_with_a_current_scheme(self):
+        for scheme in (mvp.DIGEST_SCHEME, 4.0):
+            repo = Repo()
+            self.assertEqual(repo.prove(), 0)
+            path = repo.root / mvp.PROOF
+            proof = json.loads(path.read_text())
+            proof["schema"] = "mod-visual-proof/0"
+            proof["digest_scheme"] = scheme
+            before = (json.dumps(proof, indent=2) + "\n").encode()
+            path.write_bytes(before)
+            code, _, err = self.migrate(repo)
+            self.assertEqual(code, 1, scheme)
+            self.assertIn("schema", err)
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_an_explicit_null_or_non_integer_digest_scheme_is_refused(self):
+        for value in (None, 4.0, True, "3"):
+            repo, _ = self.legacy_repo(0)
+            path = repo.root / mvp.PROOF
+            proof = json.loads(path.read_text())
+            proof["digest_scheme"] = value
+            before = (json.dumps(proof, indent=2) + "\n").encode()
+            path.write_bytes(before)
+            code, _, err = self.migrate(repo)
+            self.assertEqual(code, 1, value)
+            self.assertIn("digest scheme", err)
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_a_source_commit_symbol_or_short_id_is_refused(self):
+        for value in ("HEAD", "main", "abc1234"):
+            repo, _ = self.legacy_repo(0)
+            path = repo.root / mvp.PROOF
+            proof = json.loads(path.read_text())
+            proof["source_commit"] = value
+            before = (json.dumps(proof, indent=2) + "\n").encode()
+            path.write_bytes(before)
+            code, _, err = self.migrate(repo)
+            self.assertEqual(code, 1, value)
+            self.assertIn("full commit ID", err)
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_a_malformed_nested_field_is_refused_without_touching_bytes(self):
+        cases = [
+            {"images": None},
+            {"images": "x"},
+            {"review": []},
+            {"capture": []},
+            {"review": {"reviewer": "model:test", "coverage": None}},
+        ]
+        for change in cases:
+            repo, _ = self.legacy_repo(0)
+            path = repo.root / mvp.PROOF
+            proof = json.loads(path.read_text())
+            proof.update(change)
+            original = json.dumps(proof, indent=2).replace("\n", "\r\n").encode()
+            path.write_bytes(original)
+            code, out, err = self.migrate(repo)
+            self.assertEqual(code, 1, change)
+            self.assertTrue(out or err, change)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertNotIn("Traceback", out + err)
+
+    def test_a_malformed_working_tree_store_file_refuses_without_writing(self):
+        repo, _ = self.legacy_repo(0)
+        repo.write("docs/store.json", "{")
+        path = repo.root / mvp.PROOF
+        before = path.read_bytes()
+        files_before = sorted(p.name for p in repo.root.iterdir())
+        code, out, _ = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("docs/store.json", out)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in repo.root.iterdir()), files_before)
+
+    def test_a_failed_temp_write_leaves_the_exact_bytes_and_no_temp_file(self):
+        repo, _ = self.legacy_repo(0)
+        path = repo.root / mvp.PROOF
+        original = path.read_bytes().replace(b"\n", b"\r\n")
+        path.write_bytes(original)
+        files_before = sorted(p.name for p in repo.root.iterdir())
+        real_fdopen = os.fdopen
+
+        def failing_fdopen(fd, mode="r", *args, **kwargs):
+            if mode == "wb":
+                raise OSError("write failed")
+            return real_fdopen(fd, mode, *args, **kwargs)
+
+        with mock.patch.object(mvp.os, "fdopen", side_effect=failing_fdopen):
+            code, _, err = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("write failed", err)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(sorted(p.name for p in repo.root.iterdir()), files_before)
+
+    def test_a_failed_replace_leaves_the_exact_bytes_and_no_temp_file(self):
+        repo, _ = self.legacy_repo(0)
+        path = repo.root / mvp.PROOF
+        original = path.read_bytes().replace(b"\n", b"\r\n")
+        path.write_bytes(original)
+        files_before = sorted(p.name for p in repo.root.iterdir())
+        with mock.patch.object(mvp.os, "replace", side_effect=OSError("replace failed")):
+            code, _, err = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("replace failed", err)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(sorted(p.name for p in repo.root.iterdir()), files_before)
+
+    def test_migrate_replaces_from_a_sibling_temp_file(self):
+        repo, old = self.legacy_repo(0)
+        path = repo.root / mvp.PROOF
+        calls = []
+        real_replace = os.replace
+
+        def spy(src, dst):
+            src, dst = Path(src), Path(dst)
+            calls.append((src, dst))
+            self.assertEqual(src.parent, path.parent)
+            self.assertTrue(src.is_file())
+            self.assertEqual(dst, path)
+            self.assertNotEqual(src, dst)
+            real_replace(src, dst)
+
+        files_before = sorted(p.name for p in repo.root.iterdir())
+        with mock.patch.object(mvp.os, "replace", side_effect=spy):
+            self.assert_migrated(repo, old)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sorted(p.name for p in repo.root.iterdir()), files_before)
 
 
 class CaptureTest(unittest.TestCase):
