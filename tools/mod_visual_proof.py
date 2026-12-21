@@ -13,13 +13,14 @@ Player-visible is every tracked file except the ones in `not_visible`: repositor
 other than the store copy, and the gallery itself (checked image by image instead). The input digest is the sha256
 of the sorted `path<TAB>blob` lines of the visible files at HEAD, so committing the proof and its images does not
 change it, and any later visible change does. `docs/store.json` counts by its content without the store project ids,
-and a version manifest (Terraria build.txt, Minecraft gradle.properties, Stardew manifest.json) without its version,
-so adding an id or bumping a release version needs no proof.
+and build.txt, gradle.properties, pack.toml, manifest.json and csproj files omit release versions.
+Adding an id or bumping a release version needs no proof.
 
     python3 tools/mod_visual_proof.py check --base <sha>     # CI: fail a visible change without a current proof
     python3 tools/mod_visual_proof.py check                  # verify the proof whatever changed
     python3 tools/mod_visual_proof.py capture                # run scripts/capture.sh, note what it made
     python3 tools/mod_visual_proof.py record --verdicts v.json  # write .visual-proof.json from the capture + review
+    python3 tools/mod_visual_proof.py migrate                # move a legacy proof to the current digest scheme
 
 `capture` refuses uncommitted visible changes, runs the capture script (holding the flock named by
 `MOD_CAPTURE_LOCK` when set; a capture that waits prints the holder and the wait every minute), and writes a
@@ -37,6 +38,15 @@ The digest rules have a scheme number (`DIGEST_SCHEME`), written into the captur
 mismatch against a record or proof from a tool with other rules names the possible version mismatch: run the tool
 from the forever-core commit the repository's workflow pins.
 
+`migrate` moves a proof from a legacy scheme (or from before schemes were recorded) to the current one without
+recapturing. It recomputes the old digest at the proof's full `source_commit` with the older rules, requires it to
+equal the recorded `input_digest`, validates the result in memory, and atomically replaces only `input_digest`
+and `digest_scheme`, leaving the images, verdicts and capture unchanged. It refuses when the source commit is
+unavailable or not a full commit ID, the legacy rules are unknown, the recorded digest does not verify, or
+player-visible files changed since the source commit. Update a repository's workflow pin from an older forever-core
+commit to one that reads digest scheme 4 before migrating, since an older pinned tool rejects the migrated proof
+as a digest mismatch.
+
 There is no label or flag that waives the check. Exit status: 0 pass or not required, 1 failure, 2 usage error.
 """
 
@@ -49,7 +59,9 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+import xml.etree.ElementTree as ET
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,16 +82,20 @@ NOT_VISIBLE_FILES = {"gradlew", "gradlew.bat"}
 VERSION_LINE = re.compile(r"^\s*(mod_)?version\s*[=:]")
 VERSIONED = ("build.txt", "gradle.properties", "pack.toml")  # packwiz: the pack version is release plumbing
 MANIFEST = "manifest.json"  # Stardew: the Version field is release plumbing
+CSPROJ_VERSIONS = {"Version", "AssemblyVersion", "FileVersion"}  # Stardew: project metadata, never PackageReference
 LOCK_POLL_S = 1.0
 LOCK_REPORT_S = 60.0
 MUTED = {"SDL_AUDIODRIVER": "dummy", "ALSOFT_DRIVERS": "null"}  # MOD-11b: a background game never plays sound
 MIN_CAPTURE_WIDTH = 1280  # LOOK-8
 ICON_SIZE = 400  # LOOK-10
 # Raise it whenever `digest` or `content_id` would give the same tree another value: 1 hid the store ids, 2 also the
-# Terraria, Minecraft and Stardew release versions (#1297), 3 also the packwiz pack version (#1302).
-DIGEST_SCHEME = 3
+# Terraria, Minecraft and Stardew release versions (#1297), 3 also the packwiz pack version (#1302), 4 also the Stardew
+# csproj version metadata (#1315).
+DIGEST_SCHEME = 4
+LEGACY_SCHEMES = (0, 1, 2, 3)  # 0 predates the recorded scheme; 1-3 are the rules pinned for those proofs
 REVIEWER = re.compile(r"^(person|model):\S+$")
 ZERO_SHA = re.compile(r"^0+$")
+FULL_SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")  # the full commit ID capture records, SHA-1 or SHA-256
 
 
 class ProofError(Exception):
@@ -99,13 +115,27 @@ def not_visible(path: str) -> bool:
         return True  # .github, .gitignore, .visual-proof.json, editor and tool config
     if "/" not in path and (path.endswith(".md") or path.startswith("LICENSE") or path in NOT_VISIBLE_FILES):
         return True  # README, CHANGELOG, AGENTS and the other root documents
-    return path.startswith(NOT_VISIBLE_DIRS)
+    if path.startswith(NOT_VISIBLE_DIRS):
+        return True
+    # Only Gradle's harness paths repeat inside subprojects. A production Java package
+    # can itself be called media or scripts, and resources can contain wrapper names.
+    parts = path.split("/")
+    for i, part in enumerate(parts[:-1]):
+        if part in ("assets", "src"):
+            return part == "src" and parts[i + 1] in ("test", "gametest")
+        if part == "gradle" and parts[i + 1] == "wrapper":
+            return True
+    return parts[-1] in NOT_VISIBLE_FILES
+
+
+def xml_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
 
 
 def content_id(root: Path, path: str, blob: str) -> str:
     """The blob, or for a file that carries release plumbing what a player sees of it: docs/store.json without the
     project ids, a build.txt, gradle.properties or packwiz pack.toml without its version line, a Stardew manifest
-    without its Version."""
+    without its Version, and a csproj without its version metadata in a project PropertyGroup."""
     name = path.rsplit("/", 1)[-1]
     if path == STORE_JSON or name == MANIFEST:
         try:
@@ -120,6 +150,24 @@ def content_id(root: Path, path: str, blob: str) -> str:
     if name in VERSIONED:
         lines = git(root, "cat-file", "blob", blob).splitlines(keepends=True)
         return hashlib.sha256("".join(line for line in lines if not VERSION_LINE.match(line)).encode()).hexdigest()
+    if name.endswith(".csproj"):
+        try:
+            project = ET.fromstring(git(root, "cat-file", "blob", blob))
+        except ET.ParseError:
+            return blob
+        if xml_name(project.tag) != "Project":
+            return blob
+        has_version = False
+        for group in project:
+            if xml_name(group.tag) != "PropertyGroup":
+                continue
+            for child in list(group):
+                if xml_name(child.tag) in CSPROJ_VERSIONS:
+                    child.text = None
+                    has_version = True
+        if not has_version:
+            return blob
+        return hashlib.sha256(ET.tostring(project, encoding="utf-8")).hexdigest()
     return blob
 
 
@@ -141,6 +189,51 @@ def on_disk(root: Path) -> dict[str, str]:
 
 def digest(files: dict[str, str]) -> str:
     lines = "".join(f"{p}\t{files[p]}\n" for p in sorted(files) if not not_visible(p))
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
+def legacy_not_visible(path: str) -> bool:
+    """`not_visible` as digest schemes 0 through 3 applied it, before nested harness paths were understood."""
+    if path in STORE_COPY:
+        return False
+    first = path.split("/", 1)[0]
+    if first.startswith("."):
+        return True
+    if "/" not in path and (path.endswith(".md") or path.startswith("LICENSE") or path in NOT_VISIBLE_FILES):
+        return True
+    return path.startswith(NOT_VISIBLE_DIRS)
+
+
+def legacy_content_id(root: Path, path: str, blob: str, scheme: int) -> str:
+    """What a tool at digest scheme 0, 1, 2 or 3 hashed for one tracked file."""
+    if scheme == 0:
+        return blob
+    name = path.rsplit("/", 1)[-1]
+    if path == STORE_JSON or (scheme >= 2 and name == MANIFEST):
+        try:
+            data = json.loads(git(root, "cat-file", "blob", blob))
+        except json.JSONDecodeError:
+            return blob
+        if not isinstance(data, dict):
+            return blob
+        hidden = STORE_IDS if path == STORE_JSON else {"Version"}
+        shown = {k: v for k, v in data.items() if k not in hidden}
+        return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
+    versioned = ("build.txt", "gradle.properties") if scheme == 2 else VERSIONED if scheme == 3 else ()
+    if name in versioned:
+        lines = git(root, "cat-file", "blob", blob).splitlines(keepends=True)
+        return hashlib.sha256("".join(line for line in lines if not VERSION_LINE.match(line)).encode()).hexdigest()
+    return blob
+
+
+def legacy_digest(root: Path, rev: str, scheme: int) -> str:
+    """The input digest a tool at a legacy scheme computed for the tracked files at rev."""
+    files = {}
+    for line in git(root, "ls-tree", "-r", "-z", rev).split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            files[path] = legacy_content_id(root, path, meta.split()[2], scheme)
+    lines = "".join(f"{p}\t{files[p]}\n" for p in sorted(files) if not legacy_not_visible(p))
     return hashlib.sha256(lines.encode()).hexdigest()
 
 
@@ -191,39 +284,103 @@ def required(root: Path, base: str) -> list[str]:
     return [p for p in changed(root, base) if not not_visible(p) or p in shown or p == PROOF]
 
 
-def verify(root: Path) -> list[str]:
-    """Every reason the committed proof does not prove HEAD; empty when it does."""
-    path = root / PROOF
-    if not path.is_file():
-        return [f"{PROOF} is missing: run capture, review every image against {STANDARD}, then record"]
-    try:
-        proof = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return [f"{PROOF} is not JSON: {exc}"]
-    files = tree(root)
+def shape_problems(proof: object) -> list[str]:
+    """Every reason the proof is malformed or names the wrong schema, review or capture, before digest checks."""
+    if not isinstance(proof, dict):
+        return [f"{PROOF} is not a proof object"]
     problems = []
     if proof.get("schema") != SCHEMA:
         problems.append(f"schema is {proof.get('schema')!r}, expected {SCHEMA!r}")
     if proof.get("standard") != STANDARD:
         problems.append(f"standard is {proof.get('standard')!r}: review again against {STANDARD}")
-    if proof.get("input_digest") != digest(files):
-        stale = "player-visible files changed since the proof was recorded"
-        source = proof.get("source_commit", "")
-        if source and has_commit(root, source):
-            moved = [p for p in changed(root, source) if not not_visible(p)]
-            stale += f": {', '.join(moved[:10])}{' ...' if len(moved) > 10 else ''}"
-        problems.append(f"input_digest is stale, {stale}; capture and review again{scheme_mismatch(proof)}")
-    review = proof.get("review") or {}
-    if not REVIEWER.match(str(review.get("reviewer", ""))):
-        problems.append("review.reviewer must be 'person:<login>' or 'model:<model id>'")
-    coverage = review.get("coverage") or {}
-    if coverage.get("verdict") != "pass" or not str(coverage.get("note", "")).strip():
-        problems.append("review.coverage needs verdict 'pass' and a note on how the gallery covers the README (LOOK-9)")
-    capture = proof.get("capture") or {}
-    if not capture.get("script") or not capture.get("finished_at"):
+    if "digest_scheme" in proof:
+        scheme = proof["digest_scheme"]
+        if isinstance(scheme, bool) or not isinstance(scheme, int):
+            problems.append(f"digest_scheme is {scheme!r}, expected an integer")
+    source = proof.get("source_commit")
+    if not isinstance(source, str) or FULL_SHA.fullmatch(source) is None:
+        problems.append(f"source commit (source_commit) is {source!r}, expected the full commit ID")
+    if not isinstance(proof.get("input_digest"), str):
+        problems.append(f"input_digest is {proof.get('input_digest')!r}, expected a sha256 string")
+    review = proof.get("review")
+    if not isinstance(review, dict):
+        problems.append("review must be an object")
+    else:
+        if not REVIEWER.match(str(review.get("reviewer", ""))):
+            problems.append("review.reviewer must be 'person:<login>' or 'model:<model id>'")
+        coverage = review.get("coverage")
+        if not isinstance(coverage, dict):
+            problems.append("review.coverage must be an object")
+        else:
+            note = coverage.get("note")
+            if coverage.get("verdict") != "pass" or not isinstance(note, str) or not note.strip():
+                problems.append(
+                    "review.coverage needs verdict 'pass' and a note on how the gallery covers the README (LOOK-9)"
+                )
+    capture = proof.get("capture")
+    if not isinstance(capture, dict):
+        problems.append("capture must be an object")
+    elif not (
+        isinstance(capture.get("script"), str)
+        and capture["script"]
+        and isinstance(capture.get("finished_at"), str)
+        and capture["finished_at"]
+    ):
         problems.append("capture must name the script and when it finished")
-    images = {i.get("path"): i for i in proof.get("images", [])}
-    shown = gallery(root, on_disk(root))
+    images = proof.get("images")
+    if not isinstance(images, list):
+        problems.append("images must be a list")
+    else:
+        seen = set()
+        for i, image in enumerate(images):
+            if not isinstance(image, dict):
+                problems.append(f"images[{i}] must be an object")
+                continue
+            path = image.get("path")
+            if not isinstance(path, str) or not path:
+                problems.append(f"images[{i}].path must be a non-empty string")
+                continue
+            if path in seen:
+                problems.append(f"images has more than one entry for {path}")
+                continue
+            seen.add(path)
+            if not isinstance(image.get("sha256"), str):
+                problems.append(f"{path}: sha256 must be a string")
+            if not isinstance(image.get("checks"), dict):
+                problems.append(f"{path}: checks must be an object")
+            if not isinstance(image.get("note"), str):
+                problems.append(f"{path}: note must be a string")
+    return problems
+
+
+def verify_proof(root: Path, proof: object) -> list[str]:
+    """Every reason `proof` does not prove the current checkout; empty when it does."""
+    problems = shape_problems(proof)
+    if not isinstance(proof, dict):
+        return problems
+    files = tree(root)
+    if proof.get("input_digest") != digest(files):
+        source = proof.get("source_commit", "")
+        detail = "the source commit is unavailable"
+        if isinstance(source, str) and FULL_SHA.fullmatch(source) and has_commit(root, source):
+            moved = [p for p in changed(root, source) if not not_visible(p)]
+            detail = "no player-visible files changed since the proof was recorded"
+            if moved:
+                paths = ", ".join(moved[:10]) + (" ..." if len(moved) > 10 else "")
+                detail = f"player-visible files changed since the proof was recorded: {paths}"
+        advice = scheme_mismatch(proof) or " Capture and review again."
+        problems.append(f"input_digest is stale, {detail}.{advice}")
+    try:
+        shown = gallery(root, on_disk(root))
+    except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+        problems.append(f"{STORE_JSON} is malformed: {exc}")
+        return problems
+    images = {}
+    raw_images = proof.get("images")
+    if isinstance(raw_images, list):
+        for image in raw_images:
+            if isinstance(image, dict) and isinstance(image.get("path"), str) and image["path"] not in images:
+                images[image["path"]] = image
     if "capture" not in shown.values():
         problems.append("the gallery has no capture under docs/screenshots/")
     for p in sorted(set(shown) - set(images)):
@@ -236,12 +393,15 @@ def verify(root: Path) -> list[str]:
             continue
         if image.get("sha256") != sha256(root / p):
             problems.append(f"{p}: sha256 differs from the proof; the reviewed image is not the committed one")
-        checks = image.get("checks") or {}
+        checks = image.get("checks")
+        if not isinstance(checks, dict):
+            checks = {}
         wanted = ICON_CHECKS if kind == "icon" else CAPTURE_CHECKS
         failed = [c for c in wanted if checks.get(c) != "pass"]
         if failed:
             problems.append(f"{p}: {', '.join(failed)} not passed")
-        if not str(image.get("note", "")).strip():
+        note = image.get("note")
+        if isinstance(note, str) and not note.strip():
             problems.append(f"{p}: the review note saying what the image shows is empty")
         size = png_size(root / p)
         if size is None:
@@ -251,6 +411,18 @@ def verify(root: Path) -> list[str]:
         elif kind == "capture" and size[0] < MIN_CAPTURE_WIDTH:
             problems.append(f"{p}: capture is {size[0]} px wide, under {MIN_CAPTURE_WIDTH} (LOOK-8)")
     return problems
+
+
+def verify(root: Path) -> list[str]:
+    """Every reason the committed proof does not prove HEAD; empty when it does."""
+    path = root / PROOF
+    if not path.is_file():
+        return [f"{PROOF} is missing: run capture, review every image against {STANDARD}, then record"]
+    try:
+        proof = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"{PROOF} is not JSON: {exc}"]
+    return verify_proof(root, proof)
 
 
 def check(root: Path, base: str | None) -> int:
@@ -269,14 +441,14 @@ def check(root: Path, base: str | None) -> int:
 
 
 def scheme_mismatch(record: dict) -> str:
-    """Why a digest mismatch may be the tool's version, not the files: empty when the record has this tool's scheme."""
+    """Name incompatible digest rules without assuming they explain every stale proof."""
     scheme = record.get("digest_scheme")
     if scheme == DIGEST_SCHEME:
         return ""
     written = f"digest scheme {scheme}" if scheme else "a tool from before digest schemes were recorded"
     return (
-        f" (or, if nothing changed, a tool version mismatch: it was written with {written} and this tool computes"
-        f" scheme {DIGEST_SCHEME}; run this tool from the forever-core commit the repository's workflow pins)"
+        f" Digest scheme mismatch. The record used {written} and this tool uses scheme {DIGEST_SCHEME}."
+        " Run the tool from the forever-core commit the repository's workflow pins."
     )
 
 
@@ -449,7 +621,7 @@ def record(root: Path, pending: Path, verdicts_path: Path) -> int:
     run = json.loads(pending.read_text(encoding="utf-8"))
     verdicts = json.loads(verdicts_path.read_text(encoding="utf-8"))
     if run["input_digest"] != digest(tree(root)):
-        raise ProofError(f"player-visible files changed since the capture; capture again{scheme_mismatch(run)}")
+        raise ProofError(f"capture digest is stale. Capture again.{scheme_mismatch(run)}")
     reviewed = verdicts.get("images", {})
     images = []
     for image in run["images"]:
@@ -480,6 +652,91 @@ def record(root: Path, pending: Path, verdicts_path: Path) -> int:
     return check(root, None)
 
 
+def replace_atomically(path: Path, data: bytes) -> None:
+    """Write `data` to a sibling temporary file and replace `path` atomically, leaving `path` untouched on failure."""
+    mode = path.stat().st_mode & 0o7777
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                fd = -1
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        finally:
+            if fd != -1:
+                os.close(fd)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def migrate(root: Path) -> int:
+    """Move a legacy proof to the current digest scheme after verifying its old digest at its source commit."""
+    path = root / PROOF
+    if not path.is_file():
+        raise ProofError(f"{PROOF} is missing: nothing to migrate")
+    original = path.read_bytes()
+    try:
+        text = original.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ProofError(f"{PROOF} is not UTF-8: {exc}") from exc
+    try:
+        proof = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ProofError(f"{PROOF} is not JSON: {exc}") from exc
+    if not isinstance(proof, dict):
+        raise ProofError(f"{PROOF} is not a proof object")
+    schema = proof.get("schema")
+    if schema != SCHEMA:
+        raise ProofError(f"cannot migrate {PROOF}: schema is {schema!r}, expected {SCHEMA!r}")
+    missing_scheme = "digest_scheme" not in proof
+    scheme = None if missing_scheme else proof["digest_scheme"]
+    if not missing_scheme and (
+        isinstance(scheme, bool)
+        or not isinstance(scheme, int)
+        or (scheme != DIGEST_SCHEME and scheme not in LEGACY_SCHEMES)
+    ):
+        raise ProofError(
+            f"cannot migrate {PROOF}: digest scheme {scheme!r} (digest_scheme) is not a legacy scheme this tool"
+            " knows; it must be an integer"
+        )
+    problems = shape_problems(proof)
+    if problems:
+        raise ProofError(f"cannot migrate {PROOF}: {'; '.join(problems)}")
+    if scheme == DIGEST_SCHEME:
+        print(f"migrate: {PROOF} already uses digest scheme {DIGEST_SCHEME}")
+        return 0
+    source = proof["source_commit"]
+    if not has_commit(root, source):
+        raise ProofError(f"cannot migrate {PROOF}: source commit {source!r} is unavailable")
+    candidates = LEGACY_SCHEMES if missing_scheme else (scheme,)
+    recorded = proof["input_digest"]
+    if not any(legacy_digest(root, source, s) == recorded for s in candidates):
+        which = "any legacy digest scheme" if missing_scheme else f"digest scheme {scheme}"
+        raise ProofError(
+            f"cannot migrate {PROOF}: input_digest does not match {source} under {which}; capture and review again"
+        )
+    new_digest = digest(tree(root, source))
+    if digest(tree(root)) != new_digest:
+        moved = [p for p in changed(root, source) if not not_visible(p)]
+        paths = ", ".join(moved[:10]) + (" ..." if len(moved) > 10 else "")
+        detail = f"player-visible files changed since {source}: {paths}" if moved else f"files changed since {source}"
+        raise ProofError(f"cannot migrate {PROOF}: {detail}; capture and review again")
+    migrated = {**proof, "input_digest": new_digest, "digest_scheme": DIGEST_SCHEME}
+    problems = verify_proof(root, migrated)
+    if problems:
+        for problem in problems:
+            print(f"::error::visual-proof: {problem}")
+        return 1
+    replace_atomically(path, (json.dumps(migrated, indent=2) + "\n").encode("utf-8"))
+    print(f"migrate: moved {PROOF} to digest scheme {DIGEST_SCHEME}; commit it")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="the mod repository (default: cwd)")
@@ -492,6 +749,7 @@ def main(argv: list[str] | None = None) -> int:
     rec = sub.add_parser("record", help="write the proof from the capture record and the review verdicts")
     rec.add_argument("--verdicts", type=Path, required=True)
     rec.add_argument("--pending", type=Path, help="a capture record from elsewhere, such as a CI capture artifact")
+    sub.add_parser("migrate", help="move a legacy proof to the current digest scheme without recapturing")
     args = parser.parse_args(argv)
     root = args.repo.resolve()
     try:
@@ -499,6 +757,8 @@ def main(argv: list[str] | None = None) -> int:
             return check(root, args.base)
         if args.command == "capture":
             return capture(root, args.script, args.out or pending_path(root))
+        if args.command == "migrate":
+            return migrate(root)
         return record(root, args.pending or pending_path(root), args.verdicts)
     except (ProofError, subprocess.CalledProcessError, OSError, KeyError, json.JSONDecodeError) as exc:
         print(f"::error::visual-proof: {exc}", file=sys.stderr)
