@@ -30,6 +30,7 @@ python3 tools/suite_load.py --released -v # this candidate ForeverCore with thos
 python3 tools/sync_consumers.py ..        # copy this repo's development tooling into local checkouts
 python3 tools/store_drift.py ../<repo>   # where the live CurseForge and Modrinth pages differ from the store copy
 python3 tools/mod_visual_proof.py --repo ../<repo> check # a non-WoW mod's reviewed visual proof proves its HEAD
+python3 tools/mod_visual_proof.py --repo ../<repo> migrate # move a legacy proof to the current digest scheme
 python3 tools/check_package.py            # .release/ForeverCore holds every loaded file, no development folder,
                                           # and no widget method that takes parameters passed as a script handler
 uv run --project tools --frozen --group dev ruff check tools &&

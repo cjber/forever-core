@@ -20,6 +20,7 @@ Adding an id or bumping a release version needs no proof.
     python3 tools/mod_visual_proof.py check                  # verify the proof whatever changed
     python3 tools/mod_visual_proof.py capture                # run scripts/capture.sh, note what it made
     python3 tools/mod_visual_proof.py record --verdicts v.json  # write .visual-proof.json from the capture + review
+    python3 tools/mod_visual_proof.py migrate                # move a legacy proof to the current digest scheme
 
 `capture` refuses uncommitted visible changes, runs the capture script (holding the flock named by
 `MOD_CAPTURE_LOCK` when set; a capture that waits prints the holder and the wait every minute), and writes a
@@ -36,6 +37,12 @@ Verdicts file:
 The digest rules have a scheme number (`DIGEST_SCHEME`), written into the capture record and the proof, so a digest
 mismatch against a record or proof from a tool with other rules names the possible version mismatch: run the tool
 from the forever-core commit the repository's workflow pins.
+
+`migrate` moves a proof from a legacy scheme (or from before schemes were recorded) to the current one without
+recapturing. It recomputes the old digest at the proof's `source_commit` with the older rules, requires it to equal
+the recorded `input_digest`, and rewrites only `input_digest` and `digest_scheme`, leaving the images, verdicts and
+capture unchanged. It refuses when the source commit is unavailable, the legacy rules are unknown, the recorded
+digest does not verify, or player-visible files changed since the source commit.
 
 There is no label or flag that waives the check. Exit status: 0 pass or not required, 1 failure, 2 usage error.
 """
@@ -81,6 +88,7 @@ ICON_SIZE = 400  # LOOK-10
 # Terraria, Minecraft and Stardew release versions (#1297), 3 also the packwiz pack version (#1302), 4 also the Stardew
 # csproj version metadata (#1315).
 DIGEST_SCHEME = 4
+LEGACY_SCHEMES = (0, 1, 2, 3)  # 0 predates the recorded scheme; 1-3 are the rules pinned for those proofs
 REVIEWER = re.compile(r"^(person|model):\S+$")
 ZERO_SHA = re.compile(r"^0+$")
 
@@ -176,6 +184,51 @@ def on_disk(root: Path) -> dict[str, str]:
 
 def digest(files: dict[str, str]) -> str:
     lines = "".join(f"{p}\t{files[p]}\n" for p in sorted(files) if not not_visible(p))
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
+def legacy_not_visible(path: str) -> bool:
+    """`not_visible` as digest schemes 0 through 3 applied it, before nested harness paths were understood."""
+    if path in STORE_COPY:
+        return False
+    first = path.split("/", 1)[0]
+    if first.startswith("."):
+        return True
+    if "/" not in path and (path.endswith(".md") or path.startswith("LICENSE") or path in NOT_VISIBLE_FILES):
+        return True
+    return path.startswith(NOT_VISIBLE_DIRS)
+
+
+def legacy_content_id(root: Path, path: str, blob: str, scheme: int) -> str:
+    """What a tool at digest scheme 0, 1, 2 or 3 hashed for one tracked file."""
+    if scheme == 0:
+        return blob
+    name = path.rsplit("/", 1)[-1]
+    if path == STORE_JSON or (scheme >= 2 and name == MANIFEST):
+        try:
+            data = json.loads(git(root, "cat-file", "blob", blob))
+        except json.JSONDecodeError:
+            return blob
+        if not isinstance(data, dict):
+            return blob
+        hidden = STORE_IDS if path == STORE_JSON else {"Version"}
+        shown = {k: v for k, v in data.items() if k not in hidden}
+        return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
+    versioned = ("build.txt", "gradle.properties") if scheme == 2 else VERSIONED if scheme == 3 else ()
+    if name in versioned:
+        lines = git(root, "cat-file", "blob", blob).splitlines(keepends=True)
+        return hashlib.sha256("".join(line for line in lines if not VERSION_LINE.match(line)).encode()).hexdigest()
+    return blob
+
+
+def legacy_digest(root: Path, rev: str, scheme: int) -> str:
+    """The input digest a tool at a legacy scheme computed for the tracked files at rev."""
+    files = {}
+    for line in git(root, "ls-tree", "-r", "-z", rev).split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            files[path] = legacy_content_id(root, path, meta.split()[2], scheme)
+    lines = "".join(f"{p}\t{files[p]}\n" for p in sorted(files) if not legacy_not_visible(p))
     return hashlib.sha256(lines.encode()).hexdigest()
 
 
@@ -519,6 +572,50 @@ def record(root: Path, pending: Path, verdicts_path: Path) -> int:
     return check(root, None)
 
 
+def migrate(root: Path) -> int:
+    """Move a legacy proof to the current digest scheme after verifying its old digest at its source commit."""
+    path = root / PROOF
+    if not path.is_file():
+        raise ProofError(f"{PROOF} is missing: nothing to migrate")
+    original = path.read_text(encoding="utf-8")
+    try:
+        proof = json.loads(original)
+    except json.JSONDecodeError as exc:
+        raise ProofError(f"{PROOF} is not JSON: {exc}") from exc
+    if not isinstance(proof, dict):
+        raise ProofError(f"{PROOF} is not a proof object")
+    scheme = proof.get("digest_scheme")
+    if scheme == DIGEST_SCHEME:
+        print(f"migrate: {PROOF} already uses digest scheme {DIGEST_SCHEME}")
+        return 0
+    if scheme is not None and (isinstance(scheme, bool) or not isinstance(scheme, int) or scheme not in LEGACY_SCHEMES):
+        raise ProofError(f"cannot migrate {PROOF}: digest scheme {scheme!r} is not a legacy scheme this tool knows")
+    source = proof.get("source_commit")
+    if not isinstance(source, str) or not source or not has_commit(root, source):
+        raise ProofError(f"cannot migrate {PROOF}: source commit {source!r} is unavailable")
+    candidates = LEGACY_SCHEMES if scheme is None else (scheme,)
+    recorded = proof.get("input_digest")
+    if not any(legacy_digest(root, source, s) == recorded for s in candidates):
+        which = "any legacy digest scheme" if scheme is None else f"digest scheme {scheme}"
+        raise ProofError(
+            f"cannot migrate {PROOF}: input_digest does not match {source} under {which}; capture and review again"
+        )
+    new_digest = digest(tree(root, source))
+    if digest(tree(root)) != new_digest:
+        moved = [p for p in changed(root, source) if not not_visible(p)]
+        paths = ", ".join(moved[:10]) + (" ..." if len(moved) > 10 else "")
+        detail = f"player-visible files changed since {source}: {paths}" if moved else f"files changed since {source}"
+        raise ProofError(f"cannot migrate {PROOF}: {detail}; capture and review again")
+    migrated = {**proof, "input_digest": new_digest, "digest_scheme": DIGEST_SCHEME}
+    path.write_text(json.dumps(migrated, indent=2) + "\n", encoding="utf-8")
+    code = check(root, None)
+    if code:
+        path.write_text(original, encoding="utf-8")
+        return code
+    print(f"migrate: moved {PROOF} to digest scheme {DIGEST_SCHEME}; commit it")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="the mod repository (default: cwd)")
@@ -531,6 +628,7 @@ def main(argv: list[str] | None = None) -> int:
     rec = sub.add_parser("record", help="write the proof from the capture record and the review verdicts")
     rec.add_argument("--verdicts", type=Path, required=True)
     rec.add_argument("--pending", type=Path, help="a capture record from elsewhere, such as a CI capture artifact")
+    sub.add_parser("migrate", help="move a legacy proof to the current digest scheme without recapturing")
     args = parser.parse_args(argv)
     root = args.repo.resolve()
     try:
@@ -538,6 +636,8 @@ def main(argv: list[str] | None = None) -> int:
             return check(root, args.base)
         if args.command == "capture":
             return capture(root, args.script, args.out or pending_path(root))
+        if args.command == "migrate":
+            return migrate(root)
         return record(root, args.pending or pending_path(root), args.verdicts)
     except (ProofError, subprocess.CalledProcessError, OSError, KeyError, json.JSONDecodeError) as exc:
         print(f"::error::visual-proof: {exc}", file=sys.stderr)

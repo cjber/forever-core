@@ -1,5 +1,6 @@
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -31,6 +32,31 @@ def csproj(version: str = "1.0.0", extra: str = "") -> str:
         f"{extra}"
         "</Project>\n"
     )
+
+
+def raw_legacy_digest(repo: "Repo", rev: str) -> str:
+    """The pre-scheme digest: raw blob ids of visible files under the original path rules."""
+    files = {}
+    for line in repo.git("ls-tree", "-r", "-z", rev).split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            files[path] = meta.split()[2]
+
+    def hidden(path: str) -> bool:
+        if path in mvp.STORE_COPY:
+            return False
+        if path.split("/", 1)[0].startswith("."):
+            return True
+        if "/" not in path and (
+            path.endswith(".md") or path.startswith("LICENSE") or path in ("gradlew", "gradlew.bat")
+        ):
+            return True
+        return path.startswith(
+            ("tests/", "scripts/", "licenses/", "gradle/", "src/test/", "src/gametest/", "docs/", "media/")
+        )
+
+    lines = "".join(f"{p}\t{files[p]}\n" for p in sorted(files) if not hidden(p))
+    return hashlib.sha256(lines.encode()).hexdigest()
 
 
 CAPTURE = "#!/bin/sh\nprintf x >> docs/screenshots/a.png\n"
@@ -467,6 +493,158 @@ class CheckTest(unittest.TestCase):
         repo = Repo()
         verdicts = {**VERDICTS, "reviewer": "someone"}
         self.assertEqual(repo.prove(verdicts), 1)
+
+
+class MigrateTest(unittest.TestCase):
+    def legacy_repo(self, scheme: int = 0, extra: dict[str, str] | None = None, recorded: bool = False):
+        repo = Repo()
+        repo.write("gradle.properties", "minecraft_version=1.20.1\nmod_version=1.0.0\n")
+        for path, text in (extra or {}).items():
+            repo.write(path, text)
+        source = repo.commit("project")
+        self.assertEqual(repo.prove(), 0)
+        path = repo.root / mvp.PROOF
+        proof = json.loads(path.read_text())
+        self.assertEqual(proof["source_commit"], source)
+        proof["input_digest"] = (
+            raw_legacy_digest(repo, source) if scheme == 0 else mvp.legacy_digest(repo.root, source, scheme)
+        )
+        if recorded:
+            proof["digest_scheme"] = scheme
+        else:
+            proof.pop("digest_scheme", None)
+        path.write_text(json.dumps(proof, indent=2) + "\n")
+        repo.commit("legacy proof")
+        return repo, proof
+
+    def migrate(self, repo: Repo) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = mvp.main(["--repo", str(repo.root), "migrate"])
+        return code, out.getvalue(), err.getvalue()
+
+    def assert_migrated(self, repo: Repo, old: dict) -> dict:
+        code, out, err = self.migrate(repo)
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn(f"digest scheme {mvp.DIGEST_SCHEME}", out)
+        new = json.loads((repo.root / mvp.PROOF).read_text())
+        self.assertEqual(new["digest_scheme"], mvp.DIGEST_SCHEME)
+        self.assertEqual(new["input_digest"], mvp.digest(mvp.tree(repo.root)))
+        for key in ("schema", "standard", "source_commit", "capture", "review", "images"):
+            self.assertEqual(new[key], old[key], key)
+        self.assertEqual(mvp.verify(repo.root), [])
+        self.assertEqual(repo.check(), 0)
+        return new
+
+    def test_a_pre_scheme_proof_with_unchanged_files_migrates(self):
+        repo, old = self.legacy_repo(0)
+        new = self.assert_migrated(repo, old)
+        self.assertNotEqual(new["input_digest"], old["input_digest"])
+
+    def test_a_pre_scheme_proof_migrates_after_a_release_version_bump(self):
+        repo, old = self.legacy_repo(0)
+        repo.write("gradle.properties", "minecraft_version=1.20.1\nmod_version=1.1.0\n")
+        repo.commit("release version")
+        self.assertEqual(repo.check(), 1)
+        self.assert_migrated(repo, old)
+
+    def test_a_pre_scheme_proof_for_a_csproj_verifies_with_the_scheme_3_rules(self):
+        repo, old = self.legacy_repo(3, {"Mod/Mod.csproj": csproj()})
+        new = self.assert_migrated(repo, old)
+        self.assertNotEqual(new["input_digest"], old["input_digest"])
+
+    def test_a_proof_with_a_recorded_legacy_scheme_migrates(self):
+        repo, old = self.legacy_repo(3, {"Mod/Mod.csproj": csproj()}, recorded=True)
+        self.assert_migrated(repo, old)
+
+    def test_a_changed_asset_after_the_source_commit_refuses_migration(self):
+        repo, _ = self.legacy_repo(0)
+        repo.write("src/main/Mod.java", "class Mod { int changed; }\n")
+        repo.commit("changed asset")
+        before = (repo.root / mvp.PROOF).read_text()
+        code, _, err = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("player-visible files changed since", err)
+        self.assertIn("src/main/Mod.java", err)
+        self.assertEqual((repo.root / mvp.PROOF).read_text(), before)
+        self.assertEqual(repo.check(), 1)
+
+    def test_a_changed_gallery_image_refuses_migration(self):
+        repo, _ = self.legacy_repo(0)
+        repo.write("docs/screenshots/a.png", png(1600, 900) + b"changed")
+        repo.commit("changed image")
+        before = (repo.root / mvp.PROOF).read_text()
+        code, out, _ = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("sha256 differs", out)
+        self.assertEqual((repo.root / mvp.PROOF).read_text(), before)
+
+    def test_a_legacy_digest_that_does_not_verify_is_refused(self):
+        repo, _ = self.legacy_repo(0)
+        path = repo.root / mvp.PROOF
+        proof = json.loads(path.read_text())
+        proof["input_digest"] = "0" * 64
+        path.write_text(json.dumps(proof, indent=2) + "\n")
+        before = path.read_text()
+        code, _, err = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("input_digest does not match", err)
+        self.assertIn("capture and review again", err)
+        self.assertEqual(path.read_text(), before)
+
+    def test_a_recorded_legacy_scheme_verifies_only_its_own_rules(self):
+        repo, old = self.legacy_repo(0)
+        path = repo.root / mvp.PROOF
+        proof = json.loads(path.read_text())
+        proof["digest_scheme"] = 3
+        path.write_text(json.dumps(proof, indent=2) + "\n")
+        before = path.read_text()
+        code, _, err = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("digest scheme 3", err)
+        self.assertIn("input_digest does not match", err)
+        self.assertEqual(path.read_text(), before)
+
+    def test_an_unavailable_source_commit_is_refused(self):
+        repo, _ = self.legacy_repo(0)
+        path = repo.root / mvp.PROOF
+        proof = json.loads(path.read_text())
+        proof["source_commit"] = "f" * 40
+        path.write_text(json.dumps(proof, indent=2) + "\n")
+        before = path.read_text()
+        code, _, err = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("source commit", err)
+        self.assertIn("unavailable", err)
+        self.assertEqual(path.read_text(), before)
+
+    def test_an_unknown_digest_scheme_is_refused(self):
+        repo, _ = self.legacy_repo(0)
+        path = repo.root / mvp.PROOF
+        proof = json.loads(path.read_text())
+        proof["digest_scheme"] = 9
+        path.write_text(json.dumps(proof, indent=2) + "\n")
+        before = path.read_text()
+        code, _, err = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("not a legacy scheme", err)
+        self.assertEqual(path.read_text(), before)
+
+    def test_a_missing_proof_is_refused(self):
+        repo = Repo()
+        code, _, err = self.migrate(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("missing", err)
+
+    def test_a_current_scheme_proof_is_left_alone(self):
+        repo = Repo()
+        self.assertEqual(repo.prove(), 0)
+        path = repo.root / mvp.PROOF
+        before = path.read_text()
+        code, out, _ = self.migrate(repo)
+        self.assertEqual(code, 0)
+        self.assertIn(f"already uses digest scheme {mvp.DIGEST_SCHEME}", out)
+        self.assertEqual(path.read_text(), before)
 
 
 class CaptureTest(unittest.TestCase):
