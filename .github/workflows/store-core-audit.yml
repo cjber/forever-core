@@ -27,4 +27,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
+          # Core API reads only: the CurseForge website is never read by script.
+          CURSEFORGE_CORE_API_KEY: ${{ secrets.CURSEFORGE_CORE_API_KEY }}
         run: python3 tools/audit_store_core.py --cache "$RUNNER_TEMP/store-core" --update-issue

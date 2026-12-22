@@ -17,13 +17,14 @@ class StoreAuditTest(unittest.TestCase):
         self.cache = Path(temp.name)
         self.now = datetime(2026, 11, 20, tzinfo=timezone.utc)
         self.github = {"name": "FieldGuideForever-v0.8.15-forever.zip"}
-        self.curseforge = self.github.copy()
+        self.curseforge = self.github | {"published_at": (self.now - timedelta(hours=48)).isoformat()}
         self.assets = [self.github]
         self.consumer_published = self.now - timedelta(hours=48)
 
+    def core_releases(self):
+        return [("v1.15.3", self.now), ("v1.15.2", self.now - timedelta(days=9))]
+
     def release(self, repo):
-        if repo == "forever-core":
-            return {"tag_name": "v1.15.3", "published_at": self.now.isoformat()}
         return {"tag_name": "v0.8.15", "assets": self.assets, "published_at": self.consumer_published.isoformat()}
 
     def run_audit(self, hours=0, lookup_project=lambda repo: 1, cf_asset=None):
@@ -32,6 +33,7 @@ class StoreAuditTest(unittest.TestCase):
             now=self.now + timedelta(hours=hours),
             repos=lambda: ["field-guide-forever"],
             release=self.release,
+            releases=self.core_releases,
             fetch_asset=self.fetch,
             cf_asset=cf_asset or (lambda project: self.curseforge),
             lookup_project=lookup_project,
@@ -78,21 +80,27 @@ class StoreAuditTest(unittest.TestCase):
         self.assertEqual(len(reports), 2)
         self.assertTrue(all("v0.8.15" in row and "bridge v1.14.5" in row for row in reports))
         self.assertEqual(sum("below the minimum v1.15.0" in row for row in failures), 2)
-        self.assertEqual(sum("older than latest v1.15.3" in row for row in failures), 2)
+        self.assertEqual(sum("older than v1.15.3" in row for row in failures), 2)
 
     def test_bridge_above_floor_still_fails_during_grace(self):
         self.github["bridge"] = self.curseforge["bridge"] = "v1.15.2"
         _, failures = self.run_audit()
         self.assertEqual(len(failures), 2)
-        self.assertTrue(all("older than latest" in row for row in failures))
+        self.assertTrue(all("older than v1.15.3" in row for row in failures))
 
-    def test_embed_grace_expires_at_24_hours_and_never_excuses_floor(self):
+    def test_an_embedded_core_is_judged_by_when_the_file_was_published(self):
         self.github["embed"] = self.curseforge["embed"] = "1.15.2"
-        self.assertEqual(self.run_audit(hours=23)[1], [])
-        self.assertEqual(len(self.run_audit(hours=24)[1]), 2)
+        # Published before v1.15.3 had been out for a day: the addon's next release carries it.
+        for published in (self.now - timedelta(hours=48), self.now + timedelta(hours=23)):
+            with self.subTest(published=published):
+                self.consumer_published = published
+                self.curseforge["published_at"] = published.isoformat()
+                self.assertEqual(self.run_audit(hours=200)[1], [])
+        self.consumer_published = self.now + timedelta(hours=24)
+        self.curseforge["published_at"] = self.consumer_published.isoformat()
+        self.assertEqual(sum("older than v1.15.3" in row for row in self.run_audit(hours=200)[1]), 2)
         self.curseforge["embed"] = "1.14.5"
-        self.assertIn("CurseForge", self.run_audit()[1][0])
-        self.assertIn("below the minimum", self.run_audit()[1][0])
+        self.assertTrue(any("below the minimum" in row for row in self.run_audit(hours=200)[1]))
 
     def test_reports_fresh_github_and_stale_curseforge_independently(self):
         self.github["embed"] = self.curseforge["embed"] = "1.15.3"
@@ -168,9 +176,7 @@ class StoreAuditTest(unittest.TestCase):
         self.assertIn("CurseForge project 1: read unavailable", failures[1])
 
     def test_a_consumer_with_no_release_is_reported_not_failed(self):
-        self.release = lambda repo: (
-            None if repo != "forever-core" else {"tag_name": "v1.15.3", "published_at": self.now.isoformat()}
-        )
+        self.release = lambda repo: None
         reports, failures = self.run_audit()
         self.assertEqual(failures, [])
         self.assertEqual(reports, ["field-guide-forever: no published release"])
@@ -196,51 +202,32 @@ class StoreAuditTest(unittest.TestCase):
         workflow = Path(audit.__file__).resolve().parents[1] / ".github/workflows/store-core-audit.yml"
         self.assertIn("GH_TOKEN: ${{ github.token }}", workflow.read_text())
 
-    def test_curseforge_selects_approved_stable_forever_and_uses_public_cdn(self):
-        def fetch(url):
-            self.assertIn("releaseType=1", url)
+    def test_curseforge_reads_every_page_and_takes_the_newest_approved_stable_forever_file(self):
+        def item(name, day, release_type=1, status=4, game=88568):
             return {
-                "data": [
-                    {"releaseType": 2},
-                    {"releaseType": 1, "status": 4, "gameVersionTypeIds": [1]},
-                    {
-                        "releaseType": 1,
-                        "status": 4,
-                        "gameVersionTypeIds": [88568],
-                        "id": 9705567,
-                        "fileName": "File Name.zip",
-                    },
-                ]
+                "fileName": name,
+                "fileDate": f"2026-11-{day:02}T00:00:00Z",
+                "releaseType": release_type,
+                "fileStatus": status,
+                "sortableGameVersions": [{"gameVersionTypeId": game}],
+                "downloadUrl": f"https://edge.forgecdn.net/{name}",
             }
 
-        result = audit.curseforge_asset(123, fetch=fetch)
-        self.assertEqual(result["browser_download_url"], "https://edge.forgecdn.net/files/9705/567/File%20Name.zip")
+        pages = [
+            [item("old.zip", 1), item("beta.zip", 9, release_type=2), item("pending.zip", 8, status=1)],
+            [item("retail.zip", 7, game=517), item("new.zip", 3)],
+        ]
 
-    def test_curseforge_paginates_and_supports_an_authenticated_download_url(self):
-        calls = []
-
-        def fetch(url, *, headers=None):
-            calls.append((url, headers))
-            if "pageIndex=0" in url:
-                return {"data": [{"releaseType": 2}], "pagination": {"totalCount": 2}}
-            if "pageIndex=1" in url:
-                return {
-                    "data": [
-                        {
-                            "releaseType": 1,
-                            "status": 4,
-                            "gameVersionTypeIds": [88568],
-                            "id": 12,
-                            "fileName": "Addon.zip",
-                        }
-                    ]
-                }
-            return {"data": "https://example.test/Addon.zip"}
+        def fetch(url, key):
+            self.assertTrue(url.startswith("https://api.curseforge.com/v1/mods/123/files?"))
+            self.assertEqual(key, "test-key")
+            return {"data": pages[0 if "index=0&" in url else 1], "pagination": {"totalCount": 5}}
 
         result = audit.curseforge_asset(123, fetch=fetch, key="test-key")
-        self.assertEqual(result["browser_download_url"], "https://example.test/Addon.zip")
-        self.assertEqual(calls[-1][1], {"x-api-key": "test-key"})
-        self.assertTrue(all(headers is None for _url, headers in calls[:-1]))
+        self.assertEqual(result["name"], "new.zip")
+        self.assertEqual(result["browser_download_url"], "https://edge.forgecdn.net/new.zip")
+        with self.assertRaisesRegex(audit.ReleasedError, "CURSEFORGE_CORE_API_KEY"):
+            audit.curseforge_asset(123, fetch=fetch, key=None)
 
     def test_matching_issue_is_updated_instead_of_duplicated(self):
         calls = []

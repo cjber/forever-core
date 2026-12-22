@@ -73,11 +73,12 @@ Register the public key as a signing key on the cjber GitHub account and store t
 Actions secret. A missing signing key fails a run that needs to publish a commit.
 
 `.github/workflows/store-core-audit.yml` checks the latest published consumer downloads hourly and on demand.
-A bridge copy behind core or any copy below v1.15.0 fails immediately. An older embedded copy at or above that floor
-gets 24 hours from core's publication for the sync PR, CI, release dispatch and store moderation. A brand-new
+A bridge copy behind core or any copy below v1.15.0 fails immediately. An embedded copy at or above that floor fails
+only when it is older than a core release that was already 24 hours old when the file was published, because a core
+release alone never re-releases an addon: it ships with that addon's next player-facing release. A brand-new
 CurseForge project with no approved file yet is reported as awaiting its first approval for 24 hours from its
-GitHub release, and fails once that window closes. Read failures also fail the run. CI uses CurseForge's public file
-listing and CDN, opens or updates one issue, and leaves it open for review.
+GitHub release, and fails once that window closes. Read failures also fail the run. CI reads the CurseForge files
+through the Core API (`CURSEFORGE_CORE_API_KEY`), opens or updates one issue, and leaves it open for review.
 
 Dependabot itself (`/.github/dependabot.yml`) updates the actions and the `uv` group daily with a one-day cooldown.
 `.github/workflows/suite.yml` runs `tools/suite_load.py` daily and on demand (`gh workflow run suite.yml`): it clones
