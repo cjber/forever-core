@@ -34,11 +34,20 @@ keys:
       - github: DISCORD_ANNOUNCE_WEBHOOK
     expires: unknown
     limit: unknown
-  - id: wago-api-token
-    service: wago
+  - id: curseforge-core-api-key
+    service: curseforge
     group: forever-core
     owner: unknown
     locations:
-      - github: WAGO_API_TOKEN
+      - github: CURSEFORGE_CORE_API_KEY
     expires: unknown
     limit: unknown
+  - id: modrinth-token
+    service: modrinth
+    group: forever-core
+    owner: unknown
+    locations:
+      - github: MODRINTH_TOKEN
+    expires: unknown
+    limit: unknown
+    provisioned: false
