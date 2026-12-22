@@ -916,6 +916,8 @@ class GazetteCheckTest(unittest.TestCase):
         self.write(opted=True, release=release, ci=ci)
         self.assertEqual(self.check(), [])
         self.assertEqual(check_consumers.gazette_edit(release, True, True), release)
+        stale = f"# was uses: simonjacknine/addongazette@{'b' * 40} # v1.0.0\n"
+        self.assertEqual(check_consumers.gazette_edit(stale + release, True, True), stale + release)
 
 
 class SpeedpatrolCheckTest(unittest.TestCase):

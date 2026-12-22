@@ -6,6 +6,7 @@ import urllib.request
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import audit_store_core as audit
 
@@ -203,31 +204,43 @@ class StoreAuditTest(unittest.TestCase):
         self.assertIn("GH_TOKEN: ${{ github.token }}", workflow.read_text())
 
     def test_curseforge_reads_every_page_and_takes_the_newest_approved_stable_forever_file(self):
-        def item(name, day, release_type=1, status=4, game=88568):
+        def item(name, day, release_type=1, status=4, game=88568, available=True):
             return {
                 "fileName": name,
                 "fileDate": f"2026-11-{day:02}T00:00:00Z",
                 "releaseType": release_type,
                 "fileStatus": status,
+                "isAvailable": available,
                 "sortableGameVersions": [{"gameVersionTypeId": game}],
                 "downloadUrl": f"https://edge.forgecdn.net/{name}",
             }
 
         pages = [
             [item("old.zip", 1), item("beta.zip", 9, release_type=2), item("pending.zip", 8, status=1)],
-            [item("retail.zip", 7, game=517), item("new.zip", 3)],
+            [item("retail.zip", 7, game=517), item("new.zip", 3), item("withdrawn.zip", 6, available=False)],
         ]
 
         def fetch(url, key):
             self.assertTrue(url.startswith("https://api.curseforge.com/v1/mods/123/files?"))
             self.assertEqual(key, "test-key")
-            return {"data": pages[0 if "index=0&" in url else 1], "pagination": {"totalCount": 5}}
+            return {"data": pages[0 if "index=0&" in url else 1], "pagination": {"totalCount": 6}}
 
         result = audit.curseforge_asset(123, fetch=fetch, key="test-key")
         self.assertEqual(result["name"], "new.zip")
         self.assertEqual(result["browser_download_url"], "https://edge.forgecdn.net/new.zip")
-        with self.assertRaisesRegex(audit.ReleasedError, "CURSEFORGE_CORE_API_KEY"):
-            audit.curseforge_asset(123, fetch=fetch, key=None)
+        with patch.dict("os.environ", {"CURSEFORGE_CORE_API_KEY": "test-key"}):
+            self.assertEqual(audit.curseforge_asset(123, fetch=fetch)["name"], "new.zip")
+        with patch.dict("os.environ", clear=True):
+            with self.assertRaisesRegex(audit.ReleasedError, "CURSEFORGE_CORE_API_KEY"):
+                audit.curseforge_asset(123, fetch=fetch)
+
+    def test_core_releases_reads_every_page_and_skips_unpublishable_ones(self):
+        def item(tag, draft=False):
+            return {"tag_name": tag, "published_at": "2026-11-01T00:00:00Z", "draft": draft, "prerelease": False}
+
+        pages = [[item("v1.16.0", draft=True)] * 99 + [item("v1.15.3")], [item("v1.15.2"), item("v0.5.4")]]
+        with patch.object(audit, "remote_json", lambda url: pages[int(url.rsplit("=", 1)[1]) - 1]):
+            self.assertEqual([tag for tag, _published in audit.core_releases()], ["v1.15.3", "v1.15.2"])
 
     def test_matching_issue_is_updated_instead_of_duplicated(self):
         calls = []

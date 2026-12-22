@@ -58,8 +58,9 @@ def moment(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-def curseforge_asset(project, *, key, fetch=curseforge_get):
+def curseforge_asset(project, *, key=None, fetch=curseforge_get):
     """Resolve the newest stable Forever file players can download from this project, through the Core API."""
+    key = key or os.environ.get("CURSEFORGE_CORE_API_KEY")
     if not key:
         raise ReleasedError("CURSEFORGE_CORE_API_KEY is not set; cannot read the CurseForge files")
     files = []
@@ -75,6 +76,7 @@ def curseforge_asset(project, *, key, fetch=curseforge_get):
         for item in files
         if item["releaseType"] == CF_RELEASE
         and item["fileStatus"] == CF_APPROVED
+        and item["isAvailable"]
         and any(version["gameVersionTypeId"] == CF_FOREVER for version in item["sortableGameVersions"])
     ]
     if not stable:
@@ -89,7 +91,15 @@ def curseforge_asset(project, *, key, fetch=curseforge_get):
 
 def core_releases():
     """Every published stable ForeverCore release as `(tag, published_at)`."""
-    listing = remote_json(f"https://api.github.com/repos/{OWNER}/{CORE_REPO}/releases?per_page=100")
+    url = f"https://api.github.com/repos/{OWNER}/{CORE_REPO}/releases?per_page=100&page="
+    listing = []
+    page = 1
+    while True:
+        batch = remote_json(f"{url}{page}")
+        listing.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
     return [
         (item["tag_name"], moment(item["published_at"]))
         for item in listing
@@ -311,7 +321,6 @@ def main(argv=None):
         reports, failures = audit(
             Path(directory),
             now=datetime.now(timezone.utc),
-            cf_asset=lambda project: curseforge_asset(project, key=os.environ.get("CURSEFORGE_CORE_API_KEY")),
         )
     for report in reports:
         print(report)

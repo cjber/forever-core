@@ -693,7 +693,8 @@ def check_embed(repo, revision, local):
 # Addon Gazette (cjber/forever-core#1278): an addon opts in with `## X-AddonGazette: 1` in its root TOC, and the sync
 # puts these steps around each workflow's package build. The action is pinned by its full commit SHA. GAZETTE_ACTION is
 # only the pin a workflow starts with: after that the consumer's Dependabot moves it, and the sync keeps what it finds.
-GAZETTE_PINNED = re.compile(r"simonjacknine/addongazette@[0-9a-f]{40} # v[\w.-]+")
+# Only a step's `uses:` line is a live pin; a comment may name an old one.
+GAZETTE_PINNED = re.compile(r"^[ \t-]*uses:[ \t]*(simonjacknine/addongazette@[0-9a-f]{40} # v[\w.-]+)", re.MULTILINE)
 GAZETTE_ACTION = "simonjacknine/addongazette@2863392d383ed35a11b04737b9b8bbe2c6c6c49d # v1.4.2"
 GAZETTE_COMMAND = "tools.forever_tools.gazette"
 GAZETTE_PREPARE = "Prepare the Addon Gazette notes"
@@ -769,7 +770,7 @@ def gazette_edit(text, release, opted):
     names = (GAZETTE_PREPARE, GAZETTE_GENERATE, GAZETTE_VERIFY)
     had = GAZETTE_VERIFY in text
     pinned = GAZETTE_PINNED.search(text)
-    pin = pinned[0] if pinned else GAZETTE_ACTION
+    pin = pinned[1] if pinned else GAZETTE_ACTION
     while span := next(filter(None, (workflow_step(text, name) for name in names)), None):
         text = text[: span[0]] + text[span[1] :]
     lines = text.splitlines(keepends=True)
