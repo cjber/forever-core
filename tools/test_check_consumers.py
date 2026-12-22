@@ -909,20 +909,15 @@ class GazetteCheckTest(unittest.TestCase):
         failures = self.check()
         self.assertIn("release.yml: opts in to Addon Gazette but runs no BigWigs package build", failures[0])
 
-    def test_an_outdated_action_pin_fails_and_syncs_to_v1_4_2(self):
-        old_pin = "simonjacknine/addongazette@99f4c6d2fff8d401f26451861b38f3d7a125c053 # v1.4.1"
-        current_pin = "simonjacknine/addongazette@2863392d383ed35a11b04737b9b8bbe2c6c6c49d # v1.4.2"
-        self.assertEqual(check_consumers.GAZETTE_ACTION, current_pin)
-        release = check_consumers.gazette_edit(self.release, True, True).replace(current_pin, old_pin)
-        ci = check_consumers.gazette_edit(self.ci, False, True).replace(current_pin, old_pin)
+    def test_a_pin_the_consumer_moved_is_kept(self):
+        newer = f"simonjacknine/addongazette@{'a' * 40} # v9.0.0"
+        release = check_consumers.gazette_edit(self.release, True, True).replace(check_consumers.GAZETTE_ACTION, newer)
+        ci = check_consumers.gazette_edit(self.ci, False, True).replace(check_consumers.GAZETTE_ACTION, newer)
         self.write(opted=True, release=release, ci=ci)
-        self.assertEqual(len(self.check()), 2)
-        self.write(
-            opted=True,
-            release=check_consumers.gazette_edit(release, True, True),
-            ci=check_consumers.gazette_edit(ci, False, True),
-        )
         self.assertEqual(self.check(), [])
+        self.assertEqual(check_consumers.gazette_edit(release, True, True), release)
+        stale = f"# was uses: simonjacknine/addongazette@{'b' * 40} # v1.0.0\n"
+        self.assertEqual(check_consumers.gazette_edit(stale + release, True, True), stale + release)
 
 
 class SpeedpatrolCheckTest(unittest.TestCase):

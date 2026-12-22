@@ -691,7 +691,10 @@ def check_embed(repo, revision, local):
 
 
 # Addon Gazette (cjber/forever-core#1278): an addon opts in with `## X-AddonGazette: 1` in its root TOC, and the sync
-# puts these steps around each workflow's package build. The action is pinned by its full commit SHA.
+# puts these steps around each workflow's package build. The action is pinned by its full commit SHA. GAZETTE_ACTION is
+# only the pin a workflow starts with: after that the consumer's Dependabot moves it, and the sync keeps what it finds.
+# Only a step's `uses:` line is a live pin; a comment may name an old one.
+GAZETTE_PINNED = re.compile(r"^[ \t-]*uses:[ \t]*(simonjacknine/addongazette@[0-9a-f]{40} # v[\w.-]+)", re.MULTILINE)
 GAZETTE_ACTION = "simonjacknine/addongazette@2863392d383ed35a11b04737b9b8bbe2c6c6c49d # v1.4.2"
 GAZETTE_COMMAND = "tools.forever_tools.gazette"
 GAZETTE_PREPARE = "Prepare the Addon Gazette notes"
@@ -699,7 +702,7 @@ GAZETTE_GENERATE = "Generate the Addon Gazette provider"
 GAZETTE_VERIFY = "Check the Addon Gazette provider in the ZIP"
 
 
-def gazette_steps(indent):
+def gazette_steps(indent, pin=GAZETTE_ACTION):
     """The steps that go before a package build and the one that goes after it, as `(before, after)`.
 
     A release build reads its version from the tag on HEAD and the untagged CI build from the notes, in
@@ -710,7 +713,7 @@ def gazette_steps(indent):
         return (
             f"{indent}- name: {name}\n"
             f"{indent}  if: steps.gazette.outputs.run == 'true'\n"
-            f"{indent}  uses: {GAZETTE_ACTION}\n"
+            f"{indent}  uses: {pin}\n"
             f"{indent}  with:\n"
             f"{indent}    mode: {mode}\n"
             f"{indent}    packager: bigwigs\n"
@@ -766,6 +769,8 @@ def gazette_edit(text, release, opted):
     """
     names = (GAZETTE_PREPARE, GAZETTE_GENERATE, GAZETTE_VERIFY)
     had = GAZETTE_VERIFY in text
+    pinned = GAZETTE_PINNED.search(text)
+    pin = pinned[1] if pinned else GAZETTE_ACTION
     while span := next(filter(None, (workflow_step(text, name) for name in names)), None):
         text = text[: span[0]] + text[span[1] :]
     lines = text.splitlines(keepends=True)
@@ -788,7 +793,7 @@ def gazette_edit(text, release, opted):
         if not opted:
             continue
         indent = lines[start][: len(lines[start]) - len(lines[start].lstrip(" \t"))]
-        before, after = gazette_steps(indent)
+        before, after = gazette_steps(indent, pin)
         if end > 0 and not lines[end - 1].endswith("\n"):
             lines[end - 1] += "\n"
         lines.insert(end, after)

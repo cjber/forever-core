@@ -9,12 +9,12 @@ import urllib.request
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
 
-from check_consumers import read_pkgmeta, root_toc
+from check_consumers import read_pkgmeta, remote_json, root_toc
 
 # check_consumers loads the producer tooling onto sys.path.
 from forever_tools import core_archive, core_pin  # noqa: E402
+from release_consumers import CF_FILES, curseforge_get
 from released_consumers import (
     OWNER,
     ReleasedError,
@@ -29,7 +29,7 @@ from released_consumers import (
 
 CORE_REPO = "forever-core"
 MIN_CORE = "v1.15.0"
-# Sync PRs must merge, pass main CI and smoke, and reach the 20-minute release dispatcher and CurseForge moderation.
+# A core released this shortly before a file was published may not have reached that addon's pin yet.
 GRACE = timedelta(hours=24)
 CF_APPROVED = 4
 CF_RELEASE = 1
@@ -54,43 +54,71 @@ class NoApprovedRelease(ReleasedError):
     """The project has published no approved Forever file yet, such as a new project in moderation."""
 
 
-def cf_json(url, *, headers=None):
-    request = urllib.request.Request(url, headers=headers or {})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
+def moment(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-def curseforge_asset(project, *, fetch=cf_json, key=None):
-    """Resolve the newest stable Forever file players can download from this project."""
-    base = f"https://www.curseforge.com/api/v1/mods/{project}/files"
-    page = seen = 0
+def curseforge_asset(project, *, key=None, fetch=curseforge_get):
+    """Resolve the newest stable Forever file players can download from this project, through the Core API."""
+    key = key or os.environ.get("CURSEFORGE_CORE_API_KEY")
+    if not key:
+        raise ReleasedError("CURSEFORGE_CORE_API_KEY is not set; cannot read the CurseForge files")
+    files = []
+    index = 0
     while True:
-        listing = fetch(f"{base}?pageIndex={page}&pageSize=50&releaseType=1")
-        seen += len(listing["data"])
-        for item in listing["data"]:
-            if (
-                item["releaseType"] != CF_RELEASE
-                or item["status"] != CF_APPROVED
-                or CF_FOREVER not in item["gameVersionTypeIds"]
-            ):
-                continue
-            file_id, name = int(item["id"]), item["fileName"]
-            if key:
-                url = fetch(
-                    f"https://api.curseforge.com/v1/mods/{project}/files/{file_id}/download-url",
-                    headers={"x-api-key": key},
-                )["data"]
-            else:
-                # The public listing includes no download URL. ForgeCDN splits the file ID into two path segments.
-                url = f"https://edge.forgecdn.net/files/{file_id // 1000}/{file_id % 1000}/{quote(name, safe='')}"
-            return {"name": name, "browser_download_url": url}
-        # pageIndex counts pages, not files.
+        page = fetch(CF_FILES.format(project=project, index=index), key)
+        files.extend(page["data"])
+        index = len(files)
+        if not page["data"] or index >= page["pagination"]["totalCount"]:
+            break
+    stable = [
+        item
+        for item in files
+        if item["releaseType"] == CF_RELEASE
+        and item["fileStatus"] == CF_APPROVED
+        and item["isAvailable"]
+        and any(version["gameVersionTypeId"] == CF_FOREVER for version in item["sortableGameVersions"])
+    ]
+    if not stable:
+        raise NoApprovedRelease(f"CurseForge project {project} has no approved Forever release")
+    newest = max(stable, key=lambda item: moment(item["fileDate"]))
+    return {
+        "name": newest["fileName"],
+        "browser_download_url": newest["downloadUrl"],
+        "published_at": newest["fileDate"],
+    }
+
+
+def core_releases():
+    """Every published stable ForeverCore release as `(tag, published_at)`."""
+    url = f"https://api.github.com/repos/{OWNER}/{CORE_REPO}/releases?per_page=100&page="
+    listing = []
+    page = 1
+    while True:
+        batch = remote_json(f"{url}{page}")
+        listing.extend(batch)
+        if len(batch) < 100:
+            break
         page += 1
-        if not listing["data"] or seen >= listing["pagination"]["totalCount"]:
-            raise NoApprovedRelease(f"CurseForge project {project} has no approved Forever release")
+    return [
+        (item["tag_name"], moment(item["published_at"]))
+        for item in listing
+        # The 0.x releases predate the version format and MIN_CORE.
+        if not item["draft"] and not item["prerelease"] and not item["tag_name"].startswith("v0.")
+    ]
 
 
-def inspect_package(folder, latest, *, core_grace, awaiting_approval=False):
+def required_core(releases, built):
+    """The core a file published at `built` had to carry: the newest one already out for GRACE, or None.
+
+    A core release alone never re-releases an addon (it ships with the addon's next player-facing release), so a file
+    is only stale when it was built without a core that already existed.
+    """
+    out = [tag for tag, published in releases if built - published >= GRACE]
+    return max(out, key=core_archive.version, default=None)
+
+
+def inspect_package(folder, latest, *, required, awaiting_approval=False):
     copies, failures = core_archive.inspect(folder)
     addons = addon_folders(folder)
     if not addons:
@@ -109,7 +137,6 @@ def inspect_package(folder, latest, *, core_grace, awaiting_approval=False):
                 failures.append(f"{name}: opted in to embedding but is missing Libs/ForeverCore")
     if not copies:
         failures.append("package carries no ForeverCore")
-    latest_version = core_archive.version(latest)
     for copy in copies:
         version = core_archive.version(copy.tag)
         if copy.layout == "bridge" and embedded:
@@ -118,8 +145,10 @@ def inspect_package(folder, latest, *, core_grace, awaiting_approval=False):
             continue
         if version < core_archive.version(MIN_CORE):
             failures.append(f"{copy.path}: {copy.tag} is below the minimum {MIN_CORE}")
-        if version < latest_version and (copy.layout == "bridge" or not core_grace):
-            failures.append(f"{copy.path}: {copy.tag} is older than latest {latest}")
+        # A top-level install overwrites every other addon's core, so it has to be the latest.
+        wanted = latest if copy.layout == "bridge" else required
+        if wanted and version < core_archive.version(wanted):
+            failures.append(f"{copy.path}: {copy.tag} is older than {wanted}")
     report = ", ".join(f"{copy.layout} {copy.tag} ({copy.path})" for copy in copies) or "no readable ForeverCore copies"
     return report, failures, projects
 
@@ -144,17 +173,15 @@ def audit(
     now,
     repos=discover,
     release=latest_release,
+    releases=core_releases,
     fetch_asset=download,
     cf_asset=curseforge_asset,
     lookup_project=project_lookup,
 ):
     reports, failures = [], []
     try:
-        core = release(CORE_REPO)
-        latest = core["tag_name"]
-        core_archive.version(latest)
-        published = datetime.fromisoformat(core["published_at"].replace("Z", "+00:00"))
-        core_grace = now - published < GRACE
+        history = releases()
+        latest = max((tag for tag, _published in history), key=core_archive.version)
         names = repos()
         if not names:
             raise ReleasedError("no consumer repositories discovered")
@@ -166,6 +193,7 @@ def audit(
         release_tag = "(unavailable)"
         assets = []
         recent_github = False
+        built = now
         github_failures = []
         try:
             github = release(repo)
@@ -180,7 +208,7 @@ def audit(
             if not assets:
                 raise ReleasedError(f"{release_tag} ships no downloadable addon archive")
             if github.get("published_at"):
-                published = datetime.fromisoformat(github["published_at"].replace("Z", "+00:00"))
+                built = published = moment(github["published_at"])
                 recent_github = timedelta(0) <= now - published < GRACE
         except READ_ERRORS as error:
             github_failures.append(f"{repo} GitHub {release_tag}: {error}")
@@ -191,7 +219,9 @@ def audit(
                 archive = fetch_asset(asset, cache / f"{repo}-{index}.github")
                 folder = cache / f"{repo}-{index}-github"
                 extract(archive, folder)
-                report, problems, asset_projects = inspect_package(folder, latest, core_grace=core_grace)
+                report, problems, asset_projects = inspect_package(
+                    folder, latest, required=required_core(history, built)
+                )
                 projects.update(asset_projects)
                 reports.append(f"{label}: {report}")
                 github_failures.extend(f"{label}: {problem}" for problem in problems)
@@ -234,7 +264,10 @@ def audit(
                 mismatch = bool(github_names) and file_name not in github_names
                 awaiting_approval = mismatch and recent_github and not github_failures
                 report, problems, _projects = inspect_package(
-                    folder, latest, core_grace=core_grace, awaiting_approval=awaiting_approval
+                    folder,
+                    latest,
+                    required=required_core(history, moment(cf["published_at"])),
+                    awaiting_approval=awaiting_approval,
                 )
                 reports.append(f"{repo} CurseForge {file_name} (GitHub {release_tag}): {report}")
                 if mismatch and not awaiting_approval:
@@ -288,7 +321,6 @@ def main(argv=None):
         reports, failures = audit(
             Path(directory),
             now=datetime.now(timezone.utc),
-            cf_asset=lambda project: curseforge_asset(project, key=os.environ.get("CF_API_KEY")),
         )
     for report in reports:
         print(report)
