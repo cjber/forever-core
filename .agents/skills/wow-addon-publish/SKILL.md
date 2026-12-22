@@ -94,6 +94,9 @@ by hand; a release published without the new core
 leaves that addon's zip with an old copy. The `CONSUMER_SYNC_TOKEN` secret needs Actions write on the consumers, because
 dispatching their release is a workflow run.
 
+While a store pause or moderation notice stands, `store-hold.json` on ForeverCore's main holds every release:
+`release_check.py` refuses and the dispatcher waits. Set `"held": false` only with the moderator's clearing message.
+
 ## 2. CurseForge project (the coordinator creates it)
 
 A new addon must be a distinct product, not a variant or split of a published one (Store safety). The
