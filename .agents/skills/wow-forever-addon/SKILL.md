@@ -306,7 +306,8 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   - Addon Gazette in-game patch notes are opt-in: `## X-AddonGazette: 1` in the root TOC, then a full
     `tools/sync_consumers.py` run wraps the release and CI package builds in core's Gazette steps
     (`forever_tools.gazette` and the SHA-pinned `simonjacknine/addongazette` action), which `check_consumers.py`
-    holds to the switch. The build generates `GazetteProvider.lua` from the player-facing CHANGELOG.md entries (no
+    holds to the switch. The sync writes its own pin only into a new step; the consumer's Dependabot moves it after
+    that. The build generates `GazetteProvider.lua` from the player-facing CHANGELOG.md entries (no
     `### For addon authors`, the last 20 releases), loads it last in every shipped TOC and runs `verify-zip`;
     CurseForge relations stay as the store page sets them. Players without Gazette see no change. Betas skip it.
 - **WFA-39** A ForeverCore release keeps every consumer release already on the stores working, including one
