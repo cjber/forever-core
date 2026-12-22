@@ -94,6 +94,17 @@ by hand; a release published without the new core
 leaves that addon's zip with an old copy. The `CONSUMER_SYNC_TOKEN` secret needs Actions write on the consumers, because
 dispatching their release is a workflow run.
 
+While a store pause or moderation notice stands, `store-hold.json` on ForeverCore's main holds releases: the
+dispatcher waits, `release_check.py` refuses, and `release.yml` reads the file again before it tags and before it
+uploads. Set `"held": false` only with the moderator's clearing message.
+
+The hold does not reach these, so push no tag and start no release for them while it stands:
+
+- a consumer whose sync PR has not merged the hold step and checker;
+- a tag pushed on a commit older than that merge, which runs that commit's own workflow;
+- a repository whose `release.yml` runs neither, such as spec-renamer;
+- store writes outside `release.yml`: project pages, images and Modrinth.
+
 ## 2. CurseForge project (the coordinator creates it)
 
 A new addon must be a distinct product, not a variant or split of a published one (Store safety). The
@@ -154,6 +165,12 @@ A feature release (major or minor bump) names its hero, one of the repo's own re
 the new feature at its native size, at the top of a fragment with
 `<!-- discord-image: docs/screenshots/<file>.png -->`. `tools/changelog.py release X.Y.Z` puts the comment
 at the top of the release section and fails a feature release without one.
+
+Before creating or pushing any release tag, beta tags included, read the hold and stop unless it prints `false`:
+
+```sh
+gh api -H "Accept: application/vnd.github.raw+json" "repos/cjber/forever-core/contents/store-hold.json?ref=main" | jq .held
+```
 
 Then run `python3 tools/changelog.py release x.y.z`, signed commit (personal email for these
 repos), push, `git tag -s vX.Y.Z -m vX.Y.Z`, push the tag, and watch the run:

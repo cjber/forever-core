@@ -240,6 +240,11 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   Every core release therefore re-releases every consumer, because each zip carries its own copy of the pinned core. It is
   dispatch-only and idempotent. `CONSUMER_SYNC_TOKEN` needs Actions write on the consumers; without the secret the job
   prints a notice and stays green. `tools/test_release_consumers.py` is its spec.
+- `store-hold.json`: the one moderation hold on releases. `release_consumers.py` dispatches nothing and every
+  `release.yml` that runs `release_check.py` refuses (tag, GitHub release and CurseForge upload alike) unless the file
+  on ForeverCore's main says `"held": false`; a file that cannot be read holds. It is read live, so flipping it is one
+  commit on main. `release.yml` reads it again in its own step before the tag step and each upload, whatever commit it
+  releases. A consumer honours the hold once it merges a sync that carries the checker and that step.
 - `tools/discord_digest.py`: the Discord release digest, with pure payload builders over GitHub releases and
   `CHANGELOG.md` data and a thin fetch and post layer. `.github/workflows/discord-digest.yml` runs hourly with
   `--mode schedule`, which takes its windows from the previous successful scheduled run (GitHub drops and delays

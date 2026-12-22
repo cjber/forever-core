@@ -29,6 +29,8 @@ drifts the same way:
 - TOCs and release workflows must not retain the retired Wago store ID or upload credential.
 - The same `release.yml` must carry core's own "Tag a manual release" step unchanged, the one that peels a signed tag
   and tags a workflow-changing commit with the PAT; `tools/sync_consumers.py` copies it in.
+- The same `release.yml` must carry core's "Hold the release while stores are held" step directly before that tag step
+  and before each upload (`release_hold_edit`), so it reads core main's `store-hold.json` whatever commit it releases.
 - A consumer that vendors the client-call lint must run it from its own `tools/typecheck.sh`.
 - Every BigWigs packager step that stages or builds a package in a consumer's `release.yml` and `ci.yml` must have
   `python3 -m tools.forever_tools.toc_version` before it, so `## Version` ships bare, never the tag's `v`.
@@ -94,6 +96,8 @@ CHANGELOG_CHECK_COMMAND = "tools/changelog.py --check"
 TAG_STEP = "Tag a manual release"
 # The release steps a consumer carries byte for byte from core's own release.yml.
 RELEASE_STEPS = (TAG_STEP, "Refuse a commit with another tag")
+# The step that reads core's live store-hold.json. It goes directly before the tag step and each upload.
+HOLD_STEP = "Hold the release while stores are held"
 
 
 def digest(data):
@@ -1040,8 +1044,37 @@ def core_step(name, indent):
     return "".join(indent + line[len(own) :] if line.startswith(own) else line for line in lines)
 
 
+def release_hold_edit(text):
+    """`text` with core's HOLD_STEP directly before its tag step and each packager upload, and nowhere else.
+
+    A checked ZIP's checksum step stays directly above its upload (`archive_release_problems`), as does the pin gate
+    above a lone packager (`check_release_gate`), so the hold goes above either pair.
+    """
+    while span := workflow_step(text, HOLD_STEP):
+        text = text[: span[0]] + text[span[1] :]
+    anchors = []
+    for steps in workflow_steps(text):
+        previous = {}
+        for step in steps:
+            if step.get("name") == TAG_STEP:
+                anchors.append(step["line"])
+            elif step_packages(step) and step.get("args", "").split() != ["-d"]:
+                paired = previous.get("run", "").strip() in (ARCHIVE_CHECKSUM, f"python3 -m {RELEASE_GATE_COMMAND}")
+                anchors.append((previous if paired else step)["line"])
+            previous = step
+    lines = text.splitlines(keepends=True)
+    for anchor in reversed(anchors):
+        indent = lines[anchor][: len(lines[anchor]) - len(lines[anchor].lstrip(" \t"))]
+        # Comments above a step describe it, so the hold goes above them.
+        while anchor > 0 and lines[anchor - 1].lstrip().startswith("#"):
+            anchor -= 1
+        lines.insert(anchor, core_step(HOLD_STEP, indent))
+    return "".join(lines)
+
+
 def check_release_steps(repo, revision, local):
-    """A consumer's release tags and guards its commit with core's own RELEASE_STEPS, byte for byte once reindented."""
+    """A consumer's release tags and guards its commit with core's own RELEASE_STEPS, byte for byte once reindented,
+    and reads the store hold before it tags or uploads."""
     path = consumer_path(repo, RELEASE_WORKFLOW)
     data, error = read_consumer(repo, path, revision, local)
     if error:
@@ -1050,6 +1083,10 @@ def check_release_steps(repo, revision, local):
         return []
     text = data.decode("utf-8", "replace")
     failures = []
+    if release_hold_edit(text) != text:
+        failures.append(
+            f"{repo}: {path}: `{HOLD_STEP}` must run before the tag step and each upload; run tools/sync_consumers.py"
+        )
     for name in RELEASE_STEPS:
         found = workflow_step(text, name)
         if found is None:

@@ -153,6 +153,7 @@ class VisualProofSkipTest(unittest.TestCase):
             patch.dict("os.environ", environ),
             patch.object(release_check, "curseforge_projects", return_value=[]),
             patch.object(release_check, "proof_refusal", return_value=proof),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=answers) as request,
             contextlib.redirect_stdout(io.StringIO()) as out,
             contextlib.redirect_stderr(io.StringIO()),
@@ -330,6 +331,7 @@ class PublishedOnceTest(unittest.TestCase):
             patch.dict("os.environ", environ),
             patch.object(release_check, "curseforge_projects", return_value=["1705762"]),
             patch.object(release_check, "curseforge_files", return_value=SKILLUP_FILES),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=answers),
             contextlib.redirect_stdout(io.StringIO()),
             self.assertRaises(SystemExit) as refused,
@@ -356,6 +358,7 @@ class PublishedOnceTest(unittest.TestCase):
         }
         with (
             patch.dict("os.environ", environ, clear=True),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=answers),
             self.assertRaises(SystemExit) as refused,
         ):
@@ -369,8 +372,40 @@ class PublishedOnceTest(unittest.TestCase):
         ]
         with (
             patch.dict("os.environ", {"GITHUB_REPOSITORY": "cjber/a", "GITHUB_SHA": COMMIT}, clear=True),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=answers),
             self.assertRaises(SystemExit) as refused,
         ):
             release_check.main([])
         self.assertIn("names the release", refused.exception.code)
+
+
+class StoreHoldTest(unittest.TestCase):
+    def hold(self, **answer):
+        with patch.object(release_check.subprocess, "check_output", **answer):
+            return release_check.store_hold()
+
+    def test_only_an_explicit_false_releases(self):
+        self.assertIsNone(self.hold(return_value='{"held": false}'))
+        self.assertIn("moderation", self.hold(return_value='{"held": true, "reason": "moderation"}'))
+        for body in ('{"held": "false", "reason": "x"}', '{"held": 0, "reason": "x"}', "{}", "[]", "nonsense"):
+            with self.subTest(body=body):
+                self.assertIsNotNone(self.hold(return_value=body))
+
+    def test_an_unreadable_switch_holds(self):
+        for error in (OSError("no gh"), release_check.subprocess.CalledProcessError(1, "gh")):
+            with self.subTest(error=error):
+                self.assertIn("cannot read store-hold.json", self.hold(side_effect=error))
+
+    def test_main_refuses_a_held_release_before_reading_anything_else(self):
+        environ = {"GITHUB_REPOSITORY": "cjber/a", "GITHUB_SHA": COMMIT}
+        with (
+            patch.dict("os.environ", environ),
+            patch.object(
+                release_check.subprocess, "check_output", return_value='{"held": true, "reason": "paused"}'
+            ) as request,
+            self.assertRaises(SystemExit) as refused,
+        ):
+            release_check.main([])
+        self.assertEqual(refused.exception.code, "Release blocked: store releases are held: paused")
+        self.assertEqual(request.call_count, 1)

@@ -8,6 +8,7 @@ than that pin and has no pending fragments, adds a release entry to `CHANGELOG.m
 minutes by `.github/workflows/release-consumers.yml`, reads each consumer's `main` and dispatches that consumer's own
 `release.yml` for the marked entry once all of these hold:
 
+- the stores are not held (`store-hold.json` on ForeverCore's main, which each `release.yml` also checks);
 - the newest `## [X.Y.Z]` entry carries the marker, so it is the sync's, not a hand-written release;
 - no pending fragments sit in `changes/`: notes merged after the sync PR opened are that addon's
   own release notes, and this release would ship them under a maintenance line;
@@ -547,6 +548,9 @@ def main() -> int:
     """Release every consumer that is ready, print one line per consumer, and fail on an error or a failed release."""
     if not os.environ.get("GH_TOKEN"):
         print("::notice::CONSUMER_SYNC_TOKEN is not set; skipping the consumer release check.")
+        return 0
+    if hold := release_check.store_hold():
+        print(f"::notice::{hold}")
         return 0
 
     try:

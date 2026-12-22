@@ -516,37 +516,79 @@ class TagStepTest(unittest.TestCase):
         return check_consumers.check_release_steps("legacy-forever", "main", self.checkouts)
 
     def test_the_sync_replaces_stale_steps_with_cores_and_the_gate_passes(self):
-        self.assertEqual(len(self.check()), 2)
+        self.assertEqual(len(self.check()), 3)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 1)
+            self.assertEqual(sync.sync_release_hold(self.root, "legacy-forever", dry_run=False), 1)
         text = self.workflow.read_text(encoding="utf-8")
         core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
         for name in check_consumers.RELEASE_STEPS:
             start, end, _ = check_consumers.workflow_step(core, name)
             self.assertIn(core[start:end], text)
             self.assertEqual(text.count(f"- name: {name}"), 1)
+        hold = check_consumers.core_step(check_consumers.HOLD_STEP, "      ")
+        self.assertIn(hold + "      - name: Tag a manual release\n", text)
+        self.assertIn(hold + "      # The packager uploads.\n      - uses: BigWigsMods/packager@", text)
         # The comment and step after them survive, and nothing of the stale steps is left.
-        self.assertIn("      # The packager uploads.\n      - uses: BigWigsMods/packager@", text)
         self.assertNotIn("grep -vxF", text)
         self.assertEqual(self.check(), [])
         self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 0)
+        self.assertEqual(sync.sync_release_hold(self.root, "legacy-forever", dry_run=False), 0)
 
     def test_the_sync_adds_a_missing_guard_after_the_tag_step(self):
         guard = check_consumers.workflow_step(STALE_TAG_STEP, check_consumers.RELEASE_STEPS[1])
         self.workflow.write_text(STALE_TAG_STEP[: guard[0]] + STALE_TAG_STEP[guard[1] :], encoding="utf-8")
-        self.assertIn("no `- name: Refuse a commit with another tag` step", self.check()[1])
+        self.assertIn("no `- name: Refuse a commit with another tag` step", "\n".join(self.check()))
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 1)
         text = self.workflow.read_text(encoding="utf-8")
         self.assertIn(
             check_consumers.core_step(check_consumers.RELEASE_STEPS[1], "      ") + "      # The packager", text
         )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sync.sync_release_hold(self.root, "legacy-forever", dry_run=False), 1)
         self.assertEqual(self.check(), [])
 
     def test_a_workflow_without_the_steps_is_left_alone(self):
         self.workflow.write_text(CUSTOM_RELEASE_WORKFLOW, encoding="utf-8")
         self.assertEqual(sync.sync_release_steps(self.root, "legacy-forever", dry_run=False), 0)
         self.assertEqual(self.workflow.read_text(encoding="utf-8"), CUSTOM_RELEASE_WORKFLOW)
+
+    def test_cores_own_workflow_reads_the_hold_before_its_tag_and_upload(self):
+        core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
+        self.assertEqual(check_consumers.release_hold_edit(core), core)
+        steps = [step.get("name") for job in check_consumers.workflow_steps(core) for step in job]
+        after = [steps[index + 1] for index, name in enumerate(steps) if name == check_consumers.HOLD_STEP]
+        self.assertEqual(after, [check_consumers.TAG_STEP, "Verify the validated archive has not changed"])
+
+    def test_the_hold_step_passes_only_an_explicit_release(self):
+        core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
+        script = next(
+            step["run"]
+            for job in check_consumers.workflow_steps(core)
+            for step in job
+            if step.get("name") == check_consumers.HOLD_STEP
+        )
+        for reply, code in (
+            ("""echo '{"held": false}'""", 0),
+            ("""echo '{"held": true}'""", 1),
+            ("""echo '{"held": "false"}'""", 1),
+            ("echo '{}'", 1),
+            ("echo 'not json'", 1),
+            (":", 1),
+            ("""echo '{"held": false}'; exit 1""", 1),
+        ):
+            gh = Path(self.tmp.name) / "gh"
+            gh.write_text(f"#!/usr/bin/env bash\n{reply}\n", encoding="utf-8")
+            gh.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "-e", "-c", script],
+                env={**os.environ, "PATH": f"{self.tmp.name}:{os.environ['PATH']}"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, code, f"{reply}: {result.stdout}{result.stderr}")
 
     def step_script(self, name):
         core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")

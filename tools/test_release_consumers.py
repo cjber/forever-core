@@ -2,10 +2,12 @@
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import tarfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import release_consumers as release
@@ -20,6 +22,13 @@ SYNC_ENTRY = (
     "## [1.4.2] - 2026-11-10\n\n"
     "- A hand-written entry.\n"
 )
+
+
+def setUpModule():
+    # Every test but the held one runs with the stores released; the real switch is read from GitHub.
+    patcher = mock.patch.object(release.release_check, "store_hold", return_value=None)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 def runs(*items):
@@ -649,6 +658,23 @@ class PlanTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
+    def test_the_checked_in_switch_is_well_formed(self):
+        record = json.loads((Path(release.__file__).resolve().parents[1] / "store-hold.json").read_text())
+        self.assertIsInstance(record["held"], bool)
+        self.assertTrue(record["reason"])
+
+    def test_a_held_store_dispatches_nothing_and_reads_no_consumer(self):
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
+            mock.patch.object(release.release_check, "store_hold", return_value="store releases are held: paused"),
+            mock.patch.object(release, "discover_tooling_repos") as discover,
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(release.main(), 0)
+        discover.assert_not_called()
+        self.assertIn("held: paused", out.getvalue())
+
     def test_a_missing_token_is_a_green_notice(self):
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"GH_TOKEN": ""}):

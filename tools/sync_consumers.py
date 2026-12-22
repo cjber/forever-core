@@ -49,6 +49,7 @@ from check_consumers import (
     has_pr_pin_gate,
     missing_version_steps,
     pkgmeta_field,
+    release_hold_edit,
     speedpatrol_edit,
     speedpatrol_version,
     workflow_step,
@@ -508,6 +509,21 @@ def sync_release_steps(root, repo, dry_run):
     return 1
 
 
+def sync_release_hold(root, repo, dry_run):
+    """Put core's store hold before `repo`'s tag step and each upload, returning whether its workflow changed."""
+    path = root / RELEASE_WORKFLOW
+    if not path.is_file():
+        return 0
+    text = path.read_text(encoding="utf-8")
+    updated = release_hold_edit(text)
+    if updated == text:
+        return 0
+    print(f"{repo}: {RELEASE_WORKFLOW}: the store hold")
+    if not dry_run:
+        path.write_text(updated, encoding="utf-8")
+    return 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkouts", type=Path, help="the directory holding the consumer checkouts")
@@ -609,6 +625,8 @@ def main(argv=None):
                 changed += sync_version_step(root, repo, arguments.dry_run)
                 # Last: the Gazette steps go directly above each package build, after the version and embed steps.
                 changed += sync_gazette(root, repo, arguments.dry_run)
+                # After every step that is inserted above a packager, so the hold stays next to the upload.
+                changed += sync_release_hold(root, repo, arguments.dry_run)
                 changed += sync_speedpatrol(root, repo, arguments.dry_run)
             except (OSError, ValueError) as error:
                 print(f"{repo}: {RELEASE_WORKFLOW}: {error}", file=sys.stderr)
