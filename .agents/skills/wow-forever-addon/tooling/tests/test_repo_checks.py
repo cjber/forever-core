@@ -234,6 +234,7 @@ class HeadlessSmokeTest(unittest.TestCase):
         with (
             patch.dict("os.environ", environ),
             patch.object(release_check, "curseforge_projects", return_value=[]),
+            patch.object(release_check, "store_hold", return_value=None),
             # No committed proof covers this commit, so the release reads the smoke.
             patch.object(release_check, "proof_refusal", return_value="no proof"),
         ):
@@ -266,6 +267,7 @@ class HeadlessSmokeTest(unittest.TestCase):
         ci = json.dumps([{"workflow_runs": []}])
         with (
             patch.dict("os.environ", {"GITHUB_REPOSITORY": "cjber/forever-core", "GITHUB_SHA": "abc"}),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=[ci]) as request,
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit) as result,
