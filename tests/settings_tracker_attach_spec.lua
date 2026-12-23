@@ -138,7 +138,7 @@ _G.CreateFrame = function()
 end
 local pageNs = { L = L, TrackerHost = host }
 assert(loadfile("UI/SettingsPage.lua"))("ForeverCore", pageNs)
-equal(pageNs.SettingsPage.minor, 1, "the page minor names AddTrackerAttach")
+check(pageNs.SettingsPage.minor >= 1, "the page minor names AddTrackerAttach")
 local panel = { foreverL = {} }
 function panel.CreateFontString()
 	return { SetPoint = function() end, SetText = function() end }

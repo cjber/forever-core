@@ -148,3 +148,63 @@ scenario("canvas section headings preserve localized controls", function(sim)
 	assert(not ns.testSaved.enabled, "the grouped check writes its own saved value")
 	sim:expectNoErrors(ADDON)
 end)
+
+scenario("canvas section Defaults button restores defaults", function(sim)
+	sim.impl["C_SettingsUtil.OpenSettingsPanel"] = function(id, element)
+		return sim.G.SettingsPanel:OpenToCategory(id, element)
+	end
+	sim:login()
+	sim.G.CreateSecureDelegate = nil
+	local ns = assert(sim.loader.addons[ADDON]).ns
+	sim:runAs(
+		ADDON,
+		[[
+ local ns = ...
+ ns.testSaved = { check = true, scale = 1.5, plain = false }
+ local category, panel = ns.SettingsPage.Register("Canvas defaults", function(target, page)
+  ns.testCheck = page.AddCheck(target, "Default check", function() return ns.testSaved.check end,
+   function(value) ns.testSaved.check = value end, nil, true)
+  ns.testSlider = page.AddSlider(target, "Default slider", function() return ns.testSaved.scale end,
+   function(value) ns.testSaved.scale = value end, 0.5, 2, 0.5, nil, 1)
+  ns.testPlain = page.AddCheck(target, "Plain check", function() return ns.testSaved.plain end,
+   function(value) ns.testSaved.plain = value end)
+ end, nil)
+ ns.testCategory, ns.testPanel = category, panel
+ ]],
+		ns
+	)
+	sim:input(function()
+		ns.OpenSettingsPanel(ns.testCategory:GetID())
+	end)
+	sim:advance(0.2)
+	assert(sim.G.SettingsPanel:IsShown(), "settings visible")
+	local button, count
+	for _, child in ipairs({ ns.testPanel:GetChildren() }) do
+		if child:GetObjectType() == "Button" and child:GetText() == sim.G.SETTINGS_DEFAULTS then
+			button = child
+			count = (count or 0) + 1
+		end
+	end
+	assert(button and count == 1, "the page has one Defaults button")
+	assert(
+		button:IsShown()
+			and button:GetBottom() > ns.testCheck:GetTop()
+			and button:GetLeft() > ns.testPanel.title:GetRight(),
+		"the Defaults button sits above the rows and right of the title"
+	)
+	sim:input(function()
+		ns.testCheck:Click()
+		ns.testSlider:SetValue(2)
+		ns.testPlain:Click()
+	end)
+	assert(not ns.testSaved.check and not ns.testCheck:GetChecked(), "the check changed through its widget")
+	assert(ns.testSaved.scale == 2 and ns.testSlider:GetValue() == 2, "the slider changed through its widget")
+	assert(ns.testSaved.plain and ns.testPlain:GetChecked(), "the plain check changed through its widget")
+	sim:input(function()
+		button:Click()
+	end)
+	assert(ns.testSaved.check and ns.testCheck:GetChecked(), "Defaults restored the check")
+	assert(ns.testSaved.scale == 1 and ns.testSlider:GetValue() == 1, "Defaults restored the slider")
+	assert(ns.testSaved.plain and ns.testPlain:GetChecked(), "Defaults left the row without a default alone")
+	sim:expectNoErrors(ADDON)
+end)
