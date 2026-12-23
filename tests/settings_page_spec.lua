@@ -17,8 +17,24 @@ end
 local function widget(kind, parent, template)
 	local frame = { kind = kind, parent = parent, template = template, scripts = {}, children = {}, points = {} }
 	local methods = {}
-	function methods:SetPoint(point, first, second)
-		self.points[#self.points + 1] = { point = point, first = first, second = second }
+	function methods:SetPoint(point, first, second, third, fourth)
+		local anchor = {
+			point = point,
+			first = first,
+			second = second,
+			third = third,
+			fourth = fourth,
+		}
+		local replaced = false
+		for index, existing in ipairs(self.points) do
+			if existing.point == point then
+				self.points[index] = anchor
+				replaced = true
+			end
+		end
+		if not replaced then
+			self.points[#self.points + 1] = anchor
+		end
 		-- Only a canvas position is a y: a point anchored to another frame is placed relative to that frame, so the
 		-- page's cursor is not what put it there.
 		if type(first) == "number" and type(second) == "number" then
@@ -49,6 +65,12 @@ local function widget(kind, parent, template)
 	function methods:SetWordWrap(wrap)
 		self.wordWrap = wrap
 	end
+	function methods:SetJustifyH(justify)
+		self.justifyH = justify
+	end
+	function methods:SetShown(shown)
+		self.shown = shown
+	end
 	function methods:GetStringHeight()
 		return self.stringHeight or 20
 	end
@@ -72,8 +94,9 @@ local function widget(kind, parent, template)
 		self.obeyStepOnDrag = obey
 	end
 	function methods:SetValue(value)
+		local changed = self.value ~= value
 		self.value = value
-		if self.scripts.OnValueChanged then
+		if changed and self.scripts.OnValueChanged then
 			self.scripts.OnValueChanged(self, value)
 		end
 	end
@@ -118,6 +141,7 @@ _G.Settings = {
 		calls.categories[#calls.categories + 1] = category
 	end,
 }
+_G.SETTINGS_DEFAULTS = "Client Defaults"
 -- An addon's L: the phrases it translated, and English for the rest, exactly as Locales/enUS.lua answers.
 local function Locale(phrases)
 	return setmetatable(phrases, {
@@ -139,6 +163,16 @@ local function Children(frame, kind)
 	local found = {}
 	for _, child in ipairs(frame.children) do
 		if child.kind == kind then
+			found[#found + 1] = child
+		end
+	end
+	return found
+end
+
+local function DefaultsButtons(frame)
+	local found = {}
+	for _, child in ipairs(frame.children) do
+		if child.kind == "Button" and child.text == _G.SETTINGS_DEFAULTS then
 			found[#found + 1] = child
 		end
 	end
@@ -307,5 +341,210 @@ local none, nonePanel = bare.Register("Plain", function()
 end)
 check(none == nil and nonePanel == nil, "no Settings API, no page")
 _G.Settings = noSettings
+
+-- Defaults: no row with a default leaves no button; one row with several adds one Defaults button.
+equal(#DefaultsButtons(panel), 0, "a page with no defaults has no Defaults button")
+equal(#DefaultsButtons(secondPanel), 0, "and neither does another page with no defaults")
+
+local defaultsSaved = { on = true, off = true, scale = 1.5 }
+local defaultsCalls = { on = 0, off = 0, scale = 0 }
+local defaultsModule, defaultsNs = Load({ ["Defaults page"] = "Page par défaut" })
+local _, defaultsPanel = defaultsModule.Register("Defaults page", function(target, page)
+	page.AddCheck(target, "On", function()
+		return defaultsSaved.on
+	end, function(checked)
+		defaultsCalls.on = defaultsCalls.on + 1
+		defaultsSaved.on = checked
+	end, "Tip", true)
+	page.AddCheck(target, "Off", function()
+		return defaultsSaved.off
+	end, function(checked)
+		defaultsCalls.off = defaultsCalls.off + 1
+		defaultsSaved.off = checked
+	end, nil, false)
+	page.AddSlider(target, "Scale", function()
+		return defaultsSaved.scale
+	end, function(value)
+		defaultsCalls.scale = defaultsCalls.scale + 1
+		defaultsSaved.scale = value
+	end, 0.5, 2, 0.5, "Tip", 1)
+end, defaultsNs.L)
+local defaultButtons = DefaultsButtons(defaultsPanel)
+equal(#defaultButtons, 1, "one Defaults button serves several rows with defaults")
+local defaultButton = defaultButtons[1]
+equal(defaultButton.template, "SharedButtonSmallTemplate", "it uses the approved small button template")
+equal(defaultButton.width, 96, "at the native width")
+equal(defaultButton.height, 22, "and native height")
+equal(defaultButton.text, "Client Defaults", "labelled with the client's own Defaults string")
+local defaultPoint = defaultButton.points[1]
+check(
+	defaultPoint
+		and defaultPoint.point == "TOPRIGHT"
+		and defaultPoint.first == defaultsPanel
+		and defaultPoint.second == "TOPRIGHT"
+		and defaultPoint.third == -36
+		and defaultPoint.fourth == -16,
+	"anchored to the page's top right at the native offset"
+)
+
+-- A row added after build shares the one button and joins its reset.
+local afterSaved = { value = true }
+local afterCalls = 0
+defaultsModule.AddCheck(defaultsPanel, "After", function()
+	return afterSaved.value
+end, function(checked)
+	afterCalls = afterCalls + 1
+	afterSaved.value = checked
+end, nil, false)
+equal(#DefaultsButtons(defaultsPanel), 1, "a row added after build reuses the one Defaults button")
+
+local defaultsBoxes = Children(defaultsPanel, "CheckButton")
+local onBox, offBox, afterBox = defaultsBoxes[1], defaultsBoxes[2], defaultsBoxes[3]
+local defaultSlider = Children(defaultsPanel, "Slider")[1]
+onBox.checked = false
+onBox.scripts.OnClick(onBox)
+defaultSlider:SetValue(2)
+defaultsCalls.on, defaultsCalls.off, defaultsCalls.scale = 0, 0, 0
+afterCalls = 0
+defaultButton.scripts.OnClick(defaultButton)
+equal(defaultsSaved.on, true, "Defaults restores a check to its true default")
+equal(onBox.checked, true, "and shows it on the check")
+equal(defaultsSaved.off, false, "false is a valid check default")
+equal(offBox.checked, false, "and shows false on the check")
+equal(defaultsSaved.scale, 1, "Defaults restores a slider")
+equal(defaultSlider.value, 1, "and shows it on the slider")
+equal(afterSaved.value, false, "a row added after build resets too")
+equal(afterBox.checked, false, "and its widget follows")
+equal(defaultsCalls.on, 1, "the check setter runs once per row")
+equal(defaultsCalls.off, 1, "the false-default check setter runs once per row")
+equal(defaultsCalls.scale, 1, "the slider setter runs once, not twice, when SetValue changes it")
+equal(afterCalls, 1, "the after-build setter runs once")
+
+defaultsCalls.on, defaultsCalls.off, defaultsCalls.scale = 0, 0, 0
+afterCalls = 0
+defaultButton.scripts.OnClick(defaultButton)
+equal(defaultsCalls.scale, 1, "an unchanged slider still calls its setter once")
+equal(defaultsCalls.on, 1, "and unchanged checks still run their setters once")
+equal(defaultsCalls.off, 1, "including the false default")
+equal(afterCalls, 1, "and the after-build check")
+
+-- Rows without a default are left alone.
+local keptSaved = { check = false, scale = 2, reset = false }
+local keptCalls, keptResetCalls = 0, 0
+local _, keptPanel = defaultsModule.Register("Defaults page", function(target, page)
+	page.AddCheck(target, "Keep", function()
+		return keptSaved.check
+	end, function(checked)
+		keptCalls = keptCalls + 1
+		keptSaved.check = checked
+	end)
+	page.AddSlider(target, "Keep scale", function()
+		return keptSaved.scale
+	end, function(value)
+		keptCalls = keptCalls + 1
+		keptSaved.scale = value
+	end, 0.5, 2, 0.5)
+	page.AddCheck(target, "Reset", function()
+		return keptSaved.reset
+	end, function(checked)
+		keptResetCalls = keptResetCalls + 1
+		keptSaved.reset = checked
+	end, nil, true)
+end, defaultsNs.L)
+local keptButton = DefaultsButtons(keptPanel)[1]
+check(keptButton ~= nil, "a page with one default has its Defaults button")
+keptButton.scripts.OnClick(keptButton)
+equal(keptCalls, 0, "rows without a default never run their setters")
+equal(keptSaved.check, false, "and their check is untouched")
+equal(keptSaved.scale, 2, "as is their slider")
+equal(Children(keptPanel, "CheckButton")[1].checked, false, "the untouched check still shows its value")
+equal(Children(keptPanel, "Slider")[1].value, 2, "and the untouched slider shows its value")
+equal(keptSaved.reset, true, "the row with a default resets")
+equal(keptResetCalls, 1, "once")
+
+-- A throwing setter lands in the addon's SafeCall journal, does not stop later rows, and redraws from the row's get.
+local throwOrder, throwJournal = {}, {}
+local throwSaved = { first = false, second = false, scale = 2 }
+local _, throwPanel = defaultsModule.Register(
+	"Defaults page",
+	function(target, page)
+		page.AddCheck(target, "First", function()
+			return throwSaved.first
+		end, function()
+			throwOrder[#throwOrder + 1] = "first"
+			error("the first default setter failed")
+		end, nil, true)
+		page.AddCheck(target, "Second", function()
+			return throwSaved.second
+		end, function(checked)
+			throwOrder[#throwOrder + 1] = "second"
+			throwSaved.second = checked
+		end, nil, true)
+		page.AddSlider(target, "Scale", function()
+			return throwSaved.scale
+		end, function()
+			throwOrder[#throwOrder + 1] = "scale"
+			error("the slider default setter failed")
+		end, 0.5, 3, 0.5, nil, 1)
+	end,
+	defaultsNs.L,
+	function(label, fn, ...)
+		local ok, err = pcall(fn, ...)
+		if not ok then
+			throwJournal[#throwJournal + 1] = label
+		end
+		return ok, err
+	end
+)
+local throwButton = DefaultsButtons(throwPanel)[1]
+throwButton.scripts.OnClick(throwButton)
+equal(throwOrder[1], "first", "the failing check runs first")
+equal(throwOrder[2], "second", "the row after it still runs")
+equal(throwOrder[3], "scale", "the failing slider runs after it")
+equal(throwJournal[1], "settings checkbox", "the check failure is reported to the addon's journal")
+equal(throwJournal[2], "settings slider", "the slider failure is reported to the addon's journal")
+equal(throwSaved.second, true, "the later row resets")
+local throwBoxes = Children(throwPanel, "CheckButton")
+equal(throwBoxes[1].checked, false, "a throwing check setter leaves the check showing its saved value")
+equal(throwBoxes[2].checked, true, "the later check shows its default")
+equal(throwSaved.scale, 2, "a throwing slider setter leaves the saved value")
+equal(Children(throwPanel, "Slider")[1].value, 2, "and the slider shows its saved value")
+
+-- The debug capture notice sits between the title and the Defaults button.
+local noticeModule, noticeNs = Load(nil)
+noticeNs.DebugCaptureShortNotice = function()
+	return "Debug capture is on: /forever debug off stops it."
+end
+local _, noticePanel = noticeModule.Register("Notice page", function(target, page)
+	page.AddCheck(target, "Reset", function()
+		return false
+	end, function() end, nil, true)
+end)
+local noticeLine
+for _, child in ipairs(Children(noticePanel, "FontString")) do
+	if child.font == "GameFontDisableSmall" then
+		noticeLine = child
+	end
+end
+local noticeButton = DefaultsButtons(noticePanel)[1]
+check(noticeLine ~= nil, "the debug capture notice is drawn")
+check(noticeButton ~= nil, "and so is the Defaults button")
+equal(#noticeLine.points, 2, "the notice is anchored to the title and the Defaults button")
+local noticeLeft, noticeRight
+for _, point in ipairs(noticeLine.points) do
+	if point.point == "LEFT" then
+		noticeLeft = point
+	elseif point.point == "RIGHT" then
+		noticeRight = point
+	end
+end
+check(
+	noticeLeft and noticeLeft.first == noticePanel.title and noticeLeft.second == "RIGHT" and noticeLeft.third == 12,
+	"its left edge follows the title with the 12-unit gap"
+)
+check(
+	noticeRight and noticeRight.first == noticeButton and noticeRight.second == "LEFT" and noticeRight.third == -8,
+	"its right edge stops before the button's left edge"
+)
 
 print(("settings_page_spec: %d checks passed"):format(checks))

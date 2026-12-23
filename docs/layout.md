@@ -22,7 +22,7 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   section, per addon and kind as a count, total and peak. It is read once when the report window opens, never sampled
   in the background, and the host work block reads the same with the client's profiler off.
 - `Core/OpenMap.lua` and `Core/OpenSettings.lua`: core's shared openers for the client's restricted world map and
-  settings panel functions, each run through `CreateSecureDelegate`, never in combat. They are runtime files, published
+  settings panel functions, each run through `securecallfunction`, never in combat. They are runtime files, published
   as `ForeverCore.OpenMap` and `ForeverCore.OpenSettingsPanel`, not vendored into any consumer.
 - `UI/Art.lua`: the icon helper the report window draws its portrait with, `Art.CooldownIcon`, which gives any icon
   texture the client's Cooldown Manager frame, and the suite's step marker paths (`Art.Marker`, `Art.Ring`,

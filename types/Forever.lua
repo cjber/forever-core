@@ -55,9 +55,10 @@
 ---@class ForeverSettingsPageModule
 ---@field Register fun(name: string, build: function, L?: table<string, string>, safeCall?: function): table?, Frame?
 ---@field AddHeader fun(panel: Frame, label: string, tooltip?: string): Frame
----@field AddCheck fun(panel: Frame, label: string, get: function, set: function, tooltip?: string): CheckButton
+---@field AddCheck fun(panel: Frame, label: string, get: function, set: function, tooltip?: string, default?: boolean): CheckButton
+---@field AddSlider fun(panel: Frame, label: string, get: function, set: function, minimum: number, maximum: number, step?: number, tooltip?: string, default?: number): Slider
 ---@field AddTrackerAttach fun(panel: Frame): CheckButton? the shared tracker's "Attach to quest tracker" tick box
----@field minor integer raised with each member the module adds
+---@field minor integer raised with each member or behaviour the module adds; 2 adds row defaults and the page's Defaults button
 
 -- UI/SettingsSections.lua, native vertical-list headings registered through Blizzard's Settings API.
 ---@class ForeverSettingsSectionsAPI

@@ -1,23 +1,23 @@
 {
-  "input_digest": "545d77d2ed199b7c917041ef1569736c2f3acd7c2971e19fbee6ffc1ebf7ae5a",
-  "runtime_sha256": "545d77d2ed199b7c917041ef1569736c2f3acd7c2971e19fbee6ffc1ebf7ae5a",
-  "candidate": "49ccfd9c72bc26e37eb7c23a34b0e409d92dedd3f28c109aeaa0de1489979075",
-  "client_build": "1.60.1.71427 (Interface 16001)",
+  "input_digest": "59f9b33034c6ee8c1303690ba9b3a5525beefb296cf610d6c514f2e93f733ec1",
+  "runtime_sha256": "59f9b33034c6ee8c1303690ba9b3a5525beefb296cf610d6c514f2e93f733ec1",
+  "candidate": "70759c57770b0e6610f7f05690e9a012779f8d3ba977f51c4f5b8cb5e7407049",
+  "client_build": "1.60.1.71619 (Interface 16001)",
   "tested_artifact": "source-tree",
-  "source_commit": "645be37ecd34d9ad84d694ebc3daf3363f9ab00d",
+  "source_commit": "27f4339380ce32faebcc484d273354de8511d0da",
   "flows": [
     {
-      "name": "addon-list",
+      "name": "canvas-defaults",
       "steps": [
-        "sha256:4a0cb87eacaf9387fab60edd983bb18749acb77b8e7f0f450e67edf4bdbc974e notes-forever-core.lua"
+        "sha256:7bfc8d031ac6ec837d32321ef011b27aad83aa6522fbdfc3f15f7992e5b06814 defaults-flow.lua"
       ],
       "result": "pass"
     }
   ],
   "images": [
     {
-      "url": "https://gist.githubusercontent.com/cjber/d61e08382b82d36743740af0492cf120/raw/6c8cded6eb2aabfd7b1b01b8776b9b09e151b379/1-addon-list.png",
-      "sha256": "2cbcd3604a1753ea4841c8ca4e8d40d59c54ff2e7a660e4fa6c24374ce66ab2c"
+      "url": "https://gist.githubusercontent.com/cjber/cecaaaf704fa7ba1be80e85b944eae3c/raw/f95b951dc397e5804bc71cad82a793be37523a2b/1-canvas-defaults.png",
+      "sha256": "f9120ed423646ccbb6ded3500bb43e8369226a632e1c6db9f42bb6da5e5a1a15"
     }
   ]
 }

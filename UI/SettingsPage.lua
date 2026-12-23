@@ -1,3 +1,4 @@
+-- luacheck: globals SETTINGS_DEFAULTS
 local _, ns = ...
 
 -- The settings page every Forever addon draws, and only the page. This file loads once, in ForeverCore: a panel with
@@ -14,11 +15,15 @@ local _, ns = ...
 ---@field title? FontString
 ---@field category? table
 ---@field foreverAttach? CheckButton the shared tracker's attach tick box, once added
+---@field foreverDefaults? fun()[] reset callbacks for rows that have a default
+---@field foreverDefaultsButton? Button the page's one Defaults button, once a row has a default
+---@field foreverNotice? FontString the debug capture line while its module is loaded
 
 ---@class ForeverSettingsPage
 local Page = {}
--- Raised with each member the module adds. AddTrackerAttach arrived in minor 1.
-Page.minor = 1
+-- Raised with each member the module adds. AddTrackerAttach arrived in minor 1; a row's optional default and the
+-- page's Defaults button arrived in minor 2.
+Page.minor = 2
 ns.SettingsPage = Page
 -- The shared tracker's attach row's tooltip, one phrase for the canvas tick box here and SettingsSections' native row.
 ns.TRACKER_ATTACH_TOOLTIP = "The shared Forever tracker sits under the quest tracker when this is on, "
@@ -94,6 +99,30 @@ local function Place(panel, widget, x, height, header)
 	widget:SetPoint("TOPLEFT", x, Next(panel, height))
 end
 
+-- Add a row's reset to the page's one Defaults button, creating the button when the first default arrives.
+---@param panel ForeverSettingsPanel
+---@param reset fun()
+local function AddDefault(panel, reset)
+	panel.foreverDefaults = panel.foreverDefaults or {}
+	panel.foreverDefaults[#panel.foreverDefaults + 1] = reset
+	if panel.foreverDefaultsButton then
+		return
+	end
+	local button = CreateFrame("Button", nil, panel, "SharedButtonSmallTemplate")
+	button:SetSize(96, 22)
+	button:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -36, -16)
+	button:SetText(SETTINGS_DEFAULTS)
+	button:SetScript("OnClick", function()
+		for _, rowReset in ipairs(panel.foreverDefaults) do
+			rowReset()
+		end
+	end)
+	panel.foreverDefaultsButton = button
+	if panel.foreverNotice then
+		panel.foreverNotice:SetPoint("RIGHT", button, "LEFT", -8, 0)
+	end
+end
+
 -- Register `build` as the addon's settings page under the category `name` (a phrase, read through L).
 -- `build` is called once with the panel and this table, and adds the addon's own rows through AddCheck and the rest.
 -- Returns the category and the panel, or nil on a client with no Settings API, where the addon keeps its options off
@@ -125,6 +154,7 @@ function Page.Register(name, build, L, safeCall)
 		line:SetPoint("RIGHT", -16, 0)
 		line:SetJustifyH("RIGHT")
 		line:SetWordWrap(false)
+		panel.foreverNotice = line
 		local function RefreshNotice()
 			local text = notice()
 			line:SetText(text or "")
@@ -170,8 +200,9 @@ end
 ---@param get fun(): boolean?
 ---@param set fun(checked: boolean)
 ---@param tooltip? string a phrase, read through the page's L
+---@param default? boolean the value the page's Defaults button puts back
 ---@return CheckButton
-function Page.AddCheck(panel, label, get, set, tooltip)
+function Page.AddCheck(panel, label, get, set, tooltip, default)
 	local check = CreateFrame("CheckButton", nil, panel, "InterfaceOptionsCheckButtonTemplate")
 	Place(panel, check, 16, CHECK)
 	local ok, checked = Run(panel, "settings checkbox", get)
@@ -185,6 +216,13 @@ function Page.AddCheck(panel, label, get, set, tooltip)
 	check:SetScript("OnClick", function(self)
 		Run(panel, "settings checkbox", set, self:GetChecked() == true)
 	end)
+	if default ~= nil then
+		AddDefault(panel, function()
+			Run(panel, "settings checkbox", set, default)
+			local readOk, value = Run(panel, "settings checkbox", get)
+			check:SetChecked(readOk and value == true)
+		end)
+	end
 	return check
 end
 
@@ -197,8 +235,9 @@ end
 ---@param maximum number
 ---@param step? number
 ---@param tooltip? string a phrase, read through the page's L
+---@param default? number the value the page's Defaults button puts back
 ---@return Slider
-function Page.AddSlider(panel, label, get, set, minimum, maximum, step, tooltip)
+function Page.AddSlider(panel, label, get, set, minimum, maximum, step, tooltip, default)
 	local text = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	Place(panel, text, 16, SLIDER)
 	text:SetText(Text(panel, label))
@@ -213,9 +252,21 @@ function Page.AddSlider(panel, label, get, set, minimum, maximum, step, tooltip)
 	if tooltip then
 		slider.tooltipText = Text(panel, tooltip)
 	end
+	local resetting = false
 	slider:SetScript("OnValueChanged", function(_, value)
-		Run(panel, "settings slider", set, value)
+		if not resetting then
+			Run(panel, "settings slider", set, value)
+		end
 	end)
+	if default ~= nil then
+		AddDefault(panel, function()
+			Run(panel, "settings slider", set, default)
+			local readOk, value = Run(panel, "settings slider", get)
+			resetting = true
+			slider:SetValue((readOk and value) or minimum)
+			resetting = false
+		end)
+	end
 	return slider
 end
 
