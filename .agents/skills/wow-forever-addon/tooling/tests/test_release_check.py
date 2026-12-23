@@ -4,7 +4,11 @@ import contextlib
 import io
 import json
 import tempfile
+import threading
 import unittest
+import urllib.parse
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -495,6 +499,135 @@ class PublishedOnceTest(unittest.TestCase):
         ):
             release_check.main([])
         self.assertIn("names the release", refused.exception.code)
+
+
+class CoreApi(BaseHTTPRequestHandler):
+    """A stand-in Core API: one owner's projects over two games, listings paged like the real ones."""
+
+    games = [432, 1]
+    projects = {release_check.ACCOUNT_PROJECT: 1, 1879286: 432}
+    files = {release_check.ACCOUNT_PROJECT: ["2026-11-01T00:00:00Z"], 1879286: ["2026-11-12T11:00:00.5Z"]}
+    authors = {}
+    broken = ()
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        query = {name: int(values[0]) for name, values in urllib.parse.parse_qs(url.query).items()}
+        parts = url.path.strip("/").split("/")[1:]
+        if url.path in self.broken or self.headers["x-api-key"] != "core-key":
+            self.send_error(403)
+            return
+        if parts == ["games"]:
+            return self.page([{"id": game} for game in self.games], query)
+        if parts == ["mods", "search"]:
+            found = [
+                self.mod(project)
+                for project, game in self.projects.items()
+                if game == query["gameId"] and query["primaryAuthorId"] == 7
+            ]
+            return self.page(found, query)
+        if len(parts) == 3:
+            return self.page([{"fileDate": date} for date in self.files.get(int(parts[1]), [])], query)
+        return self.send({"data": self.mod(int(parts[1]))})
+
+    def mod(self, project):
+        return {"id": project, "authors": self.authors.get(project, [{"id": 7}])}
+
+    def page(self, items, query):
+        start = query["index"]
+        self.send({"data": items[start : start + 1], "pagination": {"totalCount": len(items)}})
+
+    def send(self, body):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+class AccountSpacingTest(unittest.TestCase):
+    NOW = datetime(2026, 11, 12, 12, 0, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.api = type("Api", (CoreApi,), {})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), self.api)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = patch.object(release_check, "CF_API", f"http://127.0.0.1:{server.server_port}/v1")
+        base.start()
+        self.addCleanup(base.stop)
+
+    def refusal(self, now=NOW):
+        return release_check.spacing_refusal("core-key", now)
+
+    def test_the_owners_projects_are_found_across_every_game_and_page(self):
+        self.api.projects = {**CoreApi.projects, 1879285: 432}
+        self.assertEqual(sorted(release_check.account_projects("core-key")), [1796337, 1879285, 1879286])
+
+    def test_another_games_recent_upload_blocks(self):
+        self.assertIn("CurseForge project 1879286 has a file from 2026-11-12 11:00 UTC", self.refusal())
+
+    def test_the_newest_file_2_hours_old_lets_the_upload_go(self):
+        self.assertIsNone(self.refusal(datetime(2026, 11, 12, 13, 0, 1, tzinfo=timezone.utc)))
+
+    def test_any_unreadable_read_raises(self):
+        for path in (
+            f"/v1/mods/{release_check.ACCOUNT_PROJECT}",
+            "/v1/games",
+            "/v1/mods/search",
+            "/v1/mods/1879286/files",
+        ):
+            with self.subTest(path=path):
+                self.api.broken = (path,)
+                with self.assertRaisesRegex(ValueError, "cannot read the account's"):
+                    self.refusal()
+
+    def test_an_account_that_cannot_be_named_raises(self):
+        self.api.authors = {release_check.ACCOUNT_PROJECT: [{"id": 7}, {"id": 8}]}
+        with self.assertRaisesRegex(ValueError, "owner is unknown"):
+            self.refusal()
+
+    def test_a_search_that_is_not_the_owners_or_misses_the_account_raises(self):
+        self.api.authors = {1879286: [{"id": 8}]}
+        with self.assertRaises(ValueError):
+            self.refusal()
+        self.api.authors = {}
+        self.api.projects = {1879286: 432}
+        with self.assertRaises(ValueError):
+            self.refusal()
+
+    def test_main_refuses_a_hand_pushed_tag_beside_a_recent_upload_or_an_unreadable_one(self):
+        answers = [
+            json.dumps([{"workflow_runs": [run()]}]),
+            json.dumps([[{"context": "headless-smoke", "state": "success"}]]),
+            json.dumps([[]]),
+        ]
+        environ = {
+            "GITHUB_REPOSITORY": "cjber/skillup-forever",
+            "GITHUB_SHA": COMMIT,
+            "GITHUB_REF": "refs/tags/v1.14.11",
+            "GITHUB_REF_NAME": "v1.14.11",
+            "CURSEFORGE_CORE_API_KEY": "core-key",
+        }
+        for broken, message in (((), "at least 2 hours apart"), (("/v1/games",), "cannot read the account's")):
+            with self.subTest(broken=broken):
+                self.api.broken = broken
+                with (
+                    patch.dict("os.environ", environ, clear=True),
+                    patch.object(release_check, "curseforge_projects", return_value=["1705762"]),
+                    patch.object(release_check, "proof_refusal", return_value=NO_PROOF),
+                    patch.object(release_check, "store_hold", return_value=None),
+                    patch.object(release_check.subprocess, "check_output", side_effect=list(answers)),
+                    patch.object(release_check, "datetime", wraps=datetime) as clock,
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as refused,
+                ):
+                    clock.now.return_value = self.NOW
+                    release_check.main([])
+                self.assertIn(message, str(refused.exception.code))
 
 
 class StoreHoldTest(unittest.TestCase):

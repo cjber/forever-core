@@ -102,15 +102,6 @@ class PendingReleaseTest(unittest.TestCase):
         self.assertFalse(release.has_pending_release(runs()))
 
 
-class ReleaseStartedTest(unittest.TestCase):
-    def test_a_finished_release_without_its_tag_has_started_nothing(self):
-        with (
-            mock.patch.object(release, "release_runs", return_value=runs(release_run("completed", "success"))),
-            mock.patch.object(release, "tag_exists", return_value=False),
-        ):
-            self.assertIsNone(release.release_started("legacy-forever", "1.4.3"))
-
-
 class FailedReleaseTest(unittest.TestCase):
     """A release that already failed at the head commit is never dispatched a second time."""
 
@@ -247,75 +238,6 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(decision.commit, SHA)
 
 
-class FakeCurseForge:
-    """A fake Core API: files per project id, served in pages of the requested size, recording every read."""
-
-    def __init__(self, files):
-        self.files = files
-        self.reads = []
-
-    def __call__(self, url, key):
-        self.reads.append((url, key))
-        project = int(url.split("/mods/")[1].split("/")[0])
-        index = int(url.split("index=")[1].split("&")[0])
-        everything = [{"fileDate": date} for date in self.files.get(project, [])]
-        return {"data": everything[index : index + 50], "pagination": {"totalCount": len(everything)}}
-
-
-NOW = release.datetime(2026, 11, 12, 12, 0, tzinfo=release.timezone.utc)
-
-
-class CurseForgeAgeTest(unittest.TestCase):
-    def too_recent(self, files, key="secret", projects=("1796337",)):
-        fake = FakeCurseForge(files)
-        env = {"CURSEFORGE_CORE_API_KEY": key} if key else {}
-        with (
-            mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(release, "curseforge_projects", return_value=list(projects)),
-        ):
-            return release.too_recent("legacy-forever", SHA, NOW, fake), fake
-
-    def test_a_file_under_2_hours_old_holds_the_release(self):
-        reason, fake = self.too_recent({1796337: ["2026-11-10T09:00:00.5Z", "2026-11-12T10:30:00.5Z"]})
-        self.assertIn("under 2 hours ago", reason)
-        self.assertEqual(fake.reads[0][1], "secret")
-        self.assertTrue(fake.reads[0][0].startswith("https://api.curseforge.com/v1/mods/1796337/files"))
-
-    def test_a_file_2_hours_old_or_older_lets_the_release_go(self):
-        reason, _ = self.too_recent({1796337: ["2026-11-12T10:00:00Z", "2026-11-01T00:00:00Z"]})
-        self.assertIsNone(reason)
-
-    def test_the_newest_file_on_a_later_page_counts(self):
-        old = ["2026-10-01T00:00:00Z"] * 50
-        reason, fake = self.too_recent({1796337: [*old, "2026-11-12T11:00:00Z"]})
-        self.assertIsNotNone(reason)
-        self.assertEqual(len(fake.reads), 2)
-
-    def test_any_project_with_a_recent_file_holds_the_release(self):
-        reason, _ = self.too_recent({1: ["2026-11-01T00:00:00Z"], 2: ["2026-11-12T11:00:00Z"]}, projects=("1", "2"))
-        self.assertIn("project 2", reason)
-
-    def test_a_project_with_no_file_or_an_addon_without_a_project_is_not_recent(self):
-        self.assertIsNone(self.too_recent({})[0])
-        reason, fake = self.too_recent({}, projects=())
-        self.assertIsNone(reason)
-        self.assertEqual(fake.reads, [])
-
-    def test_a_missing_key_fails_closed(self):
-        with self.assertRaises(release.SyncError):
-            self.too_recent({1796337: []}, key=None)
-
-    def test_the_upload_token_does_not_authorize_the_core_api_read(self):
-        fake = FakeCurseForge({1796337: []})
-        with (
-            mock.patch.dict(os.environ, {"CF_API_KEY": "upload-token"}, clear=True),
-            mock.patch.object(release, "curseforge_projects", return_value=["1796337"]),
-            self.assertRaisesRegex(release.SyncError, "CURSEFORGE_CORE_API_KEY"),
-        ):
-            release.too_recent("legacy-forever", SHA, NOW, fake)
-        self.assertEqual(fake.reads, [])
-
-
 class SmokeStatusTest(unittest.TestCase):
     """The pre-release status, read the way the release gate reads it."""
 
@@ -450,9 +372,6 @@ class PlanTest(unittest.TestCase):
         fragments = mock.patch.object(release, "change_fragments", return_value=[])
         self.fragments = fragments.start()
         self.addCleanup(fragments.stop)
-        recent = mock.patch.object(release, "too_recent", return_value=None)
-        recent.start()
-        self.addCleanup(recent.stop)
 
     def plan_with_ci_jobs(self, jobs, run=None):
         run = run or ci_run("completed", "failure")
@@ -542,20 +461,6 @@ class PlanTest(unittest.TestCase):
         runs_read.assert_not_called()
         self.assertFalse(decision.release)
         self.assertIn("only the ForeverCore pin changed", decision.reason)
-
-    def test_a_consumer_with_a_file_under_24_hours_old_is_skipped(self):
-        with (
-            mock.patch.object(release, "main_head", return_value=SHA),
-            mock.patch.object(release, "read_changelog", return_value=SYNC_ENTRY),
-            mock.patch.object(release, "tag_exists", return_value=False),
-            mock.patch.object(release, "release_runs", return_value=runs({"status": "completed"})),
-            mock.patch.object(release, "ci_runs", return_value=runs(ci_run("completed", "success"))),
-            mock.patch.object(release, "build_evidence", return_value="success"),
-            mock.patch.object(release, "too_recent", return_value="CurseForge project 1 has a file under 2 hours ago"),
-        ):
-            decision = release.plan("legacy-forever")
-        self.assertFalse(decision.release)
-        self.assertIn("under 2 hours", decision.reason)
 
     def test_the_changelog_is_read_at_the_head_that_is_released(self):
         with (
@@ -668,6 +573,17 @@ class PlanTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict(os.environ, {"CURSEFORGE_CORE_API_KEY": "core-key"})
+        env.start()
+        self.addCleanup(env.stop)
+        spacing = mock.patch.object(release.release_check, "spacing_refusal", return_value=None)
+        spacing.start()
+        self.addCleanup(spacing.stop)
+        idle = mock.patch.object(release, "release_runs", return_value=runs())
+        idle.start()
+        self.addCleanup(idle.stop)
+
     def test_the_checked_in_switch_is_well_formed(self):
         record = json.loads((Path(release.__file__).resolve().parents[1] / "store-hold.json").read_text())
         self.assertIsInstance(record["held"], bool)
@@ -703,8 +619,6 @@ class MainTest(unittest.TestCase):
             mock.patch.object(release, "consumer_repos", return_value=sorted(decisions)),
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
             mock.patch.object(release, "plan", side_effect=lambda repo: decisions[repo]),
-            mock.patch.object(release, "embeds_at", return_value=False),
-            mock.patch.object(release, "release_started", return_value=None),
             mock.patch.object(release, "dispatch") as dispatched,
             contextlib.redirect_stdout(out),
         ):
@@ -714,40 +628,6 @@ class MainTest(unittest.TestCase):
         self.assertIn("legacy-forever: waiting: v1.4.3 is already released", out.getvalue())
         self.assertIn(f"skillup-forever: dispatched release.yml for v1.4.3 at {SHA}", out.getvalue())
 
-    def test_a_tag_pushed_after_the_plan_stops_the_dispatch(self):
-        out = io.StringIO()
-        with (
-            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
-            mock.patch.object(release, "consumer_repos", return_value=["legacy-forever"]),
-            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
-            mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
-            mock.patch.object(release, "embeds_at", return_value=False),
-            mock.patch.object(release, "release_runs", return_value=runs(release_run("completed", "success"))),
-            mock.patch.object(release, "tag_exists", return_value=True),
-            mock.patch.object(release, "dispatch") as dispatched,
-            contextlib.redirect_stdout(out),
-        ):
-            self.assertEqual(release.main(), 0)
-        dispatched.assert_not_called()
-        self.assertIn("legacy-forever: waiting: v1.4.3 is already released", out.getvalue())
-
-    def test_a_release_that_started_after_the_plan_stops_the_dispatch(self):
-        out = io.StringIO()
-        with (
-            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
-            mock.patch.object(release, "consumer_repos", return_value=["legacy-forever"]),
-            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
-            mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
-            mock.patch.object(release, "embeds_at", return_value=False),
-            mock.patch.object(release, "release_runs", return_value=runs(release_run("queued", None))),
-            mock.patch.object(release, "tag_exists", return_value=False),
-            mock.patch.object(release, "dispatch") as dispatched,
-            contextlib.redirect_stdout(out),
-        ):
-            self.assertEqual(release.main(), 0)
-        dispatched.assert_not_called()
-        self.assertIn("legacy-forever: waiting: release.yml is queued or running", out.getvalue())
-
     def test_a_failed_release_is_reported_and_fails_the_run_without_a_dispatch(self):
         detail = "release.yml failed at 0123456; fix it and dispatch by hand"
         out = io.StringIO()
@@ -756,7 +636,6 @@ class MainTest(unittest.TestCase):
             mock.patch.object(release, "consumer_repos", return_value=["legacy-forever"]),
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
             mock.patch.object(release, "plan", return_value=release.Decision(reason=detail, failed=True)),
-            mock.patch.object(release, "embeds_at", return_value=False),
             mock.patch.object(release, "dispatch") as dispatched,
             contextlib.redirect_stdout(out),
         ):
@@ -776,34 +655,6 @@ class MainTest(unittest.TestCase):
             self.assertEqual(release.main(), 1)
         self.assertIn("legacy-forever: failed: gh: Not Found (HTTP 404)", out.getvalue())
 
-    def test_a_curseforge_read_failure_fails_the_consumer(self):
-        key = "super-secret-core-key"
-        out = io.StringIO()
-        with (
-            mock.patch.dict(os.environ, {"GH_TOKEN": "token", "CURSEFORGE_CORE_API_KEY": key}),
-            mock.patch.object(release, "consumer_repos", return_value=["legacy-forever"]),
-            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
-            mock.patch.object(release, "main_head", return_value=SHA),
-            mock.patch.object(release, "read_changelog", return_value=SYNC_ENTRY),
-            mock.patch.object(release, "change_fragments", return_value=[]),
-            mock.patch.object(release, "tag_exists", return_value=False),
-            mock.patch.object(release, "release_runs", return_value=runs({"status": "completed"})),
-            mock.patch.object(release, "ci_runs", return_value=runs(ci_run("completed", "success"))),
-            mock.patch.object(release, "build_evidence", return_value="success"),
-            mock.patch.object(release, "curseforge_projects", return_value=["1796337"]),
-            mock.patch.object(
-                release.release_check.urllib.request,
-                "urlopen",
-                side_effect=OSError("connection reset"),
-            ),
-            mock.patch.object(release, "dispatch") as dispatched,
-            contextlib.redirect_stdout(out),
-        ):
-            self.assertEqual(release.main(), 1)
-        dispatched.assert_not_called()
-        self.assertIn("legacy-forever: failed: connection reset", out.getvalue())
-        self.assertNotIn(key, out.getvalue())
-
     def test_a_failed_dispatch_names_the_consumer_and_fails_the_run(self):
         out = io.StringIO()
         with (
@@ -811,8 +662,6 @@ class MainTest(unittest.TestCase):
             mock.patch.object(release, "consumer_repos", return_value=["legacy-forever"]),
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
             mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
-            mock.patch.object(release, "embeds_at", return_value=False),
-            mock.patch.object(release, "release_started", return_value=None),
             mock.patch.object(release, "dispatch", side_effect=release.SyncError("gh: Resource not accessible")),
             contextlib.redirect_stdout(out),
         ):
@@ -826,8 +675,6 @@ class MainTest(unittest.TestCase):
             mock.patch.object(release, "consumer_repos", return_value=["legacy-forever", "skillup-forever"]),
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
             mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
-            mock.patch.object(release, "embeds_at", return_value=False),
-            mock.patch.object(release, "release_started", return_value=None),
             mock.patch.object(
                 release,
                 "dispatch",
@@ -859,140 +706,96 @@ class MainTest(unittest.TestCase):
         self.assertIn("::error::no token access", out.getvalue())
 
 
-class EmbedFleetTest(unittest.TestCase):
-    READY = release.Decision("1.4.3", SHA, f"releases v1.4.3 at {SHA}")
+NOW = release.datetime(2026, 11, 12, 12, 0, tzinfo=release.timezone.utc)
 
-    def run_main(self, opted):
+
+def finished_run(minutes_ago):
+    finished = NOW - release.release_check.timedelta(minutes=minutes_ago)
+    return {"status": "completed", "updated_at": finished.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+class AccountSpacingTest(unittest.TestCase):
+    """A run dispatches one consumer at most, and none while the account may not upload."""
+
+    CONSUMERS = ["legacy-forever", "skillup-forever"]
+
+    def run_main(self, refusal=None, unreadable=None, release_runs=None, key="core-key"):
         out = io.StringIO()
-        heads = {repo: f"head-{repo}" for repo in release.EMBED_FLEET}
-
-        def embeds_at(repo, ref):
-            # The releasing addon is read at the commit it would release, the rest at their own main heads.
-            self.assertIn(ref, (SHA, heads[repo]) if repo == "macro-assist-forever" else (heads[repo],))
-            return opted[repo]
-
+        env = {"GH_TOKEN": "token", "CURSEFORGE_CORE_API_KEY": key}
         with (
-            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
-            mock.patch.object(release, "consumer_repos", return_value=["macro-assist-forever"]),
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(release, "consumer_repos", return_value=self.CONSUMERS),
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
-            mock.patch.object(release, "plan", return_value=self.READY),
-            mock.patch.object(release, "main_head", side_effect=lambda repo: heads[repo]),
-            mock.patch.object(release, "embeds_at", side_effect=embeds_at),
-            mock.patch.object(release, "release_started", return_value=None),
+            mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
+            mock.patch.object(release.release_check, "account_projects", side_effect=unreadable)
+            if unreadable
+            else mock.patch.object(release.release_check, "spacing_refusal", return_value=refusal),
+            mock.patch.object(release, "release_runs", side_effect=release_runs or (lambda repo: runs())),
+            mock.patch.object(release, "datetime", wraps=release.datetime) as clock,
             mock.patch.object(release, "dispatch") as dispatched,
             contextlib.redirect_stdout(out),
         ):
+            clock.now.return_value = NOW
             code = release.main()
         return code, out.getvalue(), dispatched
 
-    def test_an_opted_in_release_waits_for_the_rest_of_the_fleet_and_names_them(self):
-        opted = {repo: repo == "macro-assist-forever" for repo in release.EMBED_FLEET}
-        opted["skillup-forever"] = True
-        code, out, dispatched = self.run_main(opted)
+    def test_two_ready_consumers_yield_one_dispatch(self):
+        code, out, dispatched = self.run_main()
+        self.assertEqual(code, 0, out)
+        dispatched.assert_called_once_with("legacy-forever", "1.4.3", SHA, skip_visual_proof=False)
+        self.assertIn("skillup-forever: waiting: one release per run", out)
+
+    def test_another_projects_recent_upload_blocks_every_consumer(self):
+        code, out, dispatched = self.run_main(refusal="CurseForge project 1879286 has a file from 11:00 UTC")
         self.assertEqual(code, 0, out)
         dispatched.assert_not_called()
-        self.assertIn("macro-assist-forever: waiting: its embedded ForeverCore release waits", out)
-        missing = sorted(set(release.EMBED_FLEET) - {"macro-assist-forever", "skillup-forever"})
-        self.assertIn("not yet: " + ", ".join(missing), out)
+        for repo in self.CONSUMERS:
+            self.assertIn(f"{repo}: waiting: CurseForge project 1879286", out)
 
-    def test_an_opted_in_release_goes_once_every_addon_has_opted_in(self):
-        code, out, dispatched = self.run_main(dict.fromkeys(release.EMBED_FLEET, True))
-        self.assertEqual(code, 0, out)
-        dispatched.assert_called_once_with("macro-assist-forever", "1.4.3", SHA, skip_visual_proof=False)
+    def test_an_unreadable_project_blocks_without_printing_the_key(self):
+        code, out, dispatched = self.run_main(unreadable=OSError("HTTP 403 for core-key"))
+        self.assertEqual(code, 1, out)
+        dispatched.assert_not_called()
+        self.assertIn("::error::cannot read the account's CurseForge uploads: HTTP 403 for ***", out)
+        self.assertNotIn("core-key", out)
 
-    def test_a_consumer_not_opted_in_releases_without_reading_the_fleet(self):
-        code, out, dispatched = self.run_main(dict.fromkeys(release.EMBED_FLEET, False))
-        self.assertEqual(code, 0, out)
-        dispatched.assert_called_once_with("macro-assist-forever", "1.4.3", SHA, skip_visual_proof=False)
+    def test_a_missing_core_api_key_blocks(self):
+        code, out, dispatched = self.run_main(key="")
+        self.assertEqual(code, 1, out)
+        dispatched.assert_not_called()
+        self.assertIn("CURSEFORGE_CORE_API_KEY is not set", out)
 
-    def run_batch(self, ready, released):
-        """Every addon opted in; `ready` names those whose own plan releases now, `released` those already embedded."""
-        out = io.StringIO()
-        waiting = release.Decision(reason="waiting for ci")
-        with (
-            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
-            mock.patch.object(release, "consumer_repos", return_value=list(release.EMBED_FLEET)),
-            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
-            mock.patch.object(release, "plan", side_effect=lambda repo: self.READY if repo in ready else waiting),
-            mock.patch.object(release, "main_head", side_effect=lambda repo: f"head-{repo}"),
-            mock.patch.object(release, "embeds_at", return_value=True),
-            mock.patch.object(release, "latest_release_embeds", side_effect=lambda repo: repo in released),
-            mock.patch.object(release, "release_started", return_value=None),
-            mock.patch.object(release, "dispatch") as dispatched,
-            contextlib.redirect_stdout(out),
-        ):
-            code = release.main()
-        return code, out.getvalue(), dispatched
+    def test_an_unreadable_release_run_list_blocks(self):
+        def unreadable(repo):
+            raise release.SyncError("gh: Not Found (HTTP 404)")
 
-    def test_the_embed_releases_wait_for_every_addon_to_be_ready(self):
-        ready = set(release.EMBED_FLEET) - {"tweaks-forever"}
-        code, out, dispatched = self.run_batch(ready, set())
+        code, out, dispatched = self.run_main(release_runs=unreadable)
+        self.assertEqual(code, 1, out)
+        dispatched.assert_not_called()
+
+    def test_an_unfinished_release_of_any_repository_blocks(self):
+        for repo in (*self.CONSUMERS, release.CORE_REPO):
+            for status in ("queued", "in_progress", "waiting"):
+                with self.subTest(repo=repo, status=status):
+                    code, out, dispatched = self.run_main(
+                        release_runs=lambda read, repo=repo, status=status: (
+                            runs({"status": status}) if read == repo else runs()
+                        )
+                    )
+                    self.assertEqual(code, 0, out)
+                    dispatched.assert_not_called()
+                    self.assertIn(f"{repo}'s release.yml is queued or running", out)
+
+    def test_a_release_that_just_finished_blocks(self):
+        code, out, dispatched = self.run_main(release_runs=lambda repo: runs(finished_run(119)))
         self.assertEqual(code, 0, out)
         dispatched.assert_not_called()
-        self.assertIn("go out together; not ready yet: tweaks-forever", out)
+        self.assertIn("release.yml finished at 10:01 UTC, under 2 hours ago", out)
 
-    def test_an_addon_already_released_embedded_does_not_hold_the_batch(self):
-        ready = set(release.EMBED_FLEET) - {"tweaks-forever"}
-        code, out, dispatched = self.run_batch(ready, {"tweaks-forever"})
+    def test_a_release_finished_2_hours_ago_does_not_block(self):
+        code, out, dispatched = self.run_main(release_runs=lambda repo: runs(finished_run(120)))
         self.assertEqual(code, 0, out)
-        self.assertEqual(dispatched.call_count, len(ready))
-
-    def test_each_batch_addon_is_read_again_right_before_its_dispatch(self):
-        # The second addon's plan is already cached from the first one's batch check; its own state is still re-read.
-        log = []
-
-        def started(repo, version):
-            log.append(("read", repo))
-            return "v1.4.3 is already released" if repo == "skillup-forever" else None
-
-        def dispatcher(repo, version, commit, *, skip_visual_proof=False):
-            log.append(("dispatch", repo))
-
-        out = io.StringIO()
-        with (
-            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}),
-            mock.patch.object(release, "consumer_repos", return_value=["legacy-forever", "skillup-forever"]),
-            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
-            mock.patch.object(release, "plan", return_value=self.READY),
-            mock.patch.object(release, "main_head", side_effect=lambda repo: f"head-{repo}"),
-            mock.patch.object(release, "embeds_at", return_value=True),
-            mock.patch.object(release, "latest_release_embeds", return_value=True),
-            mock.patch.object(release, "release_started", side_effect=started),
-            mock.patch.object(release, "dispatch", side_effect=dispatcher),
-            contextlib.redirect_stdout(out),
-        ):
-            self.assertEqual(release.main(), 0, out.getvalue())
-        self.assertEqual(log, [("read", "legacy-forever"), ("dispatch", "legacy-forever"), ("read", "skillup-forever")])
-        self.assertIn("skillup-forever: waiting: v1.4.3 is already released", out.getvalue())
-
-    def test_embeds_at_without_package_as_reads_the_listed_root_toc(self):
-        files = {".pkgmeta": "ignore:\n  - tools\n", "MacroAssistForever.toc": "## X-Forever-Core-Embed: 1\n"}
-        with (
-            mock.patch.object(release, "read_file", side_effect=lambda repo, path, ref: files.get(path)),
-            mock.patch.object(release, "api_json", return_value=[{"name": "MacroAssistForever.toc"}]),
-        ):
-            self.assertTrue(release.embeds_at("macro-assist-forever", SHA))
-
-    def test_embed_hold_names_only_the_missing_addons(self):
-        self.assertIsNone(release.embed_hold(dict.fromkeys(release.EMBED_FLEET, True)))
-        self.assertTrue(release.embed_hold({}).endswith(", ".join(sorted(release.EMBED_FLEET))))
-
-    def test_embeds_at_reads_the_toc_the_policy_names(self):
-        files = {
-            ".pkgmeta": "package-as: MacroAssistForever\n",
-            "MacroAssistForever.toc": "## Interface: 16001\n## X-Forever-Core-Embed: 1\n",
-        }
-        with mock.patch.object(release, "read_file", side_effect=lambda repo, path, ref: files.get(path)):
-            self.assertTrue(release.embeds_at("macro-assist-forever", SHA))
-        files["MacroAssistForever.toc"] += "## X-Forever-Core-Embed: 0\n"
-        with mock.patch.object(release, "read_file", side_effect=lambda repo, path, ref: files.get(path)):
-            self.assertFalse(release.embeds_at("macro-assist-forever", SHA))
-
-    def test_embeds_at_fails_closed_on_a_missing_toc(self):
-        files = {".pkgmeta": "package-as: MacroAssistForever\n"}
-        with mock.patch.object(release, "read_file", side_effect=lambda repo, path, ref: files.get(path)):
-            with self.assertRaises(release.SyncError):
-                release.embeds_at("macro-assist-forever", SHA)
+        dispatched.assert_called_once()
 
 
 class ApiTest(unittest.TestCase):

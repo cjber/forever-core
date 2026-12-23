@@ -19,8 +19,11 @@ sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
   `/api/v1` endpoints from a script: Overwolf's terms forbid access "through automated or non-human means".
   Comments are the user's.
 - One project per addon; game flavors are files of that project, never projects of their own.
-- CurseForge releases of one addon are at least 2 hours apart, each with a player-facing changelog entry; a
-  reported-regression rollback is the only exception. A release whose only change is the ForeverCore pin waits
+- Any two CurseForge uploads are at least 2 hours apart across the whole account, every game together; the one
+  exception is the rollback of a regression two players reported. `release_check.py` and
+  `tools/release_consumers.py` check this against every project's newest file, but two releases started close
+  together can both pass, so start one at a time.
+- Every release has a player-facing changelog entry. A release whose only change is the ForeverCore pin waits
   for the addon's next player-facing release.
 - Donation and portfolio links sit at the bottom of the description; comments never point at other projects.
 
@@ -86,10 +89,10 @@ Every core release reaches players through each addon's own release, because eac
 highest embedded copy runs. An installed older standalone (1.15.0 and earlier) is adopted for the session instead,
 and the player sees a notice once per standalone version to update or disable it. Core's sync PR moves `tools/forever-core.txt` and the TOC field and adds `changes/forever-core-sync.md` under
 `### Changed`, never a dated pin-only release entry, so the core ships in the addon's own next player-facing release (CurseForge
-Fair Play: releases of one addon at least 2 hours apart, none for a pin-only change). `tools/release_consumers.py` skips a
-consumer whose only pending change is that fragment, and one whose newest CurseForge file is under 2 hours old. It then dispatches the addon's own
-`release.yml` once full CI on main is green, skipping it while the tag exists, a release is queued or running,
-or pending fragments remain in `changes/`. A consumer whose `CHANGELOG.md` still has notes under
+Fair Play: none for a pin-only change). `tools/release_consumers.py` skips a consumer whose only pending change is that
+fragment. Otherwise it dispatches the addon's own `release.yml` once full CI on main is green, one consumer a run,
+skipping it while the tag exists or pending fragments remain in `changes/`, and waiting while the account's spacing
+is not met or any consumer's release is queued, running or under 2 hours old. A consumer whose `CHANGELOG.md` still has notes under
 `## [Unreleased]` also defers the release; the shared bullet joins those notes. Do not delete or edit a marked entry
 by hand; a release published without the new core
 leaves that addon's zip with an old copy. The `CONSUMER_SYNC_TOKEN` secret needs Actions write on the consumers, because
@@ -97,7 +100,8 @@ dispatching their release is a workflow run.
 
 While a store pause or moderation notice stands, `store-hold.json` on ForeverCore's main holds releases: the
 dispatcher waits, `release_check.py` refuses, and `release.yml` reads the file again before it tags and before it
-uploads. Set `"held": false` only with the moderator's clearing message.
+uploads. Set `"held": false` only once the pause has cleared as the mods
+workspace's `## Store safety` says.
 
 The hold does not reach these, so push no tag and start no release for them while it stands:
 

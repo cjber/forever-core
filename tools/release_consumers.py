@@ -14,8 +14,6 @@ minutes by `.github/workflows/release-consumers.yml`, reads each consumer's `mai
   own release notes, and this release would ship them under a maintenance line;
 - the pending changes are not only the sync's own `changes/forever-core-sync.md` fragment: a release whose only
   change is the ForeverCore pin waits for the addon's next player-facing release (CurseForge Fair Play);
-- the addon's newest CurseForge file (Core API `GET /v1/mods/<id>/files`, `CURSEFORGE_CORE_API_KEY`) is at least 2
-  hours old, so releases of one addon are at least 2 hours apart;
 - the tag `vX.Y.Z` does not exist yet;
 - no `release.yml` run is queued or in progress;
 - no `release.yml` run for `main`'s head already finished with a failure, which the cron would otherwise dispatch
@@ -27,21 +25,24 @@ minutes by `.github/workflows/release-consumers.yml`, reads each consumer's `mai
   folders. A commit with neither is reported as waiting and retried by the next run, never as failed, so a release
   waits for the smoke instead of turning the job red.
 
-A consumer whose root TOC opts in to the embedded core (`## X-Forever-Core-Embed: 1`) at the commit it would release
-also waits until every addon in `EMBED_FLEET` has opted in on its own `main`, and the wait names the ones that have not.
-Until then another addon's zip still ships the shared top-level `ForeverCore` folder. Once all have opted in, the embed
-releases still go out as one batch: none is dispatched until every fleet addon is either ready to release in this run
-or already has an embedded release published, so no addon ships its embed build alone while another waits on CI
-(docs/dependency-transition.md, "Packaging"). Each consumer's own `release.yml` runs `forever_tools.fleet` too, so a
-hand-run release or a pushed tag holds the same way.
+A run dispatches one consumer at most, because any two CurseForge uploads are at least 2 hours apart across the whole
+account, every game together (the cjber/mods `## Store safety` rule). It dispatches none unless both of these hold,
+and a read they need that fails is an error that dispatches nothing:
+
+- the newest CurseForge file of every project the account owns is at least 2 hours old
+  (`forever_tools.release_check.spacing_refusal`, `CURSEFORGE_CORE_API_KEY`);
+- no `release.yml` run of any consumer or of ForeverCore is queued or running, or finished under 2 hours ago, since the
+  Core API may not list what it uploaded yet.
+
+The consumers that were ready but not dispatched are reported as waiting, and a later run takes the next one.
 
 The consumers are discovered the same way `tools/sync_consumer_prs.py` discovers them, so a new addon needs no edit
 here. The run dispatches only, never tags or writes, so it is idempotent and safe on a 20-minute schedule: a consumer
 whose release is queued, running or published is reported as waiting, and one whose release already failed at main's
 head is reported as failed and turns the job red, so the cron does not retry that failure every 20 minutes. `main`'s
 head is read first and the changelog at that exact commit, then the same commit is dispatched, so a merge landing
-mid-run cannot release notes it does not carry. The release runs and the tag are read again immediately before each
-dispatch, so a release that started since the plan is reported as waiting instead of started twice.
+mid-run cannot release notes it does not carry. The release runs are read after the CurseForge files, immediately
+before the dispatch, so a release that started since the plan makes it wait instead of starting beside it.
 
     python3 tools/release_consumers.py
 
@@ -59,15 +60,16 @@ import sys
 import tarfile
 import tempfile
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Run as a script, nothing has put the addon skill pack's tooling on the path yet.
 TOOLING = Path(__file__).resolve().parent.parent / ".agents/skills/wow-forever-addon/tooling"
 sys.path.insert(0, str(TOOLING))
 
-from forever_tools import fleet, release_check, visual_proof  # noqa: E402
+from forever_tools import release_check, visual_proof  # noqa: E402
 from sync_consumer_prs import (  # noqa: E402
+    CORE_REPO,
     OWNER,
     SyncError,
     api_json,
@@ -86,17 +88,7 @@ CI_WORKFLOW = "ci.yml"
 VISUAL_PROOF_JOB = "visual-proof"
 # The commit status that records a commit's pre-release checks, posted ahead of a release.
 SMOKE_CONTEXT = "headless-smoke"
-# The published addons that embed ForeverCore under Libs/ForeverCore (`forever_tools.fleet`, which each consumer's own
-# release also runs). While any of them still ships the shared top-level ForeverCore folder, removing or downgrading
-# that addon rolls core back under the others (cjber/forever-core#448).
-EMBED_FLEET = fleet.EMBED_FLEET
-# CurseForge releases of one addon are at least this far apart (the cjber/mods `## Store safety` rule).
-CF_MIN_AGE = timedelta(hours=2)
-PROJECT_ID = re.compile(r"^##\s*X-Curse-Project-ID\s*:\s*(\d+)\s*$", re.MULTILINE)
 HEADING = re.compile(r"^## \[(?P<version>\d+\.\d+\.\d+)\][^\r\n]*$", re.MULTILINE)
-# The waiting reasons for a release that already started, shared by the plan and the re-read before its dispatch.
-PENDING_REASON = f"{RELEASE_WORKFLOW} is queued or running"
-RELEASED_REASON = "v{version} is already released"
 
 
 class DispatchForbidden(SyncError):
@@ -210,7 +202,7 @@ def decide(
     if changes_pending:
         return Decision(reason=f"change notes in changes/ sit above v{version}; its own release ships them")
     if release_pending:
-        return Decision(reason=PENDING_REASON)
+        return Decision(reason=f"{RELEASE_WORKFLOW} is queued or running")
     if release_failed and head is not None:
         # Before the tag: a release tags its commit before it uploads, so a failed upload leaves a tag behind.
         return Decision(
@@ -218,7 +210,7 @@ def decide(
             failed=True,
         )
     if tag_exists:
-        return Decision(reason=RELEASED_REASON.format(version=version))
+        return Decision(reason=f"v{version} is already released")
     if head is None:
         return Decision(reason="main has no head commit")
     if ci_state != "completed/success":
@@ -250,38 +242,6 @@ def read_changelog(repo: str, ref: str) -> str | None:
     return read_file(repo, CHANGELOG, ref)
 
 
-def embeds_at(repo: str, ref: str) -> bool:
-    """Whether the consumer's root TOC at `ref` opts in to the embedded core (`forever_tools.fleet.opted_in`).
-
-    The root TOC is the one the packager names, as every other reader resolves it. A policy or TOC that cannot be read
-    is a SyncError, never a pass, so the gate fails closed.
-    """
-
-    def list_tocs():
-        listing = api_json(f"repos/{OWNER}/{repo}/contents?ref={ref}")
-        return [entry["name"] for entry in listing if entry.get("name", "").endswith(".toc")]
-
-    try:
-        return fleet.opted_in(lambda path: read_file(repo, path, ref), list_tocs)
-    except fleet.FleetUnreadable as error:
-        raise SyncError(f"{repo} at {ref[:7]}: {error}") from None
-
-
-def latest_release_embeds(repo: str) -> bool:
-    """Whether the consumer's latest published release already embeds core, so the batch does not wait for it."""
-    result = gh("api", f"repos/{OWNER}/{repo}/releases/latest", "--jq", ".tag_name", check=False)
-    tag = result.stdout.strip() if result.returncode == 0 else ""
-    return bool(tag) and embeds_at(repo, tag)
-
-
-def embed_hold(opted: dict[str, bool]) -> str | None:
-    """Why an opted-in consumer's release waits, naming every `EMBED_FLEET` addon not opted in yet, or None."""
-    missing = sorted(repo for repo in EMBED_FLEET if not opted.get(repo))
-    if not missing:
-        return None
-    return "its embedded ForeverCore release waits until every Forever addon opts in; not yet: " + ", ".join(missing)
-
-
 def change_fragments(repo: str, ref: str) -> list[str]:
     """The names of the markdown fragments in `changes/` at `ref`."""
     result = gh("api", f"repos/{OWNER}/{repo}/contents/changes?ref={ref}", check=False)
@@ -301,44 +261,6 @@ def change_fragments(repo: str, ref: str) -> list[str]:
     ]
 
 
-def curseforge_projects(repo: str, ref: str) -> list[str]:
-    """The CurseForge project ids the consumer's root TOCs name at `ref`; none for an addon only on GitHub."""
-    listing = api_json(f"repos/{OWNER}/{repo}/contents?ref={ref}")
-    projects = set()
-    for entry in listing:
-        if entry.get("name", "").endswith(".toc"):
-            projects.update(PROJECT_ID.findall(read_file(repo, entry["name"], ref) or ""))
-    return sorted(projects)
-
-
-def newest_file_date(project: str, key: str, get=release_check.curseforge_get) -> datetime | None:
-    """When the project's newest file was uploaded, or None when it has no file. Reads every page of the listing."""
-    newest = None
-    for item in release_check.curseforge_files(project, key, get):
-        uploaded = datetime.fromisoformat(item["fileDate"].replace("Z", "+00:00"))
-        newest = uploaded if newest is None or uploaded > newest else newest
-    return newest
-
-
-def too_recent(repo: str, ref: str, now: datetime | None = None, get=release_check.curseforge_get) -> str | None:
-    """Why the consumer's release waits for a CurseForge file under 2 hours old, or None when it may go.
-
-    A missing `CURSEFORGE_CORE_API_KEY` is a SyncError, never a pass, so the 2 hour rule fails closed.
-    """
-    projects = curseforge_projects(repo, ref)
-    if not projects:
-        return None
-    key = os.environ.get("CURSEFORGE_CORE_API_KEY")
-    if not key:
-        raise SyncError("CURSEFORGE_CORE_API_KEY is not set; cannot check the newest CurseForge file's age")
-    now = now or datetime.now(timezone.utc)
-    for project in projects:
-        uploaded = newest_file_date(project, key, get)
-        if uploaded is not None and now - uploaded < CF_MIN_AGE:
-            return f"CurseForge project {project} has a file from {uploaded:%Y-%m-%d %H:%M} UTC, under 2 hours ago"
-    return None
-
-
 def tag_exists(repo: str, tag: str) -> bool:
     """Whether the consumer already has `tag`; an API failure other than 404 is a SyncError."""
     result = gh("api", f"repos/{OWNER}/{repo}/git/ref/tags/{tag}", "--silent", check=False)
@@ -353,20 +275,6 @@ def tag_exists(repo: str, tag: str) -> bool:
 def release_runs(repo: str) -> dict:
     """The consumer's recent `release.yml` runs, newest first."""
     return api_json(f"repos/{OWNER}/{repo}/actions/workflows/{RELEASE_WORKFLOW}/runs?per_page=20")
-
-
-def release_started(repo: str, version: str) -> str | None:
-    """Why `version`'s release already started, or None when neither its run nor its tag exists yet.
-
-    A plan can be a minute old by the time its consumer is dispatched, and a sweep can push the version's tag in
-    between, so both reads are made again right before the dispatch: a started release waits instead of being
-    started twice.
-    """
-    if has_pending_release(release_runs(repo)):
-        return PENDING_REASON
-    if tag_exists(repo, f"v{version}"):
-        return RELEASED_REASON.format(version=version)
-    return None
 
 
 def main_head(repo: str) -> str:
@@ -499,9 +407,30 @@ def plan(repo: str) -> Decision:
         state = "completed/success"
     smoke = build_evidence(repo, head) if state == "completed/success" else "missing"
     decision = decide(changelog, head, False, False, state, smoke=smoke)
-    if decision.release and (recent := too_recent(repo, head)):
-        return Decision(reason=recent)
     return replace(decision, skip_visual_proof=True) if decision.release and skip_visual_proof else decision
+
+
+def recent_release(repos: list[str], now: datetime) -> str | None:
+    """Why no release may start yet: a `release.yml` run of one of `repos` is unfinished or under 2 hours old."""
+    for repo in repos:
+        runs = release_runs(repo)
+        if has_pending_release(runs):
+            return f"{repo}'s {RELEASE_WORKFLOW} is queued or running"
+        for run in runs["workflow_runs"]:
+            finished = datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00"))
+            if now - finished < release_check.CF_SPACING:
+                return f"{repo}'s {RELEASE_WORKFLOW} finished at {finished:%H:%M} UTC, under 2 hours ago"
+    return None
+
+
+def account_wait(consumers: list[str]) -> str | None:
+    """Why the account may not upload now, or None. A read that fails raises, so the run dispatches nothing."""
+    key = os.environ.get("CURSEFORGE_CORE_API_KEY")
+    if not key:
+        raise SyncError("CURSEFORGE_CORE_API_KEY is not set; cannot check the account's newest CurseForge file")
+    now = datetime.now(timezone.utc)
+    # The runs last: they are what can change between the plan and the dispatch.
+    return release_check.spacing_refusal(key, now) or recent_release([*consumers, CORE_REPO], now)
 
 
 def dispatch(repo: str, version: str, commit: str, *, skip_visual_proof: bool = False) -> None:
@@ -529,7 +458,7 @@ def dispatch(repo: str, version: str, commit: str, *, skip_visual_proof: bool = 
 
 
 def main() -> int:
-    """Release every consumer that is ready, print one line per consumer, and fail on an error or a failed release."""
+    """Release one ready consumer at most, print one line per consumer, and fail on an error or a failed release."""
     if not os.environ.get("GH_TOKEN"):
         print("::notice::CONSUMER_SYNC_TOKEN is not set; skipping the consumer release check.")
         return 0
@@ -538,71 +467,56 @@ def main() -> int:
         return 0
 
     try:
-        repos = consumer_repos(discover_tooling_repos())
-    except SyncError as error:
+        repos = consumer_repos(discover_tooling_repos(strict=True))
+    except (SyncError, json.JSONDecodeError) as error:
         print(f"::error::{error}")
         return 1
 
     failed = 0
-    forbidden = 0
-    opted: dict[str, bool] | None = None
-    batch: str | None = None
-    plans: dict[str, Decision] = {}
-
-    def plan_of(name: str) -> Decision:
-        if name not in plans:
-            plans[name] = plan(name)
-        return plans[name]
-
+    ready: list[tuple[str, Decision]] = []
     for repo in repos:
         try:
-            decision = plan_of(repo)
-            if decision.failed:
-                failed += 1
-                print(f"{repo}: failed: {decision.reason}")
-                continue
-            if not decision.release:
-                print(f"{repo}: waiting: {decision.reason}")
-                continue
-            if embeds_at(repo, decision.commit):
-                # Read once per run, and only when an opted-in release is otherwise ready; this addon counts as the
-                # commit it would release.
-                if opted is None:
-                    opted = {name: embeds_at(name, main_head(name)) for name in EMBED_FLEET}
-                hold = embed_hold({**opted, repo: True})
-                if not hold:
-                    # Every addon has opted in: the batch goes only when every other one is ready now or already
-                    # shipped its embedded release.
-                    if batch is None:
-                        waiting = [
-                            name
-                            for name in EMBED_FLEET
-                            if name != repo and not plan_of(name).release and not latest_release_embeds(name)
-                        ]
-                        batch = (
-                            "the embedded ForeverCore releases go out together; not ready yet: " + ", ".join(waiting)
-                            if waiting
-                            else ""
-                        )
-                    hold = batch or None
-                if hold:
-                    print(f"{repo}: waiting: {hold}")
-                    continue
-            started = release_started(repo, decision.version)
-            if started:
-                print(f"{repo}: waiting: {started}")
-                continue
-            dispatch(repo, decision.version, decision.commit, skip_visual_proof=decision.skip_visual_proof)
-        except DispatchForbidden:
-            forbidden += 1
-            print(f"::error::CONSUMER_SYNC_TOKEN lacks Actions: Read and write on {OWNER}/{repo}")
-            continue
+            decision = plan(repo)
         except (SyncError, json.JSONDecodeError, OSError, KeyError, TypeError) as error:
             failed += 1
             print(f"{repo}: failed: {error}")
             continue
-        print(f"{repo}: dispatched {RELEASE_WORKFLOW} for v{decision.version} at {decision.commit}")
-    return int(failed > 0 or forbidden > 0)
+        if decision.release:
+            ready.append((repo, decision))
+        elif decision.failed:
+            failed += 1
+            print(f"{repo}: failed: {decision.reason}")
+        else:
+            print(f"{repo}: waiting: {decision.reason}")
+
+    if not ready:
+        return int(failed > 0)
+    try:
+        wait = account_wait(repos)
+    except (SyncError, OSError, KeyError, TypeError, ValueError) as error:
+        failed += 1
+        print(f"::error::{error}")
+        wait = "the account's uploads could not be read"
+
+    for repo, decision in ready:
+        if wait:
+            print(f"{repo}: waiting: {wait}")
+            continue
+        try:
+            dispatch(repo, decision.version, decision.commit, skip_visual_proof=decision.skip_visual_proof)
+        except DispatchForbidden:
+            # Nothing started, so the next ready consumer may have the slot.
+            failed += 1
+            print(f"::error::CONSUMER_SYNC_TOKEN lacks Actions: Read and write on {OWNER}/{repo}")
+            continue
+        except (SyncError, OSError) as error:
+            failed += 1
+            print(f"{repo}: failed: {error}")
+        else:
+            print(f"{repo}: dispatched {RELEASE_WORKFLOW} for v{decision.version} at {decision.commit}")
+        # One attempt per run, since a dispatch that reported an error may still have started.
+        wait = "one release per run"
+    return int(failed > 0)
 
 
 if __name__ == "__main__":
