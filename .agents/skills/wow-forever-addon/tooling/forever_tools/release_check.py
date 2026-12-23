@@ -284,7 +284,8 @@ def spacing_refusal(key: str, now: datetime | None = None, own: Iterable[str] = 
         with ThreadPoolExecutor(8) as pool:
             listings = pool.map(listing, projects)
             uploads = [
-                (datetime.fromisoformat(item["fileDate"].replace("Z", "+00:00")), project)
+                # The fraction has any number of digits, which Python 3.10 cannot parse; the seconds are enough.
+                (datetime.fromisoformat(item["fileDate"][:19] + "+00:00"), project)
                 for project, files in zip(projects, listings, strict=True)
                 for item in files
             ]
