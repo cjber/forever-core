@@ -1,0 +1,4 @@
+## Interface: 120107
+## Title: SimExerciseFlavorOnly
+## OptionalDeps: ForeverCore
+Standard.lua

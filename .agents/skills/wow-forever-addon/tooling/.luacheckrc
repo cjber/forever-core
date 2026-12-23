@@ -3,7 +3,7 @@ std = "lua51"
 max_line_length = 120
 files["tests/sim/fixtures"] = {
 	allow_defined_top = true,
-	globals = { "SimTrackerDB", "SimSecureFrame" },
+	globals = { "SimTrackerDB", "SimSecureFrame", "SimFlavorTrace", "_G" },
 	read_globals = {
 		"C_Map",
 		"C_UI",
@@ -19,6 +19,5 @@ files["tests/sim/fixtures"] = {
 		"MapCanvasDataProviderMixin",
 		"UIParent",
 		"WorldMapFrame",
-		"_G",
 	},
 }

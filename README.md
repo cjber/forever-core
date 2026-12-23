@@ -29,6 +29,7 @@ Forever addons use it for:
   `/forever debug off` puts the client's settings back, so a player can attach what the report needs without a
   developer's addon.
 - **Shared tabs, settings and logs.** Addons share the world map quest log tabs, settings layout, error journal and debug log.
+- **Client flavor detection.** `ForeverCore.flavor` names the client the addon is running on: `forever`, `retail`, `mists`, `anniversary` or `classic`, with nil on an unknown client.
 
 The column can wear an optional dark background from any section's right-click menu, drawn with the game's own tooltip
 background art. It offers off, 25%, 50%, 75% or 100%, and starts off, so a player who reads the tracker fine over dark
@@ -52,7 +53,10 @@ the same diagnostic the addons print from their own slash commands.
 ## Development
 
 The repo also owns a reusable offline UI mock renderer in [`tools/wowmock/`](tools/wowmock/README.md) and the Discord
-release digest in [`tools/discord_digest.py`](tools/discord_digest.py). Every tool pin lives in `tools/toolchain.json` and is
+release digest in [`tools/discord_digest.py`](tools/discord_digest.py). The forever simulator selects a client flavor
+with `Sim.new{ flavor = ... }`, a scenario's `{ flavor = ... }`, `--flavor=NAME` or `FOREVER_SIM_FLAVOR`; see
+[`forever_sim/README.md`](.agents/skills/wow-forever-addon/tooling/forever_sim/README.md#client-flavors). Every tool
+pin lives in `tools/toolchain.json` and is
 installed by `.github/actions/toolchain` from the manifest of whichever repository calls it; a daily `bump-toolchain`
 workflow moves them, and an hourly `dependabot-merge` job arms auto-merge for Dependabot's patch and minor updates in
 this repo and every Forever addon, while a major waits for review.

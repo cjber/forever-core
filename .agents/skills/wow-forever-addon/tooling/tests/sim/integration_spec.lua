@@ -3,6 +3,7 @@
 -- breaks in game must fail here, and its fix must pass.
 local here = debug.getinfo(1, "S").source:match("^@(.*[/\\])") or "./"
 local Sim = dofile(here .. "../../forever_sim/sim.lua")
+local Loader = require("loader")
 local fixtures = here .. "fixtures/"
 
 local passed, failed = 0, 0
@@ -818,6 +819,70 @@ test("unit power timers terminate at the end of the configured list", function()
 	eq(Secret.unwrap(auraID), 40, "aura ID")
 	eq(select("#", sim.G.UnitPowerBarTimerInfo("player", 2)), 0, "end of timers")
 	eq(select("#", sim.G.UnitPowerBarTimerInfo("target", 1)), 0, "unknown unit")
+end)
+
+test("each client flavor loads only its TOC conditions, folders and suffix", function()
+	local cases = {
+		forever = {
+			project = 18,
+			interface = 16001,
+			selected = "Camelot",
+			files = "shared,family:Mainline,game:Camelot,Forever,ForeverAlias,Mainline,NotClassic",
+		},
+		retail = {
+			project = 1,
+			interface = 120107,
+			selected = "Standard",
+			files = "shared,family:Mainline,game:Standard,Standard,Mainline,NotCamelot,NotClassic",
+		},
+		mists = {
+			project = 19,
+			interface = 50504,
+			selected = "Mists",
+			files = "shared,family:Classic,game:Mists,Classic,Mists,NotCamelot",
+		},
+		anniversary = {
+			project = 5,
+			interface = 20506,
+			selected = "TBC",
+			files = "shared,family:Classic,game:TBC,Classic,TBC,NotCamelot",
+		},
+		classic = {
+			project = 2,
+			interface = 11509,
+			selected = "Vanilla",
+			files = "shared,family:Classic,game:Vanilla,Classic,Vanilla,NotCamelot",
+		},
+	}
+	for name, want in pairs(cases) do
+		local sim = Sim.new({ blizzard = {}, flavor = name })
+		sim:addon(fixtures .. "SimFlavor", "SimFlavor")
+		sim:addon(fixtures .. "SimFlavorToc", "SimFlavorToc")
+		sim:login()
+		eq(sim.flavor, name, name .. " sim flavor")
+		eq(sim.G.WOW_PROJECT_ID, want.project, name .. " WOW_PROJECT_ID")
+		local _, _, _, interface = sim.G.GetBuildInfo()
+		eq(interface, want.interface, name .. " GetBuildInfo interface")
+		eq(table.concat(sim.G.SimFlavorTrace or {}, ","), want.files, name .. " loaded files")
+		eq(sim.G.SimFlavorTocSelected, want.selected, name .. " TOC suffix")
+		eq(sim.loader.addons.SimFlavor.loaded, true, name .. " root addon loads")
+	end
+	local flavor = Loader.flavor("retail")
+	eq(flavor.interface, 120107, "loader flavor interface")
+end)
+
+test("loader resolves suffix-only roots and rejects incompatible-only TOCs", function()
+	local dir = fixtures .. "SimFlavorClassicOnly"
+	eq(Loader.addonBaseName(dir), "SimFlavorClassicOnly", "suffix-only addon base")
+	eq(Loader.tocName("SimFlavorClassicOnly_Classic.toc"), "SimFlavorClassicOnly", "base strip")
+	eq(Loader.findToc(dir, "SimFlavorClassicOnly", "classic"), dir .. "/SimFlavorClassicOnly_Classic.toc")
+	eq(Loader.findToc(dir, "SimFlavorClassicOnly", "retail"), nil, "Retail rejects a Classic-only directory")
+	eq(Loader.findToc(dir, "DifferentBase", "forever"), nil, "alternate basename rejects incompatible suffix")
+	eq(
+		Loader.findToc(fixtures .. "SimFlavorToc", "SimFlavorToc", "retail"),
+		fixtures .. "SimFlavorToc/SimFlavorToc_Standard.toc",
+		"exact Retail suffix"
+	)
 end)
 
 print(string.format("integration_spec: %d passed, %d failed", passed, failed))

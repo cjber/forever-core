@@ -31,8 +31,8 @@ def ranges(points):
 
 
 def allowed(conditions):
-    """Mirror forever_sim.loader.allowed for the Camelot/Mainline game."""
-    game_types = {"camelot", "mainline"}
+    """Mirror forever_sim.loader.allowed for the Forever flavor (Camelot/Mainline)."""
+    game_types = {"camelot", "forever", "mainline"}
     for kind, value in re.findall(r"\[([A-Za-z]+)\s+([^\]]*)\]", conditions):
         tokens = set(re.split(r"[,\s]+", value.lower()))
         if kind == "AllowLoadGameType" and not tokens & game_types:
@@ -50,7 +50,7 @@ def xml_paths(ui):
     addons = {}
     for directory in sorted(base.glob("Blizzard_*")):
         candidates = [
-            directory / f"{directory.name}{suffix}.toc" for suffix in ("_Camelot", "_Mainline", "_Vanilla", "")
+            directory / f"{directory.name}{suffix}.toc" for suffix in ("_Camelot", "_Forever", "_Mainline", "")
         ]
         toc = next((p for p in candidates if p.is_file()), None)
         if toc is None:

@@ -1,0 +1,4 @@
+## Interface: 16001
+## Title: SimExerciseFlavorOnly
+## OptionalDeps: Questie
+Camelot.lua
