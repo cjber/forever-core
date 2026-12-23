@@ -4,7 +4,8 @@ The repository is the source of truth for every store page: name, summary, descr
 script reads the live CurseForge page through the CurseForge Core API and the live Modrinth project through the
 Modrinth API, compares each field with the repository, and names every field that differs. CurseForge has no API to
 write a page, so its drift goes to one issue labelled `store-drift` for the coordinator to apply by hand. Modrinth
-drift in the text fields is fixed in place with `--sync-modrinth` once the project is approved.
+drift in the text fields is fixed in place with `--sync-modrinth` once the project is approved; Modrinth writes
+are paused while `MODRINTH_WRITES_PAUSED` is True.
 
 Where each field comes from:
 
@@ -63,6 +64,9 @@ ISSUE_LABEL = "store-drift"
 ISSUE_TITLE = "Store pages differ from the repository"
 # Modrinth moderators review a project's text while it is a draft or in review, so CI only edits approved projects.
 MODRINTH_SYNCED = {"approved", "unlisted", "private", "archived"}
+# All Modrinth writes are paused (cjber/mods#70); lifting the pause is setting this to False, then repinning callers
+# of the store-drift action.
+MODRINTH_WRITES_PAUSED = True
 # Mean per-channel difference, out of 255, at 32x32 px. Store re-encoding (WebP, JPEG, resizing) moves two copies of
 # one image by a few levels; two different screenshots differ by tens. A threshold is the right test here because the
 # stores never keep the uploaded bytes.
@@ -365,6 +369,8 @@ class Stores:
         return json.loads(get(f"https://api.modrinth.com/v2/project/{project}", self.auth()))
 
     def modrinth_patch(self, project: str, fields: dict) -> None:
+        if MODRINTH_WRITES_PAUSED:
+            raise StoreError("Modrinth writes are paused")
         if not self.modrinth_token:
             raise StoreError("set MODRINTH_TOKEN to sync Modrinth")
         request = Request(
@@ -453,7 +459,7 @@ def check_modrinth(copy: Copy, root: Path, stores: Stores, sync: bool) -> tuple[
     project = stores.modrinth(copy.modrinth_id)
     text = modrinth_text_drift(copy, project)
     synced: list[str] = []
-    if sync and text and project.get("status") in MODRINTH_SYNCED:
+    if sync and not MODRINTH_WRITES_PAUSED and text and project.get("status") in MODRINTH_SYNCED:
         want = modrinth_fields(copy)
         stores.modrinth_patch(copy.modrinth_id, {field: want[field] for field in text})
         synced = sorted(text)
@@ -502,7 +508,7 @@ def report(copy: Copy, found: list[Drift]) -> str:
         "The repository is the source of truth: fix whichever side is wrong. A repository change goes through a PR. On",
         "CurseForge the coordinator applies the repository copy through fastbrowse, one page at a time. On Modrinth CI",
         "syncs the name, summary, description and links once the project is approved, and the coordinator uploads the",
-        "icon and gallery through the Modrinth API.",
+        "icon and gallery through the Modrinth API. Modrinth writes are paused while MODRINTH_WRITES_PAUSED is True.",
         "",
         "The store-drift workflow updates this issue when the drift changes and closes it once the pages match.",
     ]
