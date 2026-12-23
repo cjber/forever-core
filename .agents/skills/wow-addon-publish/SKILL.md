@@ -23,7 +23,8 @@ sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
   exception is the rollback of a regression two players reported. `release_check.py` and
   `tools/release_consumers.py` check this against every project's newest file. Other upload routes are not
   checked, two releases started close together can both pass, and the check has no rollback override, so start
-  one at a time.
+  one at a time. A consumer addon enforces it only once it has synced this tooling, so land the consumer syncs
+  before the store hold is lifted.
 - Every release has a player-facing changelog entry. A release whose only change is the ForeverCore pin waits
   for the addon's next player-facing release.
 - Donation and portfolio links sit at the bottom of the description; comments never point at other projects.
