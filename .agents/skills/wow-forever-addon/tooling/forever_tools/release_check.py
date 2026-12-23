@@ -271,7 +271,7 @@ def spacing_refusal(key: str, now: datetime | None = None, own: Iterable[str] = 
     """
 
     def listing(project: int) -> list[dict]:
-        files = curseforge_files(project, key)
+        files = curseforge_files(str(project), key)
         if not files:
             # The API hides the files of an unapproved project, so only a new (1) or approved (4) one is quiet.
             status = curseforge_get(f"{CF_API}/mods/{project}", key)["data"]["status"]
