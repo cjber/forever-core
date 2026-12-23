@@ -13,8 +13,7 @@ from pathlib import Path
 from check_consumers import read_pkgmeta, remote_json, root_toc
 
 # check_consumers loads the producer tooling onto sys.path.
-from forever_tools import core_archive, core_pin  # noqa: E402
-from release_consumers import CF_FILES, curseforge_get
+from forever_tools import core_archive, core_pin, release_check  # noqa: E402
 from released_consumers import (
     OWNER,
     ReleasedError,
@@ -58,19 +57,12 @@ def moment(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-def curseforge_asset(project, *, key=None, fetch=curseforge_get):
+def curseforge_asset(project, *, key=None, fetch=release_check.curseforge_get):
     """Resolve the newest stable Forever file players can download from this project, through the Core API."""
     key = key or os.environ.get("CURSEFORGE_CORE_API_KEY")
     if not key:
         raise ReleasedError("CURSEFORGE_CORE_API_KEY is not set; cannot read the CurseForge files")
-    files = []
-    index = 0
-    while True:
-        page = fetch(CF_FILES.format(project=project, index=index), key)
-        files.extend(page["data"])
-        index = len(files)
-        if not page["data"] or index >= page["pagination"]["totalCount"]:
-            break
+    files = release_check.curseforge_files(project, key, fetch)
     stable = [
         item
         for item in files

@@ -268,7 +268,7 @@ NOW = release.datetime(2026, 11, 12, 12, 0, tzinfo=release.timezone.utc)
 class CurseForgeAgeTest(unittest.TestCase):
     def too_recent(self, files, key="secret", projects=("1796337",)):
         fake = FakeCurseForge(files)
-        env = {"CF_API_KEY": key} if key else {}
+        env = {"CURSEFORGE_CORE_API_KEY": key} if key else {}
         with (
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(release, "curseforge_projects", return_value=list(projects)),
@@ -304,6 +304,16 @@ class CurseForgeAgeTest(unittest.TestCase):
     def test_a_missing_key_fails_closed(self):
         with self.assertRaises(release.SyncError):
             self.too_recent({1796337: []}, key=None)
+
+    def test_the_upload_token_does_not_authorize_the_core_api_read(self):
+        fake = FakeCurseForge({1796337: []})
+        with (
+            mock.patch.dict(os.environ, {"CF_API_KEY": "upload-token"}, clear=True),
+            mock.patch.object(release, "curseforge_projects", return_value=["1796337"]),
+            self.assertRaisesRegex(release.SyncError, "CURSEFORGE_CORE_API_KEY"),
+        ):
+            release.too_recent("legacy-forever", SHA, NOW, fake)
+        self.assertEqual(fake.reads, [])
 
 
 class SmokeStatusTest(unittest.TestCase):
@@ -765,6 +775,34 @@ class MainTest(unittest.TestCase):
         ):
             self.assertEqual(release.main(), 1)
         self.assertIn("legacy-forever: failed: gh: Not Found (HTTP 404)", out.getvalue())
+
+    def test_a_curseforge_read_failure_fails_the_consumer(self):
+        key = "super-secret-core-key"
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "token", "CURSEFORGE_CORE_API_KEY": key}),
+            mock.patch.object(release, "consumer_repos", return_value=["legacy-forever"]),
+            mock.patch.object(release, "discover_tooling_repos", return_value=set()),
+            mock.patch.object(release, "main_head", return_value=SHA),
+            mock.patch.object(release, "read_changelog", return_value=SYNC_ENTRY),
+            mock.patch.object(release, "change_fragments", return_value=[]),
+            mock.patch.object(release, "tag_exists", return_value=False),
+            mock.patch.object(release, "release_runs", return_value=runs({"status": "completed"})),
+            mock.patch.object(release, "ci_runs", return_value=runs(ci_run("completed", "success"))),
+            mock.patch.object(release, "build_evidence", return_value="success"),
+            mock.patch.object(release, "curseforge_projects", return_value=["1796337"]),
+            mock.patch.object(
+                release.release_check.urllib.request,
+                "urlopen",
+                side_effect=OSError("connection reset"),
+            ),
+            mock.patch.object(release, "dispatch") as dispatched,
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(release.main(), 1)
+        dispatched.assert_not_called()
+        self.assertIn("legacy-forever: failed: connection reset", out.getvalue())
+        self.assertNotIn(key, out.getvalue())
 
     def test_a_failed_dispatch_names_the_consumer_and_fails_the_run(self):
         out = io.StringIO()

@@ -27,14 +27,15 @@ sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
 Never enter passwords, API keys or tokens into a page, never log in for the user, never print a secret.
 If a token is missing, ask the user to run, in their own terminal (not `!`: it has no TTY, so gh's hidden
 prompt reads empty stdin and stores an empty secret), `gh secret set <NAME> -R <owner>/<repo>`, or
-`--body "$VAR"` when the key is in a variable. The name is exactly `CF_API_KEY`. An empty secret shows as a blank
-rather than `***` in the release log.
+`--body "$VAR"` when the key is in a variable. The upload token's name is exactly `CF_API_KEY`, and the Core API read
+key's is `CURSEFORGE_CORE_API_KEY`. An empty secret shows as a blank rather than `***` in the release log.
 
 ## 1. Repo prerequisites
 
 - `.github/workflows/release.yml` on `push: tags: ["v*"]` running `BigWigsMods/packager` (pinned by SHA)
   with `CF_API_KEY` and `GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}`, and
-  `permissions: contents: write`. Copy it from `cjber/skillup-forever` rather than writing one.
+  `permissions: contents: write`. Copy it from `cjber/skillup-forever` rather than writing one. `release.yml` also
+  needs `CURSEFORGE_CORE_API_KEY`, a Core API key for reads, distinct from the `CF_API_KEY` upload token.
 - Release notes = this version's rendered changelog entry (`tools/changelog.py <tag>`, also in skillup-forever),
   prose style, `## [x.y.z] - YYYY-MM-DD` headings. API changes go under an optional `### For addon authors`
   subsection after the player bullets; the notes carry it to GitHub and CurseForge as written.

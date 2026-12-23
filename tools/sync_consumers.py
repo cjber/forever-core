@@ -21,9 +21,10 @@ so a release-prep PR with a stale pin fails before tagging while normal PRs stay
 version step (`forever_tools.toc_version`) above each package build in the release and CI workflows, so the zip's TOC
 never carries the tag's `v`, wraps each package build in the Addon Gazette steps when the root TOC sets
 `## X-AddonGazette: 1` (and unwraps it when the TOC drops the line), sets the `package: speedpatrol@X` line of each
-speedpatrol workflow to the version tools/toolchain.json pins, and removes the retired Wago store metadata,
-upload credential and store links from consumer-owned publishing files. It also adds `CLAUDE.md` to each consumer's
-`.pkgmeta` ignore list, straight after `AGENTS.md`, because the pointer file must never ship.
+speedpatrol workflow to the version tools/toolchain.json pins, puts the store hold before the tag step and each upload
+and passes `CURSEFORGE_CORE_API_KEY` to every release-check step in the release workflow, and removes the retired Wago
+store metadata, upload credential and store links from consumer-owned publishing files. It also adds `CLAUDE.md` to
+each consumer's `.pkgmeta` ignore list, straight after `AGENTS.md`, because the pointer file must never ship.
 
 """
 
@@ -50,6 +51,7 @@ from check_consumers import (
     missing_version_steps,
     pkgmeta_field,
     release_hold_edit,
+    release_key_edit,
     speedpatrol_edit,
     speedpatrol_version,
     workflow_step,
@@ -509,19 +511,29 @@ def sync_release_steps(root, repo, dry_run):
     return 1
 
 
-def sync_release_hold(root, repo, dry_run):
-    """Put core's store hold before `repo`'s tag step and each upload, returning whether its workflow changed."""
+def sync_release_workflow(root, repo, dry_run, edit, label):
+    """Apply a pure release-workflow edit to `repo`, returning whether its workflow changed."""
     path = root / RELEASE_WORKFLOW
     if not path.is_file():
         return 0
     text = path.read_text(encoding="utf-8")
-    updated = release_hold_edit(text)
+    updated = edit(text)
     if updated == text:
         return 0
-    print(f"{repo}: {RELEASE_WORKFLOW}: the store hold")
+    print(f"{repo}: {RELEASE_WORKFLOW}: {label}")
     if not dry_run:
         path.write_text(updated, encoding="utf-8")
     return 1
+
+
+def sync_release_hold(root, repo, dry_run):
+    """Put core's store hold before `repo`'s tag step and each upload, returning whether its workflow changed."""
+    return sync_release_workflow(root, repo, dry_run, release_hold_edit, "the store hold")
+
+
+def sync_release_key(root, repo, dry_run):
+    """Pass the Core API key to `repo`'s release check step, returning whether its workflow changed."""
+    return sync_release_workflow(root, repo, dry_run, release_key_edit, "the release check Core API key")
 
 
 def main(argv=None):
@@ -627,6 +639,7 @@ def main(argv=None):
                 changed += sync_gazette(root, repo, arguments.dry_run)
                 # After every step that is inserted above a packager, so the hold stays next to the upload.
                 changed += sync_release_hold(root, repo, arguments.dry_run)
+                changed += sync_release_key(root, repo, arguments.dry_run)
                 changed += sync_speedpatrol(root, repo, arguments.dry_run)
             except (OSError, ValueError) as error:
                 print(f"{repo}: {RELEASE_WORKFLOW}: {error}", file=sys.stderr)

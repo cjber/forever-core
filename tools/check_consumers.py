@@ -31,6 +31,8 @@ drifts the same way:
   and tags a workflow-changing commit with the PAT; `tools/sync_consumers.py` copies it in.
 - The same `release.yml` must carry core's "Hold the release while stores are held" step directly before that tag step
   and before each upload (`release_hold_edit`), so it reads core main's `store-hold.json` whatever commit it releases.
+- The same `release.yml` must pass `CURSEFORGE_CORE_API_KEY` to every step that runs the release check
+  (`release_key_edit`), so its Core API read of the store's file listing has a key.
 - A consumer that vendors a gate lint must run it from its own `tools/typecheck.sh`.
 - Every BigWigs packager step that stages or builds a package in a consumer's `release.yml` and `ci.yml` must have
   `python3 -m tools.forever_tools.toc_version` before it, so `## Version` ships bare, never the tag's `v`.
@@ -98,6 +100,9 @@ TAG_STEP = "Tag a manual release"
 RELEASE_STEPS = (TAG_STEP, "Refuse a commit with another tag")
 # The step that reads core's live store-hold.json. It goes directly before the tag step and each upload.
 HOLD_STEP = "Hold the release while stores are held"
+# The release check imports this module, and reads the Core API with the key its step env must carry.
+RELEASE_CHECK_IMPORT = "from tools.release_check import main"
+CORE_API_KEY_LINE = "CURSEFORGE_CORE_API_KEY: ${{ secrets.CURSEFORGE_CORE_API_KEY }}"
 
 
 def digest(data):
@@ -1072,9 +1077,31 @@ def release_hold_edit(text):
     return "".join(lines)
 
 
+def release_key_edit(text):
+    """`text` with CORE_API_KEY_LINE in the `env:` of every step that runs the release check."""
+    lines = text.splitlines(keepends=True)
+    matches = [step for job in workflow_steps(text) for step in job if RELEASE_CHECK_IMPORT in step.get("run", "")]
+    for step in reversed(matches):
+        start = step["line"]
+        end = _step_end(lines, start)
+        block = lines[start:end]
+        if any(CORE_API_KEY_LINE in line for line in block):
+            continue
+        indent = lines[start][: len(lines[start]) - len(lines[start].lstrip(" \t"))] + "  "
+        env = next((i for i, line in enumerate(block) if line.startswith(f"{indent}env:")), None)
+        if env is not None:
+            lines.insert(start + env + 1, f"{indent}  {CORE_API_KEY_LINE}\n")
+            continue
+        run = next((i for i, line in enumerate(block) if line.startswith(f"{indent}run:")), None)
+        if run is None:
+            raise ValueError(f"release check step at line {start + 1} has no env: or run: line")
+        lines[start + run : start + run] = [f"{indent}env:\n", f"{indent}  {CORE_API_KEY_LINE}\n"]
+    return "".join(lines)
+
+
 def check_release_steps(repo, revision, local):
     """A consumer's release tags and guards its commit with core's own RELEASE_STEPS, byte for byte once reindented,
-    and reads the store hold before it tags or uploads."""
+    reads the store hold before it tags or uploads, and gives the release check its Core API key."""
     path = consumer_path(repo, RELEASE_WORKFLOW)
     data, error = read_consumer(repo, path, revision, local)
     if error:
@@ -1086,6 +1113,10 @@ def check_release_steps(repo, revision, local):
     if release_hold_edit(text) != text:
         failures.append(
             f"{repo}: {path}: `{HOLD_STEP}` must run before the tag step and each upload; run tools/sync_consumers.py"
+        )
+    if release_key_edit(text) != text:
+        failures.append(
+            f"{repo}: {path}: the release check step must set `CURSEFORGE_CORE_API_KEY`; run tools/sync_consumers.py"
         )
     for name in RELEASE_STEPS:
         found = workflow_step(text, name)
