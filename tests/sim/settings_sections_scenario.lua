@@ -208,3 +208,82 @@ scenario("canvas section Defaults button restores defaults", function(sim)
 	assert(ns.testSaved.plain and ns.testPlain:GetChecked(), "Defaults left the row without a default alone")
 	sim:expectNoErrors(ADDON)
 end)
+
+scenario("core settings pages keep the settings panel secure", function(sim)
+	sim.impl["C_SettingsUtil.OpenSettingsPanel"] = function(id, element)
+		return sim.G.SettingsPanel:OpenToCategory(id, element)
+	end
+	sim:login()
+	sim.G.CreateSecureDelegate = nil
+	local ns = assert(sim.loader.addons[ADDON]).ns
+	sim:runAs(
+		"OtherAddon",
+		[[
+ local category = Settings.RegisterCanvasLayoutCategory(CreateFrame("Frame"), "Other addon")
+ Settings.RegisterAddOnCategory(category)
+ ]]
+	)
+	sim:runAs(
+		ADDON,
+		[[
+ local ns = ...
+ ns.testCanvasSaved = { check = true, scale = 1.5 }
+ local category, panel = ns.SettingsPage.Register("Canvas secure", function(target, page)
+  page.AddCheck(target, "Default check", function() return ns.testCanvasSaved.check end,
+   function(value) ns.testCanvasSaved.check = value end, nil, true)
+  page.AddSlider(target, "Default slider", function() return ns.testCanvasSaved.scale end,
+   function(value) ns.testCanvasSaved.scale = value end, 0.5, 2, 0.5, nil, 1)
+ end, nil)
+ ns.testCanvasCategory, ns.testCanvasPanel = category, panel
+ ]],
+		ns
+	)
+	sim:runAs(
+		ADDON,
+		[[
+ local ns = ...
+ local category = Settings.RegisterVerticalLayoutCategory("Native secure")
+ Settings.RegisterAddOnCategory(category)
+ assert(ns.SettingsSections.Register(category, "Section", "Section tooltip"))
+ ns.testNativeSaved = false
+ local setting = Settings.RegisterProxySetting(category, "ForeverCoreSectionsSecure", Settings.VarType.Boolean,
+  "Option", false, function() return ns.testNativeSaved end, function(value) ns.testNativeSaved = value end)
+ Settings.CreateCheckbox(category, setting, "Option tooltip")
+ ns.testNativeCategory = category
+ ]],
+		ns
+	)
+	sim:runAs(
+		ADDON,
+		[[
+ local ns = ...
+ local category = Settings.RegisterVerticalLayoutCategory("Shown control")
+ Settings.RegisterAddOnCategory(category)
+ local header = CreateSettingsListSectionHeaderInitializer("Shown control", "Control tooltip")
+ header:AddShownPredicate(function() return true end)
+ Settings.RegisterInitializer(category, header)
+ ns.testShownCategory = category
+ ]],
+		ns
+	)
+	local focusCalls, focusTaint = 0, nil
+	local focusContainer = sim.G.SettingsPanel.FocusContainer
+	sim.G.SettingsPanel.FocusContainer = function(self, ...)
+		focusCalls = focusCalls + 1
+		focusTaint = sim.taint.current
+		return focusContainer(self, ...)
+	end
+	local function open(category)
+		local before = focusCalls
+		sim:input(function()
+			assert(ns.OpenSettingsPanel(category:GetID()), "OpenSettingsPanel accepts the category")
+		end)
+		sim:advance(0.2)
+		assert(focusCalls > before, "opening ran the panel's FocusContainer")
+		return focusTaint
+	end
+	assert(open(ns.testCanvasCategory) == nil, "a canvas page keeps the panel untainted")
+	assert(open(ns.testNativeCategory) == nil, "a native settings row keeps the panel untainted")
+	assert(open(ns.testShownCategory) == ADDON, "a shown predicate makes the panel run as the addon")
+	sim:expectNoErrors(ADDON)
+end)

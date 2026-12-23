@@ -178,6 +178,11 @@ Opens the client's settings panel, at `categoryID` and `element` when given. It 
 the client opened it, and false in combat or when that opener or `securecallfunction` is missing. Call this instead of opening
 the settings panel directly.
 
+The client reads some page data unprotected while it shows the page. Two things make opening a page print "Interface
+action failed because of an AddOn": calling `AddShownPredicate` on a row, and replacing a method such as `Show` on a
+canvas page's frame. Leave such a row always shown or grey it out with `AddModifyPredicate`, and hook a canvas frame with
+`HookScript` or `SetScript` instead.
+
 For the Keybindings category the client scrolls the AddOns header into view but leaves it collapsed, and no
 `categoryID` or `element` form expands it, so the player opens the header themselves
 (cjber/ground-aoe-forever#12).

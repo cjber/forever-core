@@ -1,8 +1,8 @@
 -- luacheck: globals C_SettingsUtil securecallfunction
 local _, ns = ...
 
--- The restricted C opener is the client's own entry point. Calling the Lua SettingsPanel wrapper also enters its
--- gamepad focus code under the addon's call path, which can produce a blocked-action message.
+-- This is the client's own entry point. It still enters the gamepad focus code after showing the page, so a page
+-- whose data an addon wrote (see docs/api.md) can still print a blocked-action message.
 ---@param categoryID? integer
 ---@param element? string
 ---@return boolean
