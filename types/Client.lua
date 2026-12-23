@@ -127,7 +127,7 @@ SETTINGS_DEFAULTS = nil
 -- template is the union of the template class and the widget class.
 ---@class InterfaceOptionsCheckButtonTemplate : CheckButton
 ---@class OptionsSliderTemplate : Slider
----@class UIPanelButtonTemplate : Button
+---@class SharedButtonSmallTemplate : Button
 
 -- Settings: the settings page's canvas category.
 ---@class ForeverSettings
