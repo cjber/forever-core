@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 
 from store_drift import (
@@ -273,9 +274,16 @@ class ModrinthTest(unittest.TestCase):
         Pil.new("RGB", (8, 8), (200, 0, 0)).save(self.root / "media/icon.png")
 
     def test_an_approved_project_is_synced_and_then_matches(self):
+        with patch("store_drift.MODRINTH_WRITES_PAUSED", False):
+            stores = FakeStores(self.project("approved"))
+            found, synced = check_modrinth(self.copy(), self.root, stores, sync=True)
+        self.assertEqual((found, synced, stores.patches), ([], ["title"], [{"title": "Mod"}]))
+
+    def test_an_approved_project_is_reported_and_not_patched_while_writes_are_paused(self):
         stores = FakeStores(self.project("approved"))
         found, synced = check_modrinth(self.copy(), self.root, stores, sync=True)
-        self.assertEqual((found, synced, stores.patches), ([], ["title"], [{"title": "Mod"}]))
+        self.assertEqual((synced, stores.patches), ([], []))
+        self.assertEqual([(d.store, d.field) for d in found], [("Modrinth", "title")])
 
     def test_a_project_in_review_is_reported_not_written(self):
         stores = FakeStores(self.project("processing"))

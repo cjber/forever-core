@@ -4,7 +4,8 @@ description: Report where the repository's live CurseForge and Modrinth pages di
 # Runs tools/store_drift.py from this action's own checkout of forever-core against the calling repository, which the
 # caller checks out first. Drift goes to one issue labelled store-drift that the coordinator works from: CurseForge
 # has no API to write a page, so a stale CurseForge page is fixed by hand. Modrinth text fields (name, summary,
-# description, links) are synced in place once the project is approved. The step fails only when a store or the
+# description, links) are synced in place once the project is approved; Modrinth writes are paused while
+# MODRINTH_WRITES_PAUSED is True in tools/store_drift.py. The step fails only when a store or the
 # repository cannot be read, so a stale page never turns main red.
 #
 #   - uses: cjber/forever-core/.github/actions/store-drift@<sha> # main
@@ -18,7 +19,7 @@ inputs:
     required: false
     default: ""
   modrinth-token:
-    description: A Modrinth token with project write access, to sync Modrinth text. Without it Modrinth is only read.
+    description: A Modrinth token with project write access, to sync Modrinth text. Without it Modrinth is only read. Modrinth writes are paused while MODRINTH_WRITES_PAUSED is True.
     required: false
     default: ""
   github-token:
