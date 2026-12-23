@@ -323,6 +323,17 @@ class PublishedOnceTest(unittest.TestCase):
         self.assertIn("index=4&", requested[2][0])
         self.assertEqual([key for _url, key in requested], ["secret-key"] * 3)
 
+    def test_the_getter_sends_the_core_api_key_without_trailing_whitespace(self):
+        with patch.object(
+            release_check.urllib.request,
+            "urlopen",
+            return_value=contextlib.closing(io.StringIO("{}")),
+        ) as urlopen:
+            self.assertEqual(release_check.curseforge_get("https://example.test/files", "k\n"), {})
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_header("X-api-key"), "k")
+        self.assertEqual(request.get_header("Accept"), "application/json")
+
     def test_the_github_release_is_found_by_its_tag(self):
         pages = [[{"tag_name": "v1.0.1", "assets": []}], [{"tag_name": "v1.0.0", "assets": [{"name": "A.zip"}]}]]
         with patch.object(release_check.subprocess, "check_output", return_value=json.dumps(pages)):

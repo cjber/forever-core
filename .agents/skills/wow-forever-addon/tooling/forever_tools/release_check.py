@@ -200,7 +200,8 @@ CF_FILES = "https://api.curseforge.com/v1/mods/{project}/files?index={index}&pag
 
 def curseforge_get(url: str, key: str) -> dict:
     """One Core API read: send the API key as `x-api-key`, ask for JSON, and decode the response."""
-    request = urllib.request.Request(url, headers={"x-api-key": key, "Accept": "application/json"})
+    # A trailing newline makes http.client reject the header, and its escaped key text defeats main's redaction.
+    request = urllib.request.Request(url, headers={"x-api-key": key.strip(), "Accept": "application/json"})
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.load(response)
 
@@ -210,7 +211,7 @@ Fetch = Callable[[str, str], dict]
 
 
 def curseforge_files(project: str, key: str, get: Fetch = curseforge_get) -> list[dict]:
-    """Every file item the project lists, in any release type or review state, across all pages."""
+    """Every file item the project lists, across all pages."""
     files, index = [], 0
     while True:
         page = get(CF_FILES.format(project=project, index=index), key)
