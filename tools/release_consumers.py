@@ -452,7 +452,8 @@ def dispatch(repo: str, version: str, commit: str, *, skip_visual_proof: bool = 
             *waiver_input,
         )
     except SyncError as error:
-        if "403" in str(error):
+        # The message carries the command, whose commit hash can hold the digits alone.
+        if "HTTP 403" in str(error):
             raise DispatchForbidden(str(error)) from error
         raise
 

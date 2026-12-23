@@ -36,7 +36,7 @@ import re
 import subprocess
 import sys
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -263,15 +263,26 @@ def account_projects(key: str) -> list[int]:
     return projects
 
 
-def spacing_refusal(key: str, now: datetime | None = None) -> str | None:
+def spacing_refusal(key: str, now: datetime | None = None, own: Iterable[str] = ()) -> str | None:
     """Why no upload may go now, because the account's newest CurseForge file is under 2 hours old, or None.
 
-    Any read that fails is a ValueError, so a caller never takes an unread project for a quiet one.
+    `own` are the releasing repository's projects, read even when the search omits them. Any read that fails is a
+    ValueError, so a caller never takes an unread project for a quiet one.
     """
+
+    def listing(project: int) -> list[dict]:
+        files = curseforge_files(project, key)
+        if not files:
+            # The API hides the files of an unapproved project, so only a new (1) or approved (4) one is quiet.
+            status = curseforge_get(f"{CF_API}/mods/{project}", key)["data"]["status"]
+            if status not in (1, 4):
+                raise ValueError(f"project {project} has status {status} and lists no files")
+        return files
+
     try:
-        projects = account_projects(key)
+        projects = sorted({*account_projects(key), *map(int, own)})
         with ThreadPoolExecutor(8) as pool:
-            listings = pool.map(lambda project: curseforge_files(project, key), projects)
+            listings = pool.map(listing, projects)
             uploads = [
                 (datetime.fromisoformat(item["fileDate"].replace("Z", "+00:00")), project)
                 for project, files in zip(projects, listings, strict=True)
@@ -390,7 +401,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"Release blocked: {refusal}")
     if projects:
         try:
-            refusal = spacing_refusal(key)
+            refusal = spacing_refusal(key, own=projects)
         except ValueError as error:
             sys.exit(f"Release blocked: {error}")
         if refusal:

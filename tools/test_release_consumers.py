@@ -719,7 +719,7 @@ class AccountSpacingTest(unittest.TestCase):
 
     CONSUMERS = ["legacy-forever", "skillup-forever"]
 
-    def run_main(self, refusal=None, unreadable=None, release_runs=None, key="core-key"):
+    def run_main(self, refusal=None, unreadable=None, release_runs=None, key="core-key", dispatch_error=None):
         out = io.StringIO()
         env = {"GH_TOKEN": "token", "CURSEFORGE_CORE_API_KEY": key}
         with (
@@ -732,7 +732,7 @@ class AccountSpacingTest(unittest.TestCase):
             else mock.patch.object(release.release_check, "spacing_refusal", return_value=refusal),
             mock.patch.object(release, "release_runs", side_effect=release_runs or (lambda repo: runs())),
             mock.patch.object(release, "datetime", wraps=release.datetime) as clock,
-            mock.patch.object(release, "dispatch") as dispatched,
+            mock.patch.object(release, "dispatch", side_effect=dispatch_error) as dispatched,
             contextlib.redirect_stdout(out),
         ):
             clock.now.return_value = NOW
@@ -743,6 +743,17 @@ class AccountSpacingTest(unittest.TestCase):
         code, out, dispatched = self.run_main()
         self.assertEqual(code, 0, out)
         dispatched.assert_called_once_with("legacy-forever", "1.4.3", SHA, skip_visual_proof=False)
+        self.assertIn("skillup-forever: waiting: one release per run", out)
+
+    def test_a_failed_dispatch_of_a_commit_holding_403_ends_the_run(self):
+        sha = "403" + SHA[3:]
+        error = release.SyncError(f"gh workflow run -f commit={sha}: HTTP 502")
+        with mock.patch.object(release, "gh", side_effect=error):
+            with self.assertRaises(release.SyncError) as raised:
+                release.dispatch("legacy-forever", "1.4.3", sha)
+        self.assertNotIsInstance(raised.exception, release.DispatchForbidden)
+        _, out, dispatched = self.run_main(dispatch_error=error)
+        dispatched.assert_called_once()
         self.assertIn("skillup-forever: waiting: one release per run", out)
 
     def test_another_projects_recent_upload_blocks_every_consumer(self):

@@ -508,6 +508,7 @@ class CoreApi(BaseHTTPRequestHandler):
     projects = {release_check.ACCOUNT_PROJECT: 1, 1879286: 432}
     files = {release_check.ACCOUNT_PROJECT: ["2026-11-01T00:00:00Z"], 1879286: ["2026-11-12T11:00:00.5Z"]}
     authors = {}
+    statuses = {}
     broken = ()
 
     def do_GET(self):
@@ -531,7 +532,8 @@ class CoreApi(BaseHTTPRequestHandler):
         return self.send({"data": self.mod(int(parts[1]))})
 
     def mod(self, project):
-        return {"id": project, "authors": self.authors.get(project, [{"id": 7}])}
+        authors = self.authors.get(project, [{"id": 7}])
+        return {"id": project, "authors": authors, "status": self.statuses.get(project, 4)}
 
     def page(self, items, query):
         start = query["index"]
@@ -559,8 +561,8 @@ class AccountSpacingTest(unittest.TestCase):
         base.start()
         self.addCleanup(base.stop)
 
-    def refusal(self, now=NOW):
-        return release_check.spacing_refusal("core-key", now)
+    def refusal(self, now=NOW, own=()):
+        return release_check.spacing_refusal("core-key", now, own)
 
     def test_the_owners_projects_are_found_across_every_game_and_page(self):
         self.api.projects = {**CoreApi.projects, 1879285: 432}
@@ -571,6 +573,17 @@ class AccountSpacingTest(unittest.TestCase):
 
     def test_the_newest_file_2_hours_old_lets_the_upload_go(self):
         self.assertIsNone(self.refusal(datetime(2026, 11, 12, 13, 0, 1, tzinfo=timezone.utc)))
+
+    def test_the_releasing_repositorys_project_counts_when_the_search_omits_it(self):
+        self.api.files = {**CoreApi.files, 1705762: ["2026-11-12T11:30:00Z"]}
+        self.assertIn("CurseForge project 1705762", self.refusal(own=["1705762"]))
+
+    def test_a_project_with_hidden_files_raises(self):
+        self.api.files = {release_check.ACCOUNT_PROJECT: CoreApi.files[release_check.ACCOUNT_PROJECT]}
+        self.assertIsNone(self.refusal())
+        self.api.statuses = {1879286: 10}
+        with self.assertRaisesRegex(ValueError, "status 10 and lists no files"):
+            self.refusal()
 
     def test_any_unreadable_read_raises(self):
         for path in (
