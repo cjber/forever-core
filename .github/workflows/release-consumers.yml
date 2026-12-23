@@ -24,11 +24,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Release every consumer whose sync landed
+      - name: Release the next consumer whose sync landed
         env:
           # Fine-grained PAT with Contents, Pull requests, Workflows and Actions write on the consumers.
           # Actions write allows release dispatch. Missing consumer access fails the job.
           GH_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
-          # Core API key: a release waits while the addon's newest CurseForge file is under 2 hours old.
+          # Core API key: one release a run, and none while any project of the account has a file under 2 hours old.
           CURSEFORGE_CORE_API_KEY: ${{ secrets.CURSEFORGE_CORE_API_KEY }}
         run: python3 tools/release_consumers.py

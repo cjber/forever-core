@@ -265,6 +265,19 @@ jobs:
         run: |
           python3 .agents/skills/wow-forever-addon/tooling/forever_sim/fetch.py
           python3 tools/check_release_archive.py
+      # The early spacing check can predate the simulator and build time; re-check just before the upload so a
+      # window that is no longer clear fails here rather than at the store.
+      - name: Recheck the account's upload spacing
+        env:
+          CURSEFORGE_CORE_API_KEY: ${{ secrets.CURSEFORGE_CORE_API_KEY }}
+          PYTHONPATH: .agents/skills/wow-forever-addon/tooling
+        run: |
+          python3 -c 'import os, sys
+          from forever_tools.release_check import spacing_refusal
+          refusal = spacing_refusal(os.environ["CURSEFORGE_CORE_API_KEY"])
+          if refusal:
+              print(f"::error::{refusal}")
+              sys.exit(1)'
       - name: Hold the release while stores are held
         env:
           GH_TOKEN: ${{ github.token }}

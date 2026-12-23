@@ -240,12 +240,15 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
 - `tools/release_consumers.py`: the automatic consumer release behind `.github/workflows/release-consumers.yml`, on a
   20-minute schedule. For each consumer it reads main's head, that commit's `CHANGELOG.md`, and its `changes/`
   directory; pending fragments skip dispatch because their own release ships them, and a consumer whose only fragment is
-  `forever-core-sync.md` waits for its next player-facing release. A consumer whose newest CurseForge file (Core API
-  `GET /v1/mods/<id>/files`, `CURSEFORGE_CORE_API_KEY`) is under 2 hours old also waits. When the newest
+  `forever-core-sync.md` waits for its next player-facing release. When the newest
   `## [X.Y.Z]` entry carries `<!-- forever-core-sync -->`, its tag does not exist, no `release.yml` run is queued or
   running, no `release.yml` run at that head has already failed, `ci.yml` on that head is green and the newest
   `headless-smoke` status on that head is `success`, it dispatches the consumer's `release.yml` with the version and
-  commit. A commit the smoke has not reached yet is reported as waiting and retried by the next run, never as failed; a
+  commit.
+  Any two CurseForge uploads are at least 2 hours apart across the account, every game together, so a run dispatches
+  one consumer at most, and none while the newest file of any project the account owns is under 2 hours old
+  (`release_check.spacing_refusal`), or a `release.yml` run of a consumer or ForeverCore is queued, running or finished
+  under 2 hours ago. A failed read dispatches nothing. A commit the smoke has not reached yet is reported as waiting and retried by the next run, never as failed; a
   consumer whose release already failed at main's head is reported as failed, so the job goes red instead of retrying
   every 20 minutes, and the maintainer fixes it and dispatches by hand.
   Every core release therefore re-releases every consumer, because each zip carries its own copy of the pinned core. It is
@@ -262,8 +265,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   scheduled runs), never the wall clock; a dispatch backfills with `since` and `until`. `tools/test_discord_digest.py`
   is its spec.
 - `tools/release_check.py` and `tools/changelog.py`: the release gate (the commit's full CI run on main and its green
-  `headless-smoke` status, which a missing or pending one makes wait and a failed one names) and the version's
-  CHANGELOG notes, both thin wrappers over the skill pack's `forever_tools`.
+  `headless-smoke` status, which a missing or pending one makes wait and a failed one names, and
+  2 hours since the account's newest CurseForge file) and the version's CHANGELOG notes, both thin wrappers over the skill pack's `forever_tools`.
 - `types/`: LuaLS declarations. `types/ForeverTracker.lua` is the tracker contract; `types/Forever.lua` holds the
   `ForeverCoreAPI`, `ForeverCoreAddon` context and the modules' classes; `types/Client.lua` is the client API core
   reads. `tools/typecheck.sh` checks every Lua file outside `tests/`, `tools/`, `docs/` and `.agents/` against them;

@@ -54,14 +54,11 @@ during an update leaves the updated addon running on its embedded copy. `tools/c
 `move-folders`) until its embed release. `core_pin.embeds` is the one reader of that field: the last
 `## X-Forever-Core-Embed:` line decides, and only the value `1` opts in, so every check agrees with the embed step.
 
-The embed releases go out together. While any addon still ships the shared top-level `ForeverCore/` folder, removing
-or downgrading that addon rolls core back under the others. Two holds enforce this:
+While any addon still ships the shared top-level `ForeverCore/` folder, removing or downgrading that addon rolls core
+back under the others. So each opted-in addon's own `release.yml` runs `python3 -m tools.forever_tools.fleet` before its
+packager, and `tools/check_consumers.py` fails a release workflow without that step. It fails until every addon in
+`forever_tools.fleet.EMBED_FLEET` sets the field on its own `main`, so a hand-run release or a pushed tag holds too.
 
-- **At every release:** each opted-in addon's own `release.yml` runs `python3 -m tools.forever_tools.fleet` before its
-  packager, and `tools/check_consumers.py` fails a release workflow without that step. It fails until every addon in
-  `forever_tools.fleet.EMBED_FLEET` sets the field on its own `main`, so a hand-run release or a pushed tag holds too.
-- **As one batch:** once all have opted in, `tools/release_consumers.py` dispatches none of the embed releases until
-  every fleet addon is ready to release in the same run or already has an embedded release published.
 The embed step also refuses a TOC whose `## SavedVariables` does not name exactly one account global: core mirrors
 its account store into that one global, and a per-character global or a choice of several cannot hold it.
 
