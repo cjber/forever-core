@@ -81,8 +81,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   core main; with `--base REF` it checks only the vendored files `REF...HEAD` changes, so a hand edit fails a PR while a
   lag behind core does not.
 - `tools/toolchain.json`: the single manifest of every pin Dependabot cannot read: the LuaJIT commit, Lua 5.1.5 and its
-  sha256, luacheck, argparse and luafilesystem commits, LuaLS, StyLua and gitleaks versions with their release asset
-  URL and sha256, the Ketho API annotations commit, the speedpatrol npm package, and the Python, Node and Bun runtime
+  sha256, luacheck, argparse and luafilesystem commits, LuaLS, wowlua-ls, StyLua and gitleaks versions with their
+  release asset URL and sha256, the Ketho API annotations commit, the speedpatrol npm package, and the Python, Node and Bun runtime
   versions the `setup-*` actions take. Each entry's `upstream` records how to find a newer version (a GitHub release,
   tag or branch head, or npm), which is all `tools/bump_toolchain.py` needs to move it; `series` restricts a pin to
   the line it tracks, so `lua51` stays on 5.1 with a `note` saying why (the client is Lua 5.1), while `node` may
@@ -146,6 +146,15 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   (`client-optional-unused`). A deliberate exception carries `-- client-ok: <reason>`; a waiver that excuses nothing
   fails (`client-waiver-unused`). `tools/test_gen_forever_api.py` and the tooling's `test_client_calls.py` are the
   specs.
+- `forever_tools/wowlua.py` and `tools/lint_wowlua.py`: the wowlua-ls lint, vendored into every published addon and
+  run by each addon's own `tools/typecheck.sh` right after the client-call lint. It copies the runtime Lua, `types/`
+  declarations and root TOCs into a temporary directory with a `.wowluarc.json` selecting the `forever` flavor, runs the pinned
+  `wowlua_ls check`, and keeps only its `secret-*` and `wrong-flavor-api` findings while dropping its general type
+  diagnostics. A finding is excused by `-- wowlua-ok: <reason>` on its line or the line above; a waiver that names
+  no reason or excuses nothing fails. It catches secret comparisons, conditions, arithmetic, table keys, arguments
+  and accesses that `lint_secret.py` does not, and APIs the Forever flavor lacks. The guard shape
+  `if not (canaccessvalue(a) and canaccessvalue(b)) then return end` is not recognised, while
+  `if not canaccessvalue(a) or not canaccessvalue(b) then return end` and `ns.Readable(...)` are.
 - `tools/core-shared-drift.yml`: the drift workflow each consumer keeps under `.github/workflows/`, running the client
   load rule, the menu rule, the name rule and the tooling check on every PR (`--base`) and on a schedule. Its
   `core-shared` job is required in every consumer. It lives outside `.github/workflows` so it never runs here; the
@@ -178,8 +187,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   so the pins a job installs are the ones the same checkout's `tools/typecheck.sh` and
   `tools/forever_tools/doctor.py` check for. The caller checks out first. Its `tools` input is a
   space-separated subset of `lua` (LuaJIT, the PUC Lua 5.1.5 compiler `luac5.1` and interpreter `lua5.1`, luacheck,
-  built from the pinned commits by `build.sh`), `luals`, `stylua` and `gitleaks` (`install.sh` downloads the entry's
-  asset and verifies its sha256). Each tool is cached under a key hashed from its manifest entry and from the contents
+  built from the pinned commits by `build.sh`), `luals`, `wowlua_ls`, `stylua` and `gitleaks` (`install.sh` downloads
+  the entry's asset and verifies its sha256). Each tool is cached under a key hashed from its manifest entry and from the contents
   of `build.sh` and `install.sh`, so a bump and a change to either script move the cache with the pin, and `verify.sh`
   checks the installed version afterwards. It also outputs the manifest's Python, Node and Bun versions for the
   `setup-*` actions. Consumers call it by SHA, replacing their apt, curl and pipx lines.

@@ -17,7 +17,7 @@ inputs:
   tools:
     description: >-
       Space-separated tools to install from the manifest, out of lua (LuaJIT, the PUC Lua 5.1.5 compiler luac5.1 and
-      interpreter lua5.1, and luacheck), luals, stylua and gitleaks.
+      interpreter lua5.1, and luacheck), luals, wowlua_ls, stylua and gitleaks.
     required: false
     default: lua
   manifest:
@@ -158,6 +158,38 @@ runs:
       run: | # zizmor: ignore[github-env] the prefix is under runner.tool_cache, never an expression
         echo "$TOOLCHAIN_PREFIX/bin" >> "$GITHUB_PATH"
         bash "$GITHUB_ACTION_PATH/verify.sh" stylua "$TOOLCHAIN_PREFIX"
+
+    - name: Restore wowlua_ls
+      id: wowlua_ls-restore
+      if: contains(format(' {0} ', inputs.tools), ' wowlua_ls ')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.tool_cache }}/toolchain/wowlua_ls
+        key: toolchain-wowlua_ls-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.wowlua_ls_key }}
+
+    - name: Install wowlua_ls
+      if: contains(format(' {0} ', inputs.tools), ' wowlua_ls ') && steps.wowlua_ls-restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        TOOLCHAIN_MANIFEST: ${{ steps.pins.outputs.manifest }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh" wowlua_ls "$RUNNER_TOOL_CACHE/toolchain/wowlua_ls"
+
+    - name: Save wowlua_ls
+      if: contains(format(' {0} ', inputs.tools), ' wowlua_ls ') && steps.wowlua_ls-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.tool_cache }}/toolchain/wowlua_ls
+        key: ${{ steps.wowlua_ls-restore.outputs.cache-primary-key }}
+
+    - name: Check wowlua_ls
+      if: contains(format(' {0} ', inputs.tools), ' wowlua_ls ')
+      shell: bash
+      env:
+        TOOLCHAIN_MANIFEST: ${{ steps.pins.outputs.manifest }}
+        TOOLCHAIN_PREFIX: ${{ runner.tool_cache }}/toolchain/wowlua_ls
+      run: | # zizmor: ignore[github-env] the prefix is under runner.tool_cache, never an expression
+        echo "$TOOLCHAIN_PREFIX/bin" >> "$GITHUB_PATH"
+        bash "$GITHUB_ACTION_PATH/verify.sh" wowlua_ls "$TOOLCHAIN_PREFIX"
 
     - name: Restore gitleaks
       id: gitleaks-restore

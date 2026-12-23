@@ -45,6 +45,10 @@ stylua)
     version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["tools"]["stylua"]["version"])' "$manifest")
     [ "$("$prefix/bin/stylua" --version)" = "stylua $version" ]
     ;;
+wowlua_ls)
+    version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["tools"]["wowlua_ls"]["version"])' "$manifest")
+    [ "$("$prefix/bin/wowlua_ls" --version)" = "$version" ]
+    ;;
 gitleaks)
     version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["tools"]["gitleaks"]["version"])' "$manifest")
     [ "$("$prefix/bin/gitleaks" version)" = "$version" ]
