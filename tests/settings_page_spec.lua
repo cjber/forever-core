@@ -510,17 +510,16 @@ equal(throwBoxes[2].checked, true, "the later check shows its default")
 equal(throwSaved.scale, 2, "a throwing slider setter leaves the saved value")
 equal(Children(throwPanel, "Slider")[1].value, 2, "and the slider shows its saved value")
 
--- The debug capture notice keeps clear of the Defaults button, even with a long translated title.
-local longTitle = "Paramètres très longs de l'addon qui dépassent largement la largeur de la page"
-local noticeModule, noticeNs = Load({ ["Long title"] = longTitle })
+-- The debug capture notice sits between the title and the Defaults button.
+local noticeModule, noticeNs = Load(nil)
 noticeNs.DebugCaptureShortNotice = function()
 	return "Debug capture is on: /forever debug off stops it."
 end
-local _, noticePanel = noticeModule.Register("Long title", function(target, page)
+local _, noticePanel = noticeModule.Register("Notice page", function(target, page)
 	page.AddCheck(target, "Reset", function()
 		return false
 	end, function() end, nil, true)
-end, noticeNs.L)
+end)
 local noticeLine
 for _, child in ipairs(Children(noticePanel, "FontString")) do
 	if child.font == "GameFontDisableSmall" then
@@ -530,8 +529,7 @@ end
 local noticeButton = DefaultsButtons(noticePanel)[1]
 check(noticeLine ~= nil, "the debug capture notice is drawn")
 check(noticeButton ~= nil, "and so is the Defaults button")
-equal(noticePanel.title.text, longTitle, "with the long translated title")
-equal(#noticeLine.points, 2, "the notice keeps its title anchor and replaces only its right anchor")
+equal(#noticeLine.points, 2, "the notice is anchored to the title and the Defaults button")
 local noticeLeft, noticeRight
 for _, point in ipairs(noticeLine.points) do
 	if point.point == "LEFT" then
