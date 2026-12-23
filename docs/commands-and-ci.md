@@ -10,7 +10,7 @@ stylua --check .
 python3 .agents/skills/wow-forever-addon/tooling/forever_tools/specs.py   # every spec, in parallel
 python3 tools/fetch_tracker_ui.py && TRACKER_UI_ROOT=tools/.cache/tracker-ui luajit tests/tracker_host_spec.lua
 TRACKER_UI_ROOT=tools/.cache/tracker-ui luajit tests/tracker_reflow_spec.lua
-bash tools/typecheck.sh                   # LuaLS and the WoW API annotations at tools/toolchain.json's pins
+bash tools/typecheck.sh                   # LuaLS, wowlua-ls and the WoW API annotations at tools/toolchain.json's pins
 python3 tools/check_consumers.py          # every consumer's tooling, ForeverCore pin and packaging match this repo
 python3 tools/check_client_load.py        # every font object exists in the client; no TOC lists Bindings.xml (WFA-37)
 python3 tools/check_menu_scroll.py        # a menu built from a list scrolls (WFA-36)
@@ -24,6 +24,7 @@ python3 tools/bump_toolchain.py --dry-run # every pin tools/toolchain.json holds
 python3 tools/dependabot_merge.py --dry-run # Dependabot's open PRs in core and every consumer, no changes
 python3 tools/gen_forever_api.py          # regenerate forever_tools/client_names.txt from the pinned UI source
 python3 tools/lint_client_calls.py        # refuse a call of a client function the Forever client does not have
+python3 tools/lint_wowlua.py              # refuse secret comparisons and wrong-flavor APIs in shipped Lua
 python3 tools/audit_store_core.py --cache DIR # check the latest GitHub and CurseForge consumer downloads
 python3 tools/released_consumers.py      # every consumer's latest release, unpacked under tools/.cache/released
 python3 tools/suite_load.py --released -v # this candidate ForeverCore with those released builds, under forever_sim
@@ -59,8 +60,8 @@ consumer's latest released build, under forever_sim), `packaged`, `secrets` and 
 `.github/workflows/forever-tools.yml` and `.github/workflows/forever-sim.yml` test the skill pack's tooling on every PR,
 with no path filter, so they can be required checks. Every PR job runs on `ubuntu-24.04`, and every tool it installs
 comes from `tools/toolchain.json` through `.github/actions/toolchain`: `build.sh` builds LuaJIT, the PUC Lua 5.1.5
-compiler and interpreter and luacheck from the pinned commits, `install.sh` downloads LuaLS, StyLua or gitleaks at the
-pinned version and verifies its sha256, each tool is cached with `actions/cache` under a key hashed from its manifest
+compiler and interpreter and luacheck from the pinned commits, `install.sh` downloads LuaLS, wowlua-ls, StyLua or
+gitleaks at the pinned version and verifies its sha256, each tool is cached with `actions/cache` under a key hashed from its manifest
 entry and from those two scripts, and the runner's apt mirror is never touched. The Python tools run from
 `tools/pyproject.toml`'s `uv` group with `uv run --project tools --frozen`.
 `.github/workflows/bump-toolchain.yml` runs `tools/bump_toolchain.py` daily and opens or refreshes one `toolchain-bump`

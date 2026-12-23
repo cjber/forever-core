@@ -10,8 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 ACTION = Path(__file__).resolve().parents[1] / ".github" / "actions" / "toolchain"
-TOOLS = ("lua51", "luajit", "luacheck", "argparse", "luafilesystem", "luals", "stylua", "gitleaks")
-GROUPS = ("lua", "luals", "stylua", "gitleaks")
+TOOLS = ("lua51", "luajit", "luacheck", "argparse", "luafilesystem", "luals", "wowlua_ls", "stylua", "gitleaks")
+GROUPS = ("lua", "luals", "wowlua_ls", "stylua", "gitleaks")
 
 
 def load_pins():
@@ -82,6 +82,14 @@ class ToolchainPinsTest(unittest.TestCase):
         after = self.keys()
         self.assertNotEqual(before["luals_key"], after["luals_key"])
         self.assertEqual(before["lua_key"], after["lua_key"])
+
+    def test_a_group_with_a_missing_entry_prints_no_key(self):
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        del manifest["tools"]["wowlua_ls"]
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        outputs = self.outputs()
+        self.assertNotIn("wowlua_ls_key", outputs)
+        self.assertIn("luals_key", outputs)
 
     def test_editing_a_build_script_moves_every_key(self):
         before = self.keys()

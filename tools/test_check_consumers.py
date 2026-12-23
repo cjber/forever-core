@@ -64,6 +64,14 @@ class CheckConsumersTest(unittest.TestCase):
             any("tools/lint_client_calls.py: tools/typecheck.sh never runs it" in failure for failure in failures)
         )
 
+    def test_local_consumer_requires_wowlua_gate_invocation(self):
+        (self.repo / "tools/typecheck.sh").write_text("# python3 tools/lint_wowlua.py\n")
+        with mock.patch.dict(check_consumers.VENDORED, {"tools/lint_wowlua.py": ("legacy-forever",)}):
+            failures = check_consumers.check_consumer_gates("legacy-forever", "main", self.checkouts)
+        self.assertTrue(
+            any("tools/lint_wowlua.py: tools/typecheck.sh never runs it" in failure for failure in failures)
+        )
+
     def run_main(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

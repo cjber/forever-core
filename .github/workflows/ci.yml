@@ -89,7 +89,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/toolchain # zizmor: ignore[self-repository] actionlint 1.7.12 predates $/
         with:
-          tools: luals
+          tools: luals wowlua_ls
       - run: bash tools/typecheck.sh
 
   # The rules no linter covers, which every addon vendors (WFA-36, WFA-37).

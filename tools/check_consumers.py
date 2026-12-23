@@ -31,7 +31,7 @@ drifts the same way:
   and tags a workflow-changing commit with the PAT; `tools/sync_consumers.py` copies it in.
 - The same `release.yml` must carry core's "Hold the release while stores are held" step directly before that tag step
   and before each upload (`release_hold_edit`), so it reads core main's `store-hold.json` whatever commit it releases.
-- A consumer that vendors the client-call lint must run it from its own `tools/typecheck.sh`.
+- A consumer that vendors a gate lint must run it from its own `tools/typecheck.sh`.
 - Every BigWigs packager step that stages or builds a package in a consumer's `release.yml` and `ci.yml` must have
   `python3 -m tools.forever_tools.toc_version` before it, so `## Version` ships bare, never the tag's `v`.
 - A consumer whose root TOC opts in with `## X-Forever-Core-Embed: 1` must run `python3 -m tools.forever_tools.embed`
@@ -1213,7 +1213,8 @@ def check_visual_workflow(repo, revision, local):
 
 def check_consumer_gates(repo, revision, local):
     """Read only the consumer-owned typecheck gate, locally or remotely."""
-    if repo not in VENDORED.get("tools/lint_client_calls.py", ()):
+    lints = ("tools/lint_client_calls.py", "tools/lint_wowlua.py")
+    if not any(repo in VENDORED.get(script, ()) for script in lints):
         return []
     path = consumer_path(repo, "tools/typecheck.sh")
     data, error = read_consumer(repo, path, revision, local)

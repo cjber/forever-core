@@ -257,14 +257,14 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   version comment, `persist-credentials: false`, `permissions: contents: read`; luacheck, every
   `tests/*_spec.lua` under LuaJIT (a glob, so a new spec cannot be left out; `python3 -m
   tools.forever_tools.specs` runs them in parallel and names every failure), StyLua `--check`,
-  lua-language-server, ruff for the Python tools, actionlint and zizmor, and gitleaks over the full
+  lua-language-server and wowlua-ls, ruff for the Python tools, actionlint and zizmor, and gitleaks over the full
   history. Every pull-request workflow cancels a PR's superseded runs (top-level `concurrency` grouped on
   the PR number with a `-draft` suffix for draft runs, so a skipped draft run never cancels the ready one,
   `cancel-in-progress` only for `pull_request`, so `main` keeps a run per commit) and every
   job sets `timeout-minutes`. Extra checks (shellcheck) are welcome. Downloaded binaries are pinned by sha256. LuaJIT,
-  the PUC Lua 5.1.5 compiler and interpreter, luacheck, LuaLS, StyLua and gitleaks come from
+  the PUC Lua 5.1.5 compiler and interpreter, luacheck, LuaLS, wowlua-ls, StyLua and gitleaks come from
   `cjber/forever-core/.github/actions/toolchain@<sha>` at the commit the repo's other core tooling comes from, never
-  from apt, curl or a tool action: `with: tools: lua luals stylua gitleaks` names what the job needs, and the action
+  from apt, curl or a tool action: `with: tools: lua luals wowlua_ls stylua gitleaks` names what the job needs, and the action
   reads the vendored `tools/toolchain.json` from the job's own checkout (its `manifest` input defaults to it), so every
   version comes from that one file. A job
   named `project-rules` runs `tools/changelog.py --check` and the repo's own rules, the ones no linter covers, as
@@ -364,7 +364,14 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   through the repo's one helper, `ns.Readable` (the value, or nil when it is secret), and every tooltip hook
   returns first when `ns.Usable(tooltip)` is false (nil or forbidden). Both live in a small file with no other
   addon state (Adventure Guide Forever's `Core/Secret.lua`), so it copies across the family as is. `tools/lint_secret.py` (`forever_tools.readable`) runs in `typecheck.sh`
-  and refuses an unguarded read unless its line says why it is safe (`-- secret-ok: reason`).
+  and refuses an unguarded read unless its line says why it is safe (`-- secret-ok: reason`). `tools/lint_wowlua.py`
+  (`forever_tools.wowlua`) runs after the client-call lint and refuses shipped Lua that compares, tests, does
+  arithmetic on, keys a table with or otherwise accesses a value the client may return as a secret (comparisons
+  such as `UnitIsUnit`, aura and cooldown data, and more that `lint_secret.py` does not see), or calls an API the
+  Forever flavor lacks, dropping wowlua-ls's general type diagnostics; a finding is excused with
+  `-- wowlua-ok: <reason>` on its line or the line above, and a waiver that names no reason or excuses nothing
+  fails. The guard shape `if not (canaccessvalue(a) and canaccessvalue(b)) then return end` is not recognised, while
+  `if not canaccessvalue(a) or not canaccessvalue(b) then return end` and `ns.Readable(...)` are.
 - **WFA-37** Only what the client defines loads. A font object (`CreateFontString`'s third argument,
   `SetFontObject` and its button forms, XML `inherits=`, `font=` and `style=`) is one the Forever client's UI defines
   or the addon defines itself: the client has `GameFontNormalLarge` but no `GameFontLarge`, and a missing one errors
