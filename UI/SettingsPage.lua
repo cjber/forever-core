@@ -108,7 +108,7 @@ local function AddDefault(panel, reset)
 	if panel.foreverDefaultsButton then
 		return
 	end
-	local button = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	local button = CreateFrame("Button", nil, panel, "SharedButtonSmallTemplate")
 	button:SetSize(96, 22)
 	button:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -36, -16)
 	button:SetText(SETTINGS_DEFAULTS)

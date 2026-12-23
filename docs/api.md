@@ -333,7 +333,7 @@ Both phrases read through that page's `L`, falling back to the supplied text. Ad
 heading phrases in their own locale files. On older core builds, check `page.AddHeader` before calling it.
 `AddCheck(panel, label, get, set, tooltip?, default?)` and
 `AddSlider(panel, label, get, set, minimum, maximum, step?, tooltip?, default?)` take an optional default after the
-tooltip, and `false` is a valid check default. When any row has a default, the page adds one native Defaults button
+tooltip, and `false` is a valid check default. When any row has a default, the page adds one Defaults button
 that restores those rows through their own setters, including rows added after `build`; rows without a default are
 left alone. Check `(page.minor or 0) >= 2` before passing a default and relying on that button.
 

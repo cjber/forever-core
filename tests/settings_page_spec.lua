@@ -172,7 +172,7 @@ end
 local function DefaultsButtons(frame)
 	local found = {}
 	for _, child in ipairs(frame.children) do
-		if child.kind == "Button" and child.template == "UIPanelButtonTemplate" then
+		if child.kind == "Button" and child.text == _G.SETTINGS_DEFAULTS then
 			found[#found + 1] = child
 		end
 	end
@@ -342,7 +342,7 @@ end)
 check(none == nil and nonePanel == nil, "no Settings API, no page")
 _G.Settings = noSettings
 
--- Defaults: no row with a default leaves no button; one row with several adds one native Defaults button.
+-- Defaults: no row with a default leaves no button; one row with several adds one Defaults button.
 equal(#DefaultsButtons(panel), 0, "a page with no defaults has no Defaults button")
 equal(#DefaultsButtons(secondPanel), 0, "and neither does another page with no defaults")
 
@@ -372,7 +372,7 @@ end, defaultsNs.L)
 local defaultButtons = DefaultsButtons(defaultsPanel)
 equal(#defaultButtons, 1, "one Defaults button serves several rows with defaults")
 local defaultButton = defaultButtons[1]
-equal(defaultButton.template, "UIPanelButtonTemplate", "it uses the client's button template")
+equal(defaultButton.template, "SharedButtonSmallTemplate", "it uses the approved small button template")
 equal(defaultButton.width, 96, "at the native width")
 equal(defaultButton.height, 22, "and native height")
 equal(defaultButton.text, "Client Defaults", "labelled with the client's own Defaults string")
