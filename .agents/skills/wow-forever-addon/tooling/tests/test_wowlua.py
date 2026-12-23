@@ -23,6 +23,7 @@ record = os.environ.get("FAKE_WOWLUA_RECORD")
 if record:
     data = {
         "args": sys.argv[1:],
+        "core": pathlib.Path("Core.lua").read_text(encoding="utf-8"),
         "files": sorted(str(p) for p in pathlib.Path(".").rglob("*") if p.is_file()),
         "config": json.load(open(".wowluarc.json", encoding="utf-8")),
     }
@@ -136,6 +137,17 @@ class WowluaTest(unittest.TestCase):
             stderr="Checked 1 files (1 lines) in 0.0s\n",
         )
         self.assertEqual(status, 0, out + err)
+
+    def test_a_diagnostic_comment_does_not_reach_the_checker(self):
+        (self.root / "Core.lua").write_text(
+            "---@diagnostic disable-next-line: secret-comparison\nlocal x = 1\n--- @diagnostic disable\n",
+            encoding="utf-8",
+        )
+        log = self.root.parent / "record.json"
+        self.run_lint(stderr="Checked 1 files (3 lines) in 0.0s\n", code=0, record=log)
+        core = json.loads(log.read_text(encoding="utf-8"))["core"]
+        self.assertEqual(core.count("\n"), 3)
+        self.assertNotIn("@diagnostic", core)
 
     def test_a_marker_inside_a_string_is_not_a_waiver(self):
         (self.root / "Core.lua").write_text('local text = "-- wowlua-ok: in a string"\n', encoding="utf-8")

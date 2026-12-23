@@ -11,7 +11,8 @@ returns a plain value; the downloaded annotations, tests and tools stay out. A f
 a run without that line, or with fewer files than were copied, is refused rather than treated as clean.
 
 A finding is excused by `-- wowlua-ok: <reason>` on its line or the line above, in a Lua comment (a marker inside a
-string is not a waiver). A waiver that names no reason or excuses nothing is itself a finding.
+string is not a waiver). A waiver that names no reason or excuses nothing is itself a finding. `---@diagnostic` comments
+do not excuse one.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ SUMMARY = re.compile(r"^Checked\s+(\d+)\s+files\b")
 DIAGNOSTIC = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+):\s+[A-Za-z]+\[(?P<code>[^\]]+)\]\s*(?P<message>.*)$"
 )
+DIRECTIVE = re.compile(rb"(---\s*)@(?=diagnostic\b)")
 WAIVER = re.compile(r"wowlua-ok:\s*\S")
 MARK = re.compile(r"wowlua-ok")
 
@@ -142,7 +144,8 @@ def run(root: Path) -> int:
         for rel in copied:
             target = workspace / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(root / rel, target)
+            # The checker honours LuaLS `---@diagnostic disable` comments, which would hide a finding with no reason.
+            target.write_bytes(DIRECTIVE.sub(rb"\1", (root / rel).read_bytes()))
         for toc_path in client_calls.root_tocs(root):
             shutil.copyfile(toc_path, workspace / toc_path.name)
         (workspace / ".wowluarc.json").write_text(json.dumps({"flavors": ["forever"]}) + "\n", encoding="utf-8")
