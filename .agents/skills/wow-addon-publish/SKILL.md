@@ -6,7 +6,8 @@ description: "Use in a WoW addon repo (a .toc at the root; cjber's WoW: Forever 
 # Publish a WoW addon to CurseForge and GitHub
 
 The pipeline is: a CurseForge project → its ID in the TOC → a signed `v*` tag → the BigWigs
-packager uploads to GitHub and CurseForge. The release upload is the only store write an agent makes.
+packager uploads to GitHub and CurseForge. Agents write to the store in two ways only: that
+release upload, and the coordinator's own session creating and editing project pages (Store updates).
 
 ## Store safety
 
@@ -14,7 +15,7 @@ A CurseForge ban takes down every addon on the account, so this section outranks
 sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
 
 - Agents reach CurseForge through the release upload in CI, Core API reads (`api.curseforge.com`), and the
-  coordinator's page edits through fastbrowse at human pace (Store updates). Never read its website pages or
+  coordinator's project creation and page edits through fastbrowse at human pace (Store updates). Never read its website pages or
   `/api/v1` endpoints from a script: Overwolf's terms forbid access "through automated or non-human means".
   Comments are the user's.
 - One project per addon; game flavors are files of that project, never projects of their own.
@@ -26,14 +27,15 @@ sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
 Never enter passwords, API keys or tokens into a page, never log in for the user, never print a secret.
 If a token is missing, ask the user to run, in their own terminal (not `!`: it has no TTY, so gh's hidden
 prompt reads empty stdin and stores an empty secret), `gh secret set <NAME> -R <owner>/<repo>`, or
-`--body "$VAR"` when the key is in a variable. The name is exactly `CF_API_KEY`. An empty secret shows as a blank
-rather than `***` in the release log.
+`--body "$VAR"` when the key is in a variable. The upload token's name is exactly `CF_API_KEY`, and the Core API read
+key's is `CURSEFORGE_CORE_API_KEY`. An empty secret shows as a blank rather than `***` in the release log.
 
 ## 1. Repo prerequisites
 
 - `.github/workflows/release.yml` on `push: tags: ["v*"]` running `BigWigsMods/packager` (pinned by SHA)
   with `CF_API_KEY` and `GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}`, and
-  `permissions: contents: write`. Copy it from `cjber/skillup-forever` rather than writing one.
+  `permissions: contents: write`. Copy it from `cjber/skillup-forever` rather than writing one. `release.yml` also
+  needs `CURSEFORGE_CORE_API_KEY`, a Core API key for reads, distinct from the `CF_API_KEY` upload token.
 - Release notes = this version's rendered changelog entry (`tools/changelog.py <tag>`, also in skillup-forever),
   prose style, `## [x.y.z] - YYYY-MM-DD` headings. API changes go under an optional `### For addon authors`
   subsection after the player bullets; the notes carry it to GitHub and CurseForge as written.
@@ -48,8 +50,7 @@ rather than `***` in the release log.
 ## Requiring ForeverCore
 
 Every Forever addon depends on ForeverCore, the suite's shared library, and ships it inside its own release zip.
-Add the standalone required store dependency while retaining the pinned bundle during migration. Verify ordinary
-updates acquire manager-owned core; a declared relation does not establish that behavior. In the TOC:
+In the TOC:
 
 ```toc
 ## OptionalDeps: ForeverCore
@@ -81,7 +82,7 @@ a sibling addon reads at load to name an out-of-date ForeverCore. ForeverCore's 
 `forevercore` (project 1796337; `forever-core` belongs to someone else). Do not
 copy its runtime files into the addon.
 
-Every core release re-releases every addon, because each carries its own copy. Without an installed standalone the
+Every core release reaches players through each addon's own release, because each carries its own copy. Without an installed standalone the
 highest embedded copy runs. An installed older standalone (1.15.0 and earlier) is adopted for the session instead,
 and the player sees a notice once per standalone version to update or disable it. Core's sync PR moves `tools/forever-core.txt` and the TOC field and adds `changes/forever-core-sync.md` under
 `### Changed`, never a dated pin-only release entry, so the core ships in the addon's own next player-facing release (CurseForge
@@ -94,10 +95,22 @@ by hand; a release published without the new core
 leaves that addon's zip with an old copy. The `CONSUMER_SYNC_TOKEN` secret needs Actions write on the consumers, because
 dispatching their release is a workflow run.
 
-## 2. CurseForge project (the user creates it)
+While a store pause or moderation notice stands, `store-hold.json` on ForeverCore's main holds releases: the
+dispatcher waits, `release_check.py` refuses, and `release.yml` reads the file again before it tags and before it
+uploads. Set `"held": false` only with the moderator's clearing message.
 
-A new addon must be a distinct product, not a variant or split of a published one (Store safety). Hand the user one
-list for the create wizard at `https://authors.curseforge.com/#/projects/create/choose-game`:
+The hold does not reach these, so push no tag and start no release for them while it stands:
+
+- a consumer whose sync PR has not merged the hold step and checker;
+- a tag pushed on a commit older than that merge, which runs that commit's own workflow;
+- a repository whose `release.yml` runs neither, such as spec-renamer;
+- store writes outside `release.yml`: project pages, images and Modrinth.
+
+## 2. CurseForge project (the coordinator creates it)
+
+A new addon must be a distinct product, not a variant or split of a published one (Store safety). The
+coordinator's own session fills the create wizard at `https://authors.curseforge.com/#/projects/create/choose-game`
+through fastbrowse (Store updates), one project at a time and only with content that passed review:
 
 1. World of Warcraft, category Addons.
 2. Name and summary from the TOC and `docs/curseforge.md` (no game, class or version name), categories, and the
@@ -154,6 +167,12 @@ the new feature at its native size, at the top of a fragment with
 `<!-- discord-image: docs/screenshots/<file>.png -->`. `tools/changelog.py release X.Y.Z` puts the comment
 at the top of the release section and fails a feature release without one.
 
+Before creating or pushing any release tag, beta tags included, read the hold and stop unless it prints `false`:
+
+```sh
+gh api -H "Accept: application/vnd.github.raw+json" "repos/cjber/forever-core/contents/store-hold.json?ref=main" | jq .held
+```
+
 Then run `python3 tools/changelog.py release x.y.z`, signed commit (personal email for these
 repos), push, `git tag -s vX.Y.Z -m vX.Y.Z`, push the tag, and watch the run:
 
@@ -184,6 +203,5 @@ then silently skips that site while the run stays green.
 
 ## Things only the user can do
 
-Everything on the CurseForge website: creating a project, the logo, descriptions, galleries, comments, and
-deleting a released file. Setting the API-token secrets too. Say exactly which, with the page and the repo file to
-use.
+On the CurseForge website: posting, editing or pinning comments, and deleting a released file. Setting the API-token
+secrets too. Say exactly which, with the page and the repo file to use.

@@ -29,7 +29,11 @@ drifts the same way:
 - TOCs and release workflows must not retain the retired Wago store ID or upload credential.
 - The same `release.yml` must carry core's own "Tag a manual release" step unchanged, the one that peels a signed tag
   and tags a workflow-changing commit with the PAT; `tools/sync_consumers.py` copies it in.
-- A consumer that vendors the client-call lint must run it from its own `tools/typecheck.sh`.
+- The same `release.yml` must carry core's "Hold the release while stores are held" step directly before that tag step
+  and before each upload (`release_hold_edit`), so it reads core main's `store-hold.json` whatever commit it releases.
+- The same `release.yml` must pass `CURSEFORGE_CORE_API_KEY` to every step that runs the release check
+  (`release_key_edit`), so its Core API read of the store's file listing has a key.
+- A consumer that vendors a gate lint must run it from its own `tools/typecheck.sh`.
 - Every BigWigs packager step that stages or builds a package in a consumer's `release.yml` and `ci.yml` must have
   `python3 -m tools.forever_tools.toc_version` before it, so `## Version` ships bare, never the tag's `v`.
 - A consumer whose root TOC opts in with `## X-Forever-Core-Embed: 1` must run `python3 -m tools.forever_tools.embed`
@@ -94,6 +98,11 @@ CHANGELOG_CHECK_COMMAND = "tools/changelog.py --check"
 TAG_STEP = "Tag a manual release"
 # The release steps a consumer carries byte for byte from core's own release.yml.
 RELEASE_STEPS = (TAG_STEP, "Refuse a commit with another tag")
+# The step that reads core's live store-hold.json. It goes directly before the tag step and each upload.
+HOLD_STEP = "Hold the release while stores are held"
+# The release check imports this module, and reads the Core API with the key its step env must carry.
+RELEASE_CHECK_IMPORT = "from tools.release_check import main"
+CORE_API_KEY_LINE = "CURSEFORGE_CORE_API_KEY: ${{ secrets.CURSEFORGE_CORE_API_KEY }}"
 
 
 def digest(data):
@@ -455,7 +464,7 @@ def check_release_gate(repo, revision, local):
 
     The workflow is not vendorable: each addon keeps its own. This is the one check that the step `sync_consumers.py`
     inserts is still present and still the last thing before the upload, so a hand edit cannot quietly reopen the gap
-    between a green CI run and a stale pin. A workflow with no BigWigs packager step (kiln-forever's own tar build)
+    between a green CI run and a stale pin. A workflow with no BigWigs packager step
     has no packager to gate and is left alone.
     """
     path = consumer_path(repo, RELEASE_WORKFLOW)
@@ -691,15 +700,18 @@ def check_embed(repo, revision, local):
 
 
 # Addon Gazette (cjber/forever-core#1278): an addon opts in with `## X-AddonGazette: 1` in its root TOC, and the sync
-# puts these steps around each workflow's package build. The action is pinned by its full commit SHA.
-GAZETTE_ACTION = "simonjacknine/addongazette@99f4c6d2fff8d401f26451861b38f3d7a125c053 # v1.4.1"
+# puts these steps around each workflow's package build. The action is pinned by its full commit SHA. GAZETTE_ACTION is
+# only the pin a workflow starts with: after that the consumer's Dependabot moves it, and the sync keeps what it finds.
+# Only a step's `uses:` line is a live pin; a comment may name an old one.
+GAZETTE_PINNED = re.compile(r"^[ \t-]*uses:[ \t]*(simonjacknine/addongazette@[0-9a-f]{40} # v[\w.-]+)", re.MULTILINE)
+GAZETTE_ACTION = "simonjacknine/addongazette@2863392d383ed35a11b04737b9b8bbe2c6c6c49d # v1.4.2"
 GAZETTE_COMMAND = "tools.forever_tools.gazette"
 GAZETTE_PREPARE = "Prepare the Addon Gazette notes"
 GAZETTE_GENERATE = "Generate the Addon Gazette provider"
 GAZETTE_VERIFY = "Check the Addon Gazette provider in the ZIP"
 
 
-def gazette_steps(indent):
+def gazette_steps(indent, pin=GAZETTE_ACTION):
     """The steps that go before a package build and the one that goes after it, as `(before, after)`.
 
     A release build reads its version from the tag on HEAD and the untagged CI build from the notes, in
@@ -710,7 +722,7 @@ def gazette_steps(indent):
         return (
             f"{indent}- name: {name}\n"
             f"{indent}  if: steps.gazette.outputs.run == 'true'\n"
-            f"{indent}  uses: {GAZETTE_ACTION}\n"
+            f"{indent}  uses: {pin}\n"
             f"{indent}  with:\n"
             f"{indent}    mode: {mode}\n"
             f"{indent}    packager: bigwigs\n"
@@ -766,6 +778,8 @@ def gazette_edit(text, release, opted):
     """
     names = (GAZETTE_PREPARE, GAZETTE_GENERATE, GAZETTE_VERIFY)
     had = GAZETTE_VERIFY in text
+    pinned = GAZETTE_PINNED.search(text)
+    pin = pinned[1] if pinned else GAZETTE_ACTION
     while span := next(filter(None, (workflow_step(text, name) for name in names)), None):
         text = text[: span[0]] + text[span[1] :]
     lines = text.splitlines(keepends=True)
@@ -788,7 +802,7 @@ def gazette_edit(text, release, opted):
         if not opted:
             continue
         indent = lines[start][: len(lines[start]) - len(lines[start].lstrip(" \t"))]
-        before, after = gazette_steps(indent)
+        before, after = gazette_steps(indent, pin)
         if end > 0 and not lines[end - 1].endswith("\n"):
             lines[end - 1] += "\n"
         lines.insert(end, after)
@@ -1035,8 +1049,59 @@ def core_step(name, indent):
     return "".join(indent + line[len(own) :] if line.startswith(own) else line for line in lines)
 
 
+def release_hold_edit(text):
+    """`text` with core's HOLD_STEP directly before its tag step and each packager upload, and nowhere else.
+
+    A checked ZIP's checksum step stays directly above its upload (`archive_release_problems`), as does the pin gate
+    above a lone packager (`check_release_gate`), so the hold goes above either pair.
+    """
+    while span := workflow_step(text, HOLD_STEP):
+        text = text[: span[0]] + text[span[1] :]
+    anchors = []
+    for steps in workflow_steps(text):
+        previous = {}
+        for step in steps:
+            if step.get("name") == TAG_STEP:
+                anchors.append(step["line"])
+            elif step_packages(step) and step.get("args", "").split() != ["-d"]:
+                paired = previous.get("run", "").strip() in (ARCHIVE_CHECKSUM, f"python3 -m {RELEASE_GATE_COMMAND}")
+                anchors.append((previous if paired else step)["line"])
+            previous = step
+    lines = text.splitlines(keepends=True)
+    for anchor in reversed(anchors):
+        indent = lines[anchor][: len(lines[anchor]) - len(lines[anchor].lstrip(" \t"))]
+        # Comments above a step describe it, so the hold goes above them.
+        while anchor > 0 and lines[anchor - 1].lstrip().startswith("#"):
+            anchor -= 1
+        lines.insert(anchor, core_step(HOLD_STEP, indent))
+    return "".join(lines)
+
+
+def release_key_edit(text):
+    """`text` with CORE_API_KEY_LINE in the `env:` of every step that runs the release check."""
+    lines = text.splitlines(keepends=True)
+    matches = [step for job in workflow_steps(text) for step in job if RELEASE_CHECK_IMPORT in step.get("run", "")]
+    for step in reversed(matches):
+        start = step["line"]
+        end = _step_end(lines, start)
+        block = lines[start:end]
+        if any(CORE_API_KEY_LINE in line for line in block):
+            continue
+        indent = lines[start][: len(lines[start]) - len(lines[start].lstrip(" \t"))] + "  "
+        env = next((i for i, line in enumerate(block) if line.startswith(f"{indent}env:")), None)
+        if env is not None:
+            lines.insert(start + env + 1, f"{indent}  {CORE_API_KEY_LINE}\n")
+            continue
+        run = next((i for i, line in enumerate(block) if line.startswith(f"{indent}run:")), None)
+        if run is None:
+            raise ValueError(f"release check step at line {start + 1} has no env: or run: line")
+        lines[start + run : start + run] = [f"{indent}env:\n", f"{indent}  {CORE_API_KEY_LINE}\n"]
+    return "".join(lines)
+
+
 def check_release_steps(repo, revision, local):
-    """A consumer's release tags and guards its commit with core's own RELEASE_STEPS, byte for byte once reindented."""
+    """A consumer's release tags and guards its commit with core's own RELEASE_STEPS, byte for byte once reindented,
+    reads the store hold before it tags or uploads, and gives the release check its Core API key."""
     path = consumer_path(repo, RELEASE_WORKFLOW)
     data, error = read_consumer(repo, path, revision, local)
     if error:
@@ -1045,6 +1110,14 @@ def check_release_steps(repo, revision, local):
         return []
     text = data.decode("utf-8", "replace")
     failures = []
+    if release_hold_edit(text) != text:
+        failures.append(
+            f"{repo}: {path}: `{HOLD_STEP}` must run before the tag step and each upload; run tools/sync_consumers.py"
+        )
+    if release_key_edit(text) != text:
+        failures.append(
+            f"{repo}: {path}: the release check step must set `CURSEFORGE_CORE_API_KEY`; run tools/sync_consumers.py"
+        )
     for name in RELEASE_STEPS:
         found = workflow_step(text, name)
         if found is None:
@@ -1171,7 +1244,8 @@ def check_visual_workflow(repo, revision, local):
 
 def check_consumer_gates(repo, revision, local):
     """Read only the consumer-owned typecheck gate, locally or remotely."""
-    if repo not in VENDORED.get("tools/lint_client_calls.py", ()):
+    lints = ("tools/lint_client_calls.py", "tools/lint_wowlua.py")
+    if not any(repo in VENDORED.get(script, ()) for script in lints):
         return []
     path = consumer_path(repo, "tools/typecheck.sh")
     data, error = read_consumer(repo, path, revision, local)
@@ -1244,7 +1318,6 @@ def main(argv=None):
         if repo in revisions:
             failures += check_visual_workflow(repo, revisions[repo], arguments.local)
     # The published addons are the ones with a visual-proof workflow, and every one of them packages with BigWigs.
-    # Kiln Forever's own tar build has no packager to gate, so it is not in this list.
     for repo in VENDORED.get(VISUAL_WORKFLOW, ()):
         if repo not in revisions:
             continue

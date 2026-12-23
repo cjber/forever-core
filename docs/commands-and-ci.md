@@ -10,7 +10,7 @@ stylua --check .
 python3 .agents/skills/wow-forever-addon/tooling/forever_tools/specs.py   # every spec, in parallel
 python3 tools/fetch_tracker_ui.py && TRACKER_UI_ROOT=tools/.cache/tracker-ui luajit tests/tracker_host_spec.lua
 TRACKER_UI_ROOT=tools/.cache/tracker-ui luajit tests/tracker_reflow_spec.lua
-bash tools/typecheck.sh                   # LuaLS and the WoW API annotations at tools/toolchain.json's pins
+bash tools/typecheck.sh                   # LuaLS, wowlua-ls and the WoW API annotations at tools/toolchain.json's pins
 python3 tools/check_consumers.py          # every consumer's tooling, ForeverCore pin and packaging match this repo
 python3 tools/check_client_load.py        # every font object exists in the client; no TOC lists Bindings.xml (WFA-37)
 python3 tools/check_menu_scroll.py        # a menu built from a list scrolls (WFA-36)
@@ -24,12 +24,16 @@ python3 tools/bump_toolchain.py --dry-run # every pin tools/toolchain.json holds
 python3 tools/dependabot_merge.py --dry-run # Dependabot's open PRs in core and every consumer, no changes
 python3 tools/gen_forever_api.py          # regenerate forever_tools/client_names.txt from the pinned UI source
 python3 tools/lint_client_calls.py        # refuse a call of a client function the Forever client does not have
+python3 tools/lint_wowlua.py              # refuse secret comparisons and wrong-flavor APIs in shipped Lua
 python3 tools/audit_store_core.py --cache DIR # check the latest GitHub and CurseForge consumer downloads
 python3 tools/released_consumers.py      # every consumer's latest release, unpacked under tools/.cache/released
 python3 tools/suite_load.py --released -v # this candidate ForeverCore with those released builds, under forever_sim
 python3 tools/sync_consumers.py ..        # copy this repo's development tooling into local checkouts
 python3 tools/store_drift.py ../<repo>   # where the live CurseForge and Modrinth pages differ from the store copy
 python3 tools/mod_visual_proof.py --repo ../<repo> check # a non-WoW mod's reviewed visual proof proves its HEAD
+python3 tools/mod_visual_proof.py --repo ../<repo> migrate # move a legacy proof to the current digest scheme
+# After migrate, update the mod repository's workflow pin from an older forever-core commit to one that reads
+# digest scheme 4: an older pinned tool rejects the migrated proof as a digest mismatch.
 python3 tools/check_package.py            # .release/ForeverCore holds every loaded file, no development folder,
                                           # and no widget method that takes parameters passed as a script handler
 uv run --project tools --frozen --group dev ruff check tools &&
@@ -59,8 +63,8 @@ consumer's latest released build, under forever_sim), `packaged`, `secrets` and 
 `.github/workflows/forever-tools.yml` and `.github/workflows/forever-sim.yml` test the skill pack's tooling on every PR,
 with no path filter, so they can be required checks. Every PR job runs on `ubuntu-24.04`, and every tool it installs
 comes from `tools/toolchain.json` through `.github/actions/toolchain`: `build.sh` builds LuaJIT, the PUC Lua 5.1.5
-compiler and interpreter and luacheck from the pinned commits, `install.sh` downloads LuaLS, StyLua or gitleaks at the
-pinned version and verifies its sha256, each tool is cached with `actions/cache` under a key hashed from its manifest
+compiler and interpreter and luacheck from the pinned commits, `install.sh` downloads LuaLS, wowlua-ls, StyLua or
+gitleaks at the pinned version and verifies its sha256, each tool is cached with `actions/cache` under a key hashed from its manifest
 entry and from those two scripts, and the runner's apt mirror is never touched. The Python tools run from
 `tools/pyproject.toml`'s `uv` group with `uv run --project tools --frozen`.
 `.github/workflows/bump-toolchain.yml` runs `tools/bump_toolchain.py` daily and opens or refreshes one `toolchain-bump`
@@ -73,11 +77,12 @@ Register the public key as a signing key on the cjber GitHub account and store t
 Actions secret. A missing signing key fails a run that needs to publish a commit.
 
 `.github/workflows/store-core-audit.yml` checks the latest published consumer downloads hourly and on demand.
-A bridge copy behind core or any copy below v1.15.0 fails immediately. An older embedded copy at or above that floor
-gets 24 hours from core's publication for the sync PR, CI, release dispatch and store moderation. A brand-new
+A bridge copy behind core or any copy below v1.15.0 fails immediately. An embedded copy at or above that floor fails
+only when it is older than a core release that was already 24 hours old when the file was published, because a core
+release alone never re-releases an addon: it ships with that addon's next player-facing release. A brand-new
 CurseForge project with no approved file yet is reported as awaiting its first approval for 24 hours from its
-GitHub release, and fails once that window closes. Read failures also fail the run. CI uses CurseForge's public file
-listing and CDN, opens or updates one issue, and leaves it open for review.
+GitHub release, and fails once that window closes. Read failures also fail the run. CI reads the CurseForge files
+through the Core API (`CURSEFORGE_CORE_API_KEY`), opens or updates one issue, and leaves it open for review.
 
 Dependabot itself (`/.github/dependabot.yml`) updates the actions and the `uv` group daily with a one-day cooldown.
 `.github/workflows/suite.yml` runs `tools/suite_load.py` daily and on demand (`gh workflow run suite.yml`): it clones

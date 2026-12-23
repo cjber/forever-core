@@ -22,7 +22,7 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   section, per addon and kind as a count, total and peak. It is read once when the report window opens, never sampled
   in the background, and the host work block reads the same with the client's profiler off.
 - `Core/OpenMap.lua` and `Core/OpenSettings.lua`: core's shared openers for the client's restricted world map and
-  settings panel functions, each run through `CreateSecureDelegate`, never in combat. They are runtime files, published
+  settings panel functions, each run through `securecallfunction`, never in combat. They are runtime files, published
   as `ForeverCore.OpenMap` and `ForeverCore.OpenSettingsPanel`, not vendored into any consumer.
 - `UI/Art.lua`: the icon helper the report window draws its portrait with, `Art.CooldownIcon`, which gives any icon
   texture the client's Cooldown Manager frame, and the suite's step marker paths (`Art.Marker`, `Art.Ring`,
@@ -83,8 +83,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   core main; with `--base REF` it checks only the vendored files `REF...HEAD` changes, so a hand edit fails a PR while a
   lag behind core does not.
 - `tools/toolchain.json`: the single manifest of every pin Dependabot cannot read: the LuaJIT commit, Lua 5.1.5 and its
-  sha256, luacheck, argparse and luafilesystem commits, LuaLS, StyLua and gitleaks versions with their release asset
-  URL and sha256, the Ketho API annotations commit, the speedpatrol npm package, and the Python, Node and Bun runtime
+  sha256, luacheck, argparse and luafilesystem commits, LuaLS, wowlua-ls, StyLua and gitleaks versions with their
+  release asset URL and sha256, the Ketho API annotations commit, the speedpatrol npm package, and the Python, Node and Bun runtime
   versions the `setup-*` actions take. Each entry's `upstream` records how to find a newer version (a GitHub release,
   tag or branch head, or npm), which is all `tools/bump_toolchain.py` needs to move it; `series` restricts a pin to
   the line it tracks, so `lua51` stays on 5.1 with a `note` saying why (the client is Lua 5.1), while `node` may
@@ -148,6 +148,15 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   (`client-optional-unused`). A deliberate exception carries `-- client-ok: <reason>`; a waiver that excuses nothing
   fails (`client-waiver-unused`). `tools/test_gen_forever_api.py` and the tooling's `test_client_calls.py` are the
   specs.
+- `forever_tools/wowlua.py` and `tools/lint_wowlua.py`: the wowlua-ls lint, vendored into every published addon and
+  run by each addon's own `tools/typecheck.sh` right after the client-call lint. It copies the runtime Lua, `types/`
+  declarations and root TOCs into a temporary directory with a `.wowluarc.json` selecting the `forever` flavor, runs the pinned
+  `wowlua_ls check`, and keeps only its `secret-*` and `wrong-flavor-api` findings while dropping its general type
+  diagnostics. A finding is excused by `-- wowlua-ok: <reason>` on its line or the line above; a waiver that names
+  no reason or excuses nothing fails. It catches secret comparisons, conditions, arithmetic, table keys, arguments
+  and accesses that `lint_secret.py` does not, and APIs the Forever flavor lacks. The guard shape
+  `if not (canaccessvalue(a) and canaccessvalue(b)) then return end` is not recognised, while
+  `if not canaccessvalue(a) or not canaccessvalue(b) then return end` and `ns.Readable(...)` are.
 - `tools/core-shared-drift.yml`: the drift workflow each consumer keeps under `.github/workflows/`, running the client
   load rule, the menu rule, the name rule and the tooling check on every PR (`--base`) and on a schedule. Its
   `core-shared` job is required in every consumer. It lives outside `.github/workflows` so it never runs here; the
@@ -178,11 +187,10 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
 - `.github/actions/toolchain`: the one composite action that installs a tool pin, reading the calling repository's
   `tools/toolchain.json` through its `manifest` input, which defaults to that file and resolves against the workspace,
   so the pins a job installs are the ones the same checkout's `tools/typecheck.sh` and
-  `tools/forever_tools/doctor.py` check for. Kiln Forever, whose copies sit under its addon folder, names
-  `addon/KilnForever/tools/toolchain.json` through that input. The caller checks out first. Its `tools` input is a
+  `tools/forever_tools/doctor.py` check for. The caller checks out first. Its `tools` input is a
   space-separated subset of `lua` (LuaJIT, the PUC Lua 5.1.5 compiler `luac5.1` and interpreter `lua5.1`, luacheck,
-  built from the pinned commits by `build.sh`), `luals`, `stylua` and `gitleaks` (`install.sh` downloads the entry's
-  asset and verifies its sha256). Each tool is cached under a key hashed from its manifest entry and from the contents
+  built from the pinned commits by `build.sh`), `luals`, `wowlua_ls`, `stylua` and `gitleaks` (`install.sh` downloads
+  the entry's asset and verifies its sha256). Each tool is cached under a key hashed from its manifest entry and from the contents
   of `build.sh` and `install.sh`, so a bump and a change to either script move the cache with the pin, and `verify.sh`
   checks the installed version afterwards. It also outputs the manifest's Python, Node and Bun versions for the
   `setup-*` actions. Consumers call it by SHA, replacing their apt, curl and pipx lines.
@@ -206,9 +214,10 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   job also runs `forever_tools/widget_handlers.py` over the packaged files, so a widget method that takes parameters
   passed straight as a script handler fails before it can reach a player. `.github/workflows/drift.yml` runs the
   checker on a schedule only, so a core change never blocks on consumer release timing.
-- `tools/sync_consumer_prs.py`: the automatic tooling sync behind `.github/workflows/sync-consumers.yml`. On every push
-  to main, and again from the release workflow once a release is published (a tag a workflow creates with
-  `GITHUB_TOKEN` fires no push event), it derives the consumers from `VENDORED` plus the live repositories that vendor
+- `tools/sync_consumer_prs.py`: the tooling sync behind `.github/workflows/sync-consumers.yml`. The release workflow
+  dispatches it once a release is published (a tag a workflow creates with `GITHUB_TOKEN` fires no push event), and a
+  manual workflow run can sync every consumer or only named ones without arming auto-merge. It derives the consumers
+  from `VENDORED` plus the live repositories that vendor
   `tools/forever_tools/` or `tools/forever_sim/`, runs the same syncs as `sync_consumers.py`, regenerates each
   consumer's `Locales/phrases.txt` when it has `tools/phrases.py`, and moves each consumer's `tools/forever-core.txt`
   pin to core's latest release when it lags (one API read per run, and a failed read leaves the pins alone). Every run
@@ -217,7 +226,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   core and its latest released tag bundles a core different from the pin, adds `changes/forever-core-sync.md`,
   never a dated pin-only release entry; for a consumer still carrying notes under `## [Unreleased]`, the shared bullet
   joins those notes instead. The run signs a local commit and pushes it with a
-  lease on the observed branch head before opening or updating an auto-merging PR. It appends to an open sync-only PR
+  lease on the observed branch head before opening or updating a PR, arming squash auto-merge only when the run passes
+  `--auto-merge` (release runs do; manual runs leave it off by default). It appends to an open sync-only PR
   that contains main and rebuilds a sync-only branch from main when it falls behind. A PR with other commits, such as
   a recorded visual proof, is held. Without `CONSUMER_SYNC_TOKEN` the job prints a notice and stays green.
   Publishing a commit requires `CONSUMER_SYNC_SIGNING_KEY`. A sync PR that changes runtime
@@ -231,7 +241,7 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   20-minute schedule. For each consumer it reads main's head, that commit's `CHANGELOG.md`, and its `changes/`
   directory; pending fragments skip dispatch because their own release ships them, and a consumer whose only fragment is
   `forever-core-sync.md` waits for its next player-facing release. A consumer whose newest CurseForge file (Core API
-  `GET /v1/mods/<id>/files`, `CF_API_KEY`) is under 2 hours old also waits. When the newest
+  `GET /v1/mods/<id>/files`, `CURSEFORGE_CORE_API_KEY`) is under 2 hours old also waits. When the newest
   `## [X.Y.Z]` entry carries `<!-- forever-core-sync -->`, its tag does not exist, no `release.yml` run is queued or
   running, no `release.yml` run at that head has already failed, `ci.yml` on that head is green and the newest
   `headless-smoke` status on that head is `success`, it dispatches the consumer's `release.yml` with the version and
@@ -241,6 +251,11 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   Every core release therefore re-releases every consumer, because each zip carries its own copy of the pinned core. It is
   dispatch-only and idempotent. `CONSUMER_SYNC_TOKEN` needs Actions write on the consumers; without the secret the job
   prints a notice and stays green. `tools/test_release_consumers.py` is its spec.
+- `store-hold.json`: the one moderation hold on releases. `release_consumers.py` dispatches nothing and every
+  `release.yml` that runs `release_check.py` refuses (tag, GitHub release and CurseForge upload alike) unless the file
+  on ForeverCore's main says `"held": false`; a file that cannot be read holds. It is read live, so flipping it is one
+  commit on main. `release.yml` reads it again in its own step before the tag step and each upload, whatever commit it
+  releases. A consumer honours the hold once it merges a sync that carries the checker and that step.
 - `tools/discord_digest.py`: the Discord release digest, with pure payload builders over GitHub releases and
   `CHANGELOG.md` data and a thin fetch and post layer. `.github/workflows/discord-digest.yml` runs hourly with
   `--mode schedule`, which takes its windows from the previous successful scheduled run (GitHub drops and delays

@@ -31,10 +31,10 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   suite's shared library, not a second addon the player has to choose. The root TOC also names that release in
   `## X-Forever-Core: <tag>`, so a player's other Forever addon can say a sibling bundles a different core. An addon that sets `## X-Forever-Core-Embed: 1` also ships core inside itself at
   `Libs/ForeverCore/`: its release and CI package job run `python3 -m tools.forever_tools.embed` before the packager
-  (core's `docs/dependency-transition.md`, "Packaging"); never commit `Libs/ForeverCore/`. Every core
-  release re-releases every addon automatically: the core sync PR moves the pin and the TOC field (and a bridge
-  consumer's external), and adds a marked `CHANGELOG.md` entry, then `release-consumers.yml` dispatches each addon's own release once
-  its full CI on main is green. Each addon's `Core/Require.lua` computes `ready` from feature checks of every
+  (core's `docs/dependency-transition.md`, "Packaging"); never commit `Libs/ForeverCore/`. The core
+  sync PR moves the pin and the TOC field and adds a `changes/forever-core-sync.md` fragment, never a dated
+  `CHANGELOG.md` entry, so a core release reaches players in each addon's next player-facing release; a pin-only
+  release is held (`wow-addon-publish`, "Requiring ForeverCore"). Each addon's `Core/Require.lua` computes `ready` from feature checks of every
   post-API-1 ForeverCore member it calls, never a version comparison, and calls `ns.ForeverRequire(ready, slash)`, `slash` being `{ key = <SlashCmdList key>, <words>... }`, so a
   stopped addon's slash words and compartment entry repeat the line instead of doing nothing; the vendored file is
   never edited in a consumer. The pin gate (`forever_tools.require_slash`, run by `core_pin`) fails when the addon's own
@@ -80,9 +80,15 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   source for the Forever build (Gethe/wow-ui-source, branch `forever`). Never custom-styled frames,
   fonts or colours, except that chat prefixes use the family's mint `|cff33ff99`; addon-drawn art
   only where no atlas exists, in the atlas's palette.
-- **WFA-5** Objective tracker sections sit above quests with a unique negative `uiOrder`. Registry:
-  Legacy Forever `0` and `-1`, SkillUp Forever `-2`, Shortest Path Forever `-3`, Adventure Guide Forever `-4`, Kiln Forever `-5`, Ledger Forever `-6`. A new addon takes the
-  next free number and adds it here. Attach by hooking `ObjectiveTrackerManager:AddContainer`.
+- **WFA-5** Objective tracker sections sit in ForeverCore's own column, ordered by `uiOrder` (`opts.order`), lowest
+  first; a section without one follows the numbered ones, and equal numbers keep attach order. Registry: Ledger Forever
+  `-6`, Legacy Forever's zone section `-5`, Adventure Guide Forever `-4`, Shortest Path Forever `-3`, Legacy Forever
+  `0`, Field Guide Forever `10`, Gathering Guide Forever and Kiln Forever `20`, SkillUp Forever none. A new section
+  takes an unused number and adds it here. Build one with `ForeverCore.TrackerSection.Create`, or attach a module with
+  `ForeverCore.TrackerHost.Attach`; never register it with Blizzard's `ObjectiveTrackerManager`, since the quest
+  tracker is only read, never written to. Sections render only after `PLAYER_ENTERING_WORLD` and `VARIABLES_LOADED`, so
+  Blizzard finishes its own initialization: the column holds its first layout until both, and `Create` attaches one
+  frame after them. A new direct `Attach` call waits the same way.
 - **WFA-6** Copy talks to the player in the game's voice: short, plain, no jargon or internal names.
   After an update, tell them to `/reload`, never to restart the game.
 - **WFA-26** An audio cue is the sound the game itself makes for that thing: a ship's dock bell for a
@@ -251,14 +257,14 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   version comment, `persist-credentials: false`, `permissions: contents: read`; luacheck, every
   `tests/*_spec.lua` under LuaJIT (a glob, so a new spec cannot be left out; `python3 -m
   tools.forever_tools.specs` runs them in parallel and names every failure), StyLua `--check`,
-  lua-language-server, ruff for the Python tools, actionlint and zizmor, and gitleaks over the full
+  lua-language-server and wowlua-ls, ruff for the Python tools, actionlint and zizmor, and gitleaks over the full
   history. Every pull-request workflow cancels a PR's superseded runs (top-level `concurrency` grouped on
   the PR number with a `-draft` suffix for draft runs, so a skipped draft run never cancels the ready one,
   `cancel-in-progress` only for `pull_request`, so `main` keeps a run per commit) and every
   job sets `timeout-minutes`. Extra checks (shellcheck) are welcome. Downloaded binaries are pinned by sha256. LuaJIT,
-  the PUC Lua 5.1.5 compiler and interpreter, luacheck, LuaLS, StyLua and gitleaks come from
+  the PUC Lua 5.1.5 compiler and interpreter, luacheck, LuaLS, wowlua-ls, StyLua and gitleaks come from
   `cjber/forever-core/.github/actions/toolchain@<sha>` at the commit the repo's other core tooling comes from, never
-  from apt, curl or a tool action: `with: tools: lua luals stylua gitleaks` names what the job needs, and the action
+  from apt, curl or a tool action: `with: tools: lua luals wowlua_ls stylua gitleaks` names what the job needs, and the action
   reads the vendored `tools/toolchain.json` from the job's own checkout (its `manifest` input defaults to it), so every
   version comes from that one file. A job
   named `project-rules` runs `tools/changelog.py --check` and the repo's own rules, the ones no linter covers, as
@@ -300,7 +306,8 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   - Addon Gazette in-game patch notes are opt-in: `## X-AddonGazette: 1` in the root TOC, then a full
     `tools/sync_consumers.py` run wraps the release and CI package builds in core's Gazette steps
     (`forever_tools.gazette` and the SHA-pinned `simonjacknine/addongazette` action), which `check_consumers.py`
-    holds to the switch. The build generates `GazetteProvider.lua` from the player-facing CHANGELOG.md entries (no
+    holds to the switch. The sync writes its own pin only into a new step; the consumer's Dependabot moves it after
+    that. The build generates `GazetteProvider.lua` from the player-facing CHANGELOG.md entries (no
     `### For addon authors`, the last 20 releases), loads it last in every shipped TOC and runs `verify-zip`;
     CurseForge relations stay as the store page sets them. Players without Gazette see no change. Betas skip it.
 - **WFA-39** A ForeverCore release keeps every consumer release already on the stores working, including one
@@ -357,7 +364,14 @@ When this pack and a reference repo disagree, fix whichever is wrong in the same
   through the repo's one helper, `ns.Readable` (the value, or nil when it is secret), and every tooltip hook
   returns first when `ns.Usable(tooltip)` is false (nil or forbidden). Both live in a small file with no other
   addon state (Adventure Guide Forever's `Core/Secret.lua`), so it copies across the family as is. `tools/lint_secret.py` (`forever_tools.readable`) runs in `typecheck.sh`
-  and refuses an unguarded read unless its line says why it is safe (`-- secret-ok: reason`).
+  and refuses an unguarded read unless its line says why it is safe (`-- secret-ok: reason`). `tools/lint_wowlua.py`
+  (`forever_tools.wowlua`) runs after the client-call lint and refuses shipped Lua that compares, tests, does
+  arithmetic on, keys a table with or otherwise accesses a value the client may return as a secret (comparisons
+  such as `UnitIsUnit`, aura and cooldown data, and more that `lint_secret.py` does not see), or calls an API the
+  Forever flavor lacks, dropping wowlua-ls's general type diagnostics; a finding is excused with
+  `-- wowlua-ok: <reason>` on its line or the line above, and a waiver that names no reason or excuses nothing
+  fails. The guard shape `if not (canaccessvalue(a) and canaccessvalue(b)) then return end` is not recognised, while
+  `if not canaccessvalue(a) or not canaccessvalue(b) then return end` and `ns.Readable(...)` are.
 - **WFA-37** Only what the client defines loads. A font object (`CreateFontString`'s third argument,
   `SetFontObject` and its button forms, XML `inherits=`, `font=` and `style=`) is one the Forever client's UI defines
   or the addon defines itself: the client has `GameFontNormalLarge` but no `GameFontLarge`, and a missing one errors

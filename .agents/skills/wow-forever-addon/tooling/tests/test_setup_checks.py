@@ -28,6 +28,11 @@ MANIFEST = {
             "sha256": "c" * 64,
             "upstream": {"kind": "github-release", "repo": "LuaLS/lua-language-server"},
         },
+        "wowlua_ls": {
+            "version": "1.0.0",
+            "sha256": "a" * 64,
+            "upstream": {"kind": "github-release", "repo": "TradeSkillMaster/wowlua-ls"},
+        },
         "stylua": {
             "version": "2.5.2",
             "sha256": "d" * 64,
@@ -91,6 +96,7 @@ class DoctorTest(unittest.TestCase):
                 "zizmor": "1.30.1",
                 "gitleaks": "8.30.1",
                 "lua-language-server": "3.19.1",
+                "wowlua_ls": "1.0.0",
                 "luajit": None,
                 "luacheck": "1.1.2",
             },
@@ -113,7 +119,7 @@ class DoctorTest(unittest.TestCase):
         failures = {f.text.split(":")[0]: f for f in findings if not f.ok}
         self.assertEqual(
             set(failures),
-            {"ruff", "ty", "actionlint", "zizmor", "gitleaks", "lua-language-server", "luacheck"},
+            {"ruff", "ty", "actionlint", "zizmor", "gitleaks", "lua-language-server", "wowlua_ls", "luacheck"},
         )
         self.assertIn("0.15.0, CI pins 0.16.8", failures["ruff"].text)
         self.assertTrue(all(f.fix for f in failures.values()))
@@ -131,6 +137,7 @@ class DoctorTest(unittest.TestCase):
             ("actionlint", "1.7.12"),
             ("gitleaks", "8.30.1"),
             ("lua-language-server", "3.19.1"),
+            ("wowlua_ls", "1.0.0"),
             ("luajit", "LuaJIT 2.1"),
             ("luacheck", "Luacheck: 1.1.2"),
         ):

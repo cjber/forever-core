@@ -8,13 +8,14 @@ than that pin and has no pending fragments, adds a release entry to `CHANGELOG.m
 minutes by `.github/workflows/release-consumers.yml`, reads each consumer's `main` and dispatches that consumer's own
 `release.yml` for the marked entry once all of these hold:
 
+- the stores are not held (`store-hold.json` on ForeverCore's main, which each `release.yml` also checks);
 - the newest `## [X.Y.Z]` entry carries the marker, so it is the sync's, not a hand-written release;
 - no pending fragments sit in `changes/`: notes merged after the sync PR opened are that addon's
   own release notes, and this release would ship them under a maintenance line;
 - the pending changes are not only the sync's own `changes/forever-core-sync.md` fragment: a release whose only
   change is the ForeverCore pin waits for the addon's next player-facing release (CurseForge Fair Play);
-- the addon's newest CurseForge file (Core API `GET /v1/mods/<id>/files`, `CF_API_KEY`) is at least 2 hours
-  old, so releases of one addon are at least 2 hours apart;
+- the addon's newest CurseForge file (Core API `GET /v1/mods/<id>/files`, `CURSEFORGE_CORE_API_KEY`) is at least 2
+  hours old, so releases of one addon are at least 2 hours apart;
 - the tag `vX.Y.Z` does not exist yet;
 - no `release.yml` run is queued or in progress;
 - no `release.yml` run for `main`'s head already finished with a failure, which the cron would otherwise dispatch
@@ -45,8 +46,8 @@ dispatch, so a release that started since the plan is reported as waiting instea
     python3 tools/release_consumers.py
 
 Set `GH_TOKEN` to the `CONSUMER_SYNC_TOKEN` secret, a fine-grained PAT with Contents, Pull requests, Workflows and
-Actions write on the consumer repositories (Actions write is what dispatches their `release.yml`). The token must also
-reach the private `kiln-forever` repository. Without a token the script prints a notice and exits 0, so the workflow
+Actions write on the consumer repositories (Actions write is what dispatches their `release.yml`).
+Without a token the script exits 0, so the workflow
 stays green until the owner adds the secret.
 """
 
@@ -57,7 +58,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -90,7 +90,6 @@ SMOKE_CONTEXT = "headless-smoke"
 # release also runs). While any of them still ships the shared top-level ForeverCore folder, removing or downgrading
 # that addon rolls core back under the others (cjber/forever-core#448).
 EMBED_FLEET = fleet.EMBED_FLEET
-CF_FILES = "https://api.curseforge.com/v1/mods/{project}/files?index={index}&pageSize=50"
 # CurseForge releases of one addon are at least this far apart (the cjber/mods `## Store safety` rule).
 CF_MIN_AGE = timedelta(hours=2)
 PROJECT_ID = re.compile(r"^##\s*X-Curse-Project-ID\s*:\s*(\d+)\s*$", re.MULTILINE)
@@ -312,40 +311,26 @@ def curseforge_projects(repo: str, ref: str) -> list[str]:
     return sorted(projects)
 
 
-def curseforge_get(url: str, key: str) -> dict:
-    """One Core API read; the only place this script speaks to CurseForge."""
-    request = urllib.request.Request(url, headers={"x-api-key": key, "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
-
-
-def newest_file_date(project: str, key: str, get=curseforge_get) -> datetime | None:
+def newest_file_date(project: str, key: str, get=release_check.curseforge_get) -> datetime | None:
     """When the project's newest file was uploaded, or None when it has no file. Reads every page of the listing."""
     newest = None
-    index = seen = 0
-    while True:
-        page = get(CF_FILES.format(project=project, index=index), key)
-        items = page["data"]
-        seen += len(items)
-        for item in items:
-            uploaded = datetime.fromisoformat(item["fileDate"].replace("Z", "+00:00"))
-            newest = uploaded if newest is None or uploaded > newest else newest
-        if not items or seen >= page["pagination"]["totalCount"]:
-            return newest
-        index = seen
+    for item in release_check.curseforge_files(project, key, get):
+        uploaded = datetime.fromisoformat(item["fileDate"].replace("Z", "+00:00"))
+        newest = uploaded if newest is None or uploaded > newest else newest
+    return newest
 
 
-def too_recent(repo: str, ref: str, now: datetime | None = None, get=curseforge_get) -> str | None:
+def too_recent(repo: str, ref: str, now: datetime | None = None, get=release_check.curseforge_get) -> str | None:
     """Why the consumer's release waits for a CurseForge file under 2 hours old, or None when it may go.
 
-    A missing `CF_API_KEY` is a SyncError, never a pass, so the 2 hour rule fails closed.
+    A missing `CURSEFORGE_CORE_API_KEY` is a SyncError, never a pass, so the 2 hour rule fails closed.
     """
     projects = curseforge_projects(repo, ref)
     if not projects:
         return None
-    key = os.environ.get("CF_API_KEY")
+    key = os.environ.get("CURSEFORGE_CORE_API_KEY")
     if not key:
-        raise SyncError("CF_API_KEY is not set; cannot check the newest CurseForge file's age")
+        raise SyncError("CURSEFORGE_CORE_API_KEY is not set; cannot check the newest CurseForge file's age")
     now = now or datetime.now(timezone.utc)
     for project in projects:
         uploaded = newest_file_date(project, key, get)
@@ -547,6 +532,9 @@ def main() -> int:
     """Release every consumer that is ready, print one line per consumer, and fail on an error or a failed release."""
     if not os.environ.get("GH_TOKEN"):
         print("::notice::CONSUMER_SYNC_TOKEN is not set; skipping the consumer release check.")
+        return 0
+    if hold := release_check.store_hold():
+        print(f"::notice::{hold}")
         return 0
 
     try:

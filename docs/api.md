@@ -191,6 +191,11 @@ Opens the client's settings panel, at `categoryID` and `element` when given. It 
 the client opened it, and false in combat or when that opener or `securecallfunction` is missing. Call this instead of opening
 the settings panel directly.
 
+The client reads some page data unprotected while it shows the page. Two things make opening a page print "Interface
+action failed because of an AddOn": calling `AddShownPredicate` on a row, and replacing a method such as `Show` on a
+canvas page's frame. Leave such a row always shown or grey it out with `AddModifyPredicate`, and hook a canvas frame with
+`HookScript` or `SetScript` instead.
+
 For the Keybindings category the client scrolls the AddOns header into view but leaves it collapsed, and no
 `categoryID` or `element` form expands it, so the player opens the header themselves
 (cjber/ground-aoe-forever#12).
@@ -340,6 +345,11 @@ Both phrases read through that page's `L`, falling back to the supplied text. Ad
 `AddSlider` or `AddButton` after each header. The header claims space in the same row cursor, using the native
 45-unit height and expanding for wrapped headings. It does not read or change saved settings. Consumers keep their
 heading phrases in their own locale files. On older core builds, check `page.AddHeader` before calling it.
+`AddCheck(panel, label, get, set, tooltip?, default?)` and
+`AddSlider(panel, label, get, set, minimum, maximum, step?, tooltip?, default?)` take an optional default after the
+tooltip, and `false` is a valid check default. When any row has a default, the page adds one Defaults button
+that restores those rows through their own setters, including rows added after `build`; rows without a default are
+left alone. Check `(page.minor or 0) >= 2` before passing a default and relying on that button.
 
 Every addon that draws in the shared tracker shows its "Attach to quest tracker" setting through core, so the row has
 the same words everywhere and the player finds it in whichever addon they open. A native settings list calls

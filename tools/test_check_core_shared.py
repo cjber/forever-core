@@ -19,6 +19,7 @@ CORE = {
     "tools/client_slash_words.txt": b"core slash word list\n",
     "tools/check_menu_scroll.py": b"core menu scroll\n",
     "tools/lint_client_calls.py": b"core client calls\n",
+    "tools/lint_wowlua.py": b"core wowlua\n",
     "tools/check_core_name.py": b"core name\n",
     ".agents/skills/wow-forever-addon/check_copy.py": b"core copy\n",
     "tools/core-shared-drift.yml": b"core workflow\n",
@@ -73,6 +74,7 @@ class CheckCoreSharedTest(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("tools/lint_client_calls.py: tools/typecheck.sh never runs it", out)
+        self.assertIn("tools/lint_wowlua.py: tools/typecheck.sh never runs it", out)
 
     def test_comments_and_mentions_do_not_run_a_check(self):
         self.write("tools/typecheck.sh", self.gate_script().replace(b"python3 tools/lint", b"# python3 tools/lint"))
@@ -81,7 +83,10 @@ class CheckCoreSharedTest(unittest.TestCase):
         self.assertIn("tools/lint_client_calls.py: tools/typecheck.sh never runs it", out)
 
     def test_glyph_check_must_be_invoked(self):
-        self.write("tools/typecheck.sh", b"python3 tools/lint_client_calls.py\n# python3 tools/check_font_glyphs.py\n")
+        self.write(
+            "tools/typecheck.sh",
+            b"python3 tools/lint_client_calls.py\npython3 tools/lint_wowlua.py\n# python3 tools/check_font_glyphs.py\n",
+        )
         code, out = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("tools/check_font_glyphs.py: tools/typecheck.sh never runs it", out)
@@ -89,6 +94,7 @@ class CheckCoreSharedTest(unittest.TestCase):
     def test_ledger_glyph_check_can_skip_an_empty_manifest(self):
         gate = (
             "python3 tools/lint_client_calls.py\n"
+            "python3 tools/lint_wowlua.py\n"
             "has_font_producers=$(python3 - <<'PY'\n"
             "print('no')\n"
             "PY\n"
@@ -105,6 +111,7 @@ class CheckCoreSharedTest(unittest.TestCase):
         code, out = self.run_check("--base", "base")
         self.assertEqual(code, 1)
         self.assertIn("tools/lint_client_calls.py: tools/typecheck.sh never runs it", out)
+        self.assertIn("tools/lint_wowlua.py: tools/typecheck.sh never runs it", out)
 
     def test_base_checks_invocation_when_vendored_script_changes(self):
         script = "tools/lint_client_calls.py"
@@ -168,7 +175,7 @@ class CheckCoreSharedTest(unittest.TestCase):
     def test_full_check_passes_when_every_copy_matches(self):
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
-        self.assertIn("23 vendored files match", out)
+        self.assertIn("24 vendored files match", out)
 
     def test_check_copy_comes_from_the_skill_pack(self):
         self.assertEqual(
@@ -177,7 +184,7 @@ class CheckCoreSharedTest(unittest.TestCase):
         )
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
-        self.assertIn("23 vendored files match", out)
+        self.assertIn("24 vendored files match", out)
 
     def test_full_check_reports_a_consumer_that_lags_behind_core(self):
         self.core["tools/check_client_load.py"] = b"core client load, newer\n"
@@ -264,12 +271,12 @@ class CheckCoreSharedTest(unittest.TestCase):
         git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/example-forever.git")
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
-        self.assertIn("23 vendored files match", out)
+        self.assertIn("24 vendored files match", out)
 
     def test_unmapped_consumer_can_be_named_explicitly(self):
         code, out = self.run_check("--repo", "example-forever")
         self.assertEqual(code, 0, out)
-        self.assertIn("23 vendored files match", out)
+        self.assertIn("24 vendored files match", out)
 
     def test_unmapped_consumer_checks_only_the_paths_it_has(self):
         git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/example-forever.git")
@@ -312,6 +319,7 @@ class CheckCoreSharedTest(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("tools/lint_client_calls.py: tools/typecheck.sh never runs it", out)
+        self.assertIn("tools/lint_wowlua.py: tools/typecheck.sh never runs it", out)
         self.assertIn("tools/check_font_glyphs.py: tools/typecheck.sh never runs it", out)
 
     def test_repo_from_git_rejects_non_cjber_remotes(self):
@@ -334,48 +342,23 @@ class CheckCoreSharedTest(unittest.TestCase):
         os.chdir(worktree)
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
-        self.assertIn("23 vendored files match", out)
+        self.assertIn("24 vendored files match", out)
 
-    def test_a_consumer_with_an_addon_folder_uses_the_prefixed_paths(self):
-        git(self.root, "remote", "set-url", "origin", "git@github.com:cjber/kiln-forever.git")
-        paths = check_core_shared.paths_for("kiln-forever")
-        for path in paths:
-            self.write(check_core_shared.consumer_path("kiln-forever", path), self.fetch(path))
-        self.commit("kiln files")
-
-        code, out = self.run_check()
-        self.assertEqual(code, 0, out)
-        self.assertIn(f"{len(paths)} vendored files match", out)
-
-        self.write("addon/KilnForever/tools/check_core_shared.py", b"edited here\n")
-        self.commit("hand edit")
-        code, out = self.run_check("--base", "base")
-        self.assertEqual(code, 1)
-        self.assertIn("addon/KilnForever/tools/check_core_shared.py: consumer", out)
-        self.assertNotIn("tools/check_client_load.py", out)
-
-    def test_kiln_forever_takes_the_checker_and_the_tool_pins(self):
-        paths = set(check_core_shared.paths_for("kiln-forever"))
-        self.assertEqual(
-            paths,
-            {"tools/check_core_shared.py", "tools/toolchain.json", "tools/pyproject.toml", "tools/uv.lock"},
-        )
-        for path in sorted(paths - {"tools/check_core_shared.py"}):
-            with self.subTest(path=path):
-                self.assertEqual(check_core_shared.consumer_path("kiln-forever", path), f"addon/KilnForever/{path}")
+    def test_only_suite_consumers_receive_vendored_files(self):
+        recipients = set().union(*check_core_shared.VENDORED.values())
+        self.assertEqual(recipients, set(check_core_shared.SUITE_CONSUMERS))
 
     def test_the_tool_pins_reach_every_published_consumer(self):
         for path in ("tools/toolchain.json", "tools/pyproject.toml", "tools/uv.lock"):
             with self.subTest(path=path):
                 self.assertEqual(
                     check_core_shared.VENDORED[path],
-                    check_core_shared.SUITE_CONSUMERS + check_core_shared.KILN_CONSUMERS,
+                    check_core_shared.SUITE_CONSUMERS,
                 )
                 self.assertEqual(check_core_shared.source(path), path)
                 for repo in check_core_shared.SUITE_CONSUMERS:
                     self.assertIn(path, check_core_shared.paths_for(repo))
                     self.assertEqual(check_core_shared.consumer_path(repo, path), path)
-                self.assertIn(path, check_core_shared.paths_for("kiln-forever"))
 
     def test_the_dependabot_config_reaches_every_published_consumer(self):
         path = ".github/dependabot.yml"
@@ -384,7 +367,6 @@ class CheckCoreSharedTest(unittest.TestCase):
         for repo in check_core_shared.SUITE_CONSUMERS:
             self.assertIn(path, check_core_shared.paths_for(repo))
             self.assertEqual(check_core_shared.consumer_path(repo, path), path)
-        self.assertNotIn(path, check_core_shared.paths_for("kiln-forever"))
 
     def test_the_visual_proof_workflow_reaches_every_published_consumer(self):
         path = ".github/workflows/visual-proof.yml"
@@ -394,7 +376,6 @@ class CheckCoreSharedTest(unittest.TestCase):
             with self.subTest(repo=repo):
                 self.assertIn(path, check_core_shared.paths_for(repo))
                 self.assertEqual(check_core_shared.consumer_path(repo, path), path)
-        self.assertNotIn(path, check_core_shared.paths_for("kiln-forever"))
 
     def test_the_name_rule_reaches_every_published_consumer(self):
         path = "tools/check_core_name.py"
@@ -403,7 +384,6 @@ class CheckCoreSharedTest(unittest.TestCase):
             with self.subTest(repo=repo):
                 self.assertIn(path, check_core_shared.paths_for(repo))
                 self.assertEqual(check_core_shared.consumer_path(repo, path), path)
-        self.assertNotIn(path, check_core_shared.paths_for("kiln-forever"))
 
     def test_base_fails_a_missing_visual_proof_workflow(self):
         (self.root / ".github/workflows/visual-proof.yml").unlink()

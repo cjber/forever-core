@@ -153,6 +153,7 @@ class VisualProofSkipTest(unittest.TestCase):
             patch.dict("os.environ", environ),
             patch.object(release_check, "curseforge_projects", return_value=[]),
             patch.object(release_check, "proof_refusal", return_value=proof),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=answers) as request,
             contextlib.redirect_stdout(io.StringIO()) as out,
             contextlib.redirect_stderr(io.StringIO()),
@@ -290,23 +291,48 @@ class PublishedOnceTest(unittest.TestCase):
             (root / "Addon_Vanilla.toc").unlink()
             self.assertEqual(release_check.curseforge_projects(root), [])
 
-    def test_the_store_listing_is_read_to_the_end(self):
-        # CurseForge's pageIndex counts pages: with two files a page, the third file is on page 1.
+    def test_the_store_listing_is_read_through_the_core_api_by_file_index(self):
+        # The Core API's index counts files, not pages: with two files a page, the next index is 2.
         pages = {
-            0: {"data": [{"fileName": "A-v1.0.1-forever.zip"}, {"fileName": "A-v1.0.0-forever.zip"}]},
-            1: {"data": [{"fileName": "A-v0.9.0-forever.zip"}]},
+            0: [{"fileName": "A-v1.0.2-forever.zip"}, {"fileName": "A-v1.0.1-forever.zip"}],
+            2: [{"fileName": "A-v1.0.0-forever.zip"}, {"fileName": "A-v0.9.1-forever.zip"}],
+            4: [{"fileName": "A-v0.9.0-forever.zip"}],
         }
         requested = []
 
-        def fetch(url):
-            requested.append(url)
-            page = int(url.split("pageIndex=")[1].split("&")[0])
-            return {**pages[page], "pagination": {"totalCount": 3}}
+        def fetch(url, key):
+            requested.append((url, key))
+            index = int(url.split("index=")[1].split("&")[0])
+            return {"data": pages[index], "pagination": {"totalCount": 5}}
 
-        names = release_check.curseforge_files("42", fetch=fetch)
-        self.assertEqual(names, ["A-v1.0.1-forever.zip", "A-v1.0.0-forever.zip", "A-v0.9.0-forever.zip"])
-        self.assertEqual(len(requested), 2)
-        self.assertTrue(requested[0].startswith("https://www.curseforge.com/api/v1/mods/42/files?"))
+        files = release_check.curseforge_files("42", "secret-key", fetch)
+        self.assertEqual(
+            [item["fileName"] for item in files],
+            [
+                "A-v1.0.2-forever.zip",
+                "A-v1.0.1-forever.zip",
+                "A-v1.0.0-forever.zip",
+                "A-v0.9.1-forever.zip",
+                "A-v0.9.0-forever.zip",
+            ],
+        )
+        self.assertEqual(len(requested), 3)
+        self.assertTrue(requested[0][0].startswith("https://api.curseforge.com/v1/mods/42/files?"))
+        self.assertIn("index=0&", requested[0][0])
+        self.assertIn("index=2&", requested[1][0])
+        self.assertIn("index=4&", requested[2][0])
+        self.assertEqual([key for _url, key in requested], ["secret-key"] * 3)
+
+    def test_the_getter_sends_the_core_api_key_without_trailing_whitespace(self):
+        with patch.object(
+            release_check.urllib.request,
+            "urlopen",
+            return_value=contextlib.closing(io.StringIO("{}")),
+        ) as urlopen:
+            self.assertEqual(release_check.curseforge_get("https://example.test/files", "k\n"), {})
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_header("X-api-key"), "k")
+        self.assertEqual(request.get_header("Accept"), "application/json")
 
     def test_the_github_release_is_found_by_its_tag(self):
         pages = [[{"tag_name": "v1.0.1", "assets": []}], [{"tag_name": "v1.0.0", "assets": [{"name": "A.zip"}]}]]
@@ -325,17 +351,110 @@ class PublishedOnceTest(unittest.TestCase):
             "GITHUB_SHA": COMMIT,
             "GITHUB_REF": "refs/tags/v1.14.10",
             "GITHUB_REF_NAME": "v1.14.10",
+            "CURSEFORGE_CORE_API_KEY": "test-key",
         }
         with (
             patch.dict("os.environ", environ),
             patch.object(release_check, "curseforge_projects", return_value=["1705762"]),
-            patch.object(release_check, "curseforge_files", return_value=SKILLUP_FILES),
+            patch.object(
+                release_check,
+                "curseforge_files",
+                return_value=[{"fileName": name} for name in SKILLUP_FILES],
+            ),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=answers),
             contextlib.redirect_stdout(io.StringIO()),
             self.assertRaises(SystemExit) as refused,
         ):
             release_check.main([])
         self.assertIn("v1.14.10 is already on CurseForge project 1705762", refused.exception.code)
+
+    def test_main_refuses_without_the_core_api_key_when_a_project_is_named(self):
+        answers = [
+            json.dumps([{"workflow_runs": [run()]}]),
+            json.dumps([[{"context": "headless-smoke", "state": "success"}]]),
+        ]
+        environ = {
+            "GITHUB_REPOSITORY": "cjber/skillup-forever",
+            "GITHUB_SHA": COMMIT,
+            "GITHUB_REF": "refs/tags/v1.14.11",
+            "GITHUB_REF_NAME": "v1.14.11",
+        }
+        with (
+            patch.dict("os.environ", environ, clear=True),
+            patch.object(release_check, "curseforge_projects", return_value=["1705762"]),
+            patch.object(release_check, "proof_refusal", return_value=NO_PROOF),
+            patch.object(release_check, "store_hold", return_value=None),
+            patch.object(release_check.subprocess, "check_output", side_effect=answers) as request,
+            patch.object(release_check.urllib.request, "urlopen", side_effect=AssertionError) as urlopen,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as refused,
+        ):
+            release_check.main([])
+        self.assertIn("Release blocked: CURSEFORGE_CORE_API_KEY is not set;", refused.exception.code)
+        self.assertEqual(request.call_count, 2)
+        urlopen.assert_not_called()
+
+    def test_main_needs_no_core_api_key_without_a_curseforge_project(self):
+        answers = [
+            json.dumps([{"workflow_runs": [run()]}]),
+            json.dumps([[{"context": "headless-smoke", "state": "success"}]]),
+            json.dumps([[]]),
+        ]
+        environ = {
+            "GITHUB_REPOSITORY": "cjber/skillup-forever",
+            "GITHUB_SHA": COMMIT,
+            "GITHUB_REF": "refs/tags/v1.14.11",
+            "GITHUB_REF_NAME": "v1.14.11",
+        }
+        with (
+            patch.dict("os.environ", environ, clear=True),
+            patch.object(release_check, "curseforge_projects", return_value=[]),
+            patch.object(release_check, "curseforge_files") as store_read,
+            patch.object(release_check, "proof_refusal", return_value=NO_PROOF),
+            patch.object(release_check, "store_hold", return_value=None),
+            patch.object(release_check.subprocess, "check_output", side_effect=answers),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            release_check.main([])
+        store_read.assert_not_called()
+
+    def test_main_refuses_a_failed_store_read_without_printing_the_key(self):
+        key = "super-secret-core-key"
+        for error in (
+            OSError(f"boom {key}"),
+            TimeoutError(f"timeout {key}"),
+            json.JSONDecodeError(f"bad json {key}", "", 0),
+        ):
+            with self.subTest(error=type(error).__name__):
+                answers = [
+                    json.dumps([{"workflow_runs": [run()]}]),
+                    json.dumps([[{"context": "headless-smoke", "state": "success"}]]),
+                ]
+                environ = {
+                    "GITHUB_REPOSITORY": "cjber/skillup-forever",
+                    "GITHUB_SHA": COMMIT,
+                    "GITHUB_REF": "refs/tags/v1.14.11",
+                    "GITHUB_REF_NAME": "v1.14.11",
+                    "CURSEFORGE_CORE_API_KEY": key,
+                }
+                with (
+                    patch.dict("os.environ", environ, clear=True),
+                    patch.object(release_check, "curseforge_projects", return_value=["1705762"]),
+                    patch.object(release_check, "curseforge_files", side_effect=error),
+                    patch.object(release_check, "proof_refusal", return_value=NO_PROOF),
+                    patch.object(release_check, "store_hold", return_value=None),
+                    patch.object(release_check.subprocess, "check_output", side_effect=answers),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as refused,
+                ):
+                    release_check.main([])
+                message = str(refused.exception.code)
+                self.assertTrue(message.startswith("Release blocked:"), message)
+                self.assertNotIn(key, message)
 
     def test_a_tag_below_one_is_refused(self):
         for tag in ("v0.9.0", "v0.1.20", "v0.2.0-beta.1"):
@@ -356,6 +475,7 @@ class PublishedOnceTest(unittest.TestCase):
         }
         with (
             patch.dict("os.environ", environ, clear=True),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=answers),
             self.assertRaises(SystemExit) as refused,
         ):
@@ -369,8 +489,40 @@ class PublishedOnceTest(unittest.TestCase):
         ]
         with (
             patch.dict("os.environ", {"GITHUB_REPOSITORY": "cjber/a", "GITHUB_SHA": COMMIT}, clear=True),
+            patch.object(release_check, "store_hold", return_value=None),
             patch.object(release_check.subprocess, "check_output", side_effect=answers),
             self.assertRaises(SystemExit) as refused,
         ):
             release_check.main([])
         self.assertIn("names the release", refused.exception.code)
+
+
+class StoreHoldTest(unittest.TestCase):
+    def hold(self, **answer):
+        with patch.object(release_check.subprocess, "check_output", **answer):
+            return release_check.store_hold()
+
+    def test_only_an_explicit_false_releases(self):
+        self.assertIsNone(self.hold(return_value='{"held": false}'))
+        self.assertIn("moderation", self.hold(return_value='{"held": true, "reason": "moderation"}'))
+        for body in ('{"held": "false", "reason": "x"}', '{"held": 0, "reason": "x"}', "{}", "[]", "nonsense"):
+            with self.subTest(body=body):
+                self.assertIsNotNone(self.hold(return_value=body))
+
+    def test_an_unreadable_switch_holds(self):
+        for error in (OSError("no gh"), release_check.subprocess.CalledProcessError(1, "gh")):
+            with self.subTest(error=error):
+                self.assertIn("cannot read store-hold.json", self.hold(side_effect=error))
+
+    def test_main_refuses_a_held_release_before_reading_anything_else(self):
+        environ = {"GITHUB_REPOSITORY": "cjber/a", "GITHUB_SHA": COMMIT}
+        with (
+            patch.dict("os.environ", environ),
+            patch.object(
+                release_check.subprocess, "check_output", return_value='{"held": true, "reason": "paused"}'
+            ) as request,
+            self.assertRaises(SystemExit) as refused,
+        ):
+            release_check.main([])
+        self.assertEqual(refused.exception.code, "Release blocked: store releases are held: paused")
+        self.assertEqual(request.call_count, 1)

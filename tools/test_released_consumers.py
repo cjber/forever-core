@@ -248,7 +248,7 @@ class ReleaseReadTest(unittest.TestCase):
     def test_a_missing_release_is_none(self):
         error = urllib.error.HTTPError("https://api.github.test", 404, "Not Found", {}, None)
         with mock.patch.object(released, "remote_json", side_effect=error):
-            self.assertIsNone(released.latest_release("kiln-forever"))
+            self.assertIsNone(released.latest_release("example-forever"))
 
     def test_another_read_failure_is_an_error(self):
         with mock.patch.object(released, "remote_json", side_effect=json.JSONDecodeError("bad", "", 0)):

@@ -25,12 +25,15 @@ prefix=$2
 manifest=$TOOLCHAIN_MANIFEST
 work=${TOOLCHAIN_WORK:-"${RUNNER_TEMP:-${TMPDIR:-/tmp}}/toolchain-downloads"}
 
-read -r version url sha256 < <(python3 - "$manifest" "$tool" <<'PY'
+read -r version url sha256 binary < <(python3 - "$manifest" "$tool" <<'PY'
 import json
 import sys
 
-entry = json.load(open(sys.argv[1], encoding="utf-8"))["tools"][sys.argv[2]]
-print(entry["version"], entry["url"].format(version=entry["version"]), entry["sha256"])
+tools = json.load(open(sys.argv[1], encoding="utf-8")).get("tools", {})
+if sys.argv[2] not in tools:
+    raise SystemExit(f"install.sh: {sys.argv[2]} is not pinned in {sys.argv[1]}")
+entry = tools[sys.argv[2]]
+print(entry["version"], entry["url"].format(version=entry["version"]), entry["sha256"], entry.get("binary", ""))
 PY
 )
 
@@ -45,6 +48,12 @@ echo "$sha256  $archive" | sha256sum -c -
 
 unpacked=$(mktemp -d)
 trap 'command rm -rf "$unpacked"' EXIT
+if [ -n "$binary" ]; then
+    cp "$archive" "$prefix/bin/$binary"
+    chmod 0755 "$prefix/bin/$binary"
+    echo "$tool $version installed in $prefix"
+    exit 0
+fi
 case "$url" in
 *.zip)
     unzip -q -o "$archive" -d "$unpacked"

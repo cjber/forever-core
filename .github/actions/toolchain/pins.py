@@ -21,6 +21,7 @@ BUILD_INPUTS = ("build.sh", "install.sh")
 GROUPS = {
     "lua": ("lua51", "luajit", "luacheck", "argparse", "luafilesystem"),
     "luals": ("luals",),
+    "wowlua_ls": ("wowlua_ls",),
     "stylua": ("stylua",),
     "gitleaks": ("gitleaks",),
 }
@@ -39,8 +40,11 @@ def main(manifest_path: str, cache: str) -> int:
     with open(manifest_path, encoding="utf-8") as handle:
         manifest = json.load(handle)
     scripts = build_inputs()
+    tools = manifest.get("tools", {})
     for name, entries in GROUPS.items():
-        pins = {entry: manifest["tools"][entry] for entry in entries}
+        if any(entry not in tools for entry in entries):
+            continue
+        pins = {entry: tools[entry] for entry in entries}
         blob = json.dumps(pins, sort_keys=True).encode("utf-8") + b"\0" + scripts
         print(f"{name}_key={hashlib.sha256(blob).hexdigest()[:24]}")
     print(f"lua_prefix={cache}/toolchain/lua")

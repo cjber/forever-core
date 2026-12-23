@@ -312,12 +312,40 @@ class RestPrTest(unittest.TestCase):
                 ),
                 mock.patch.object(sync, "enable_auto_merge", side_effect=sync.SyncError("GraphQL: no quota")),
             ):
-                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
+                result = sync.sync_consumer(
+                    "legacy-forever", root, root, "abc123", get_key=lambda: Path("key"), auto_merge=True
+                )
 
         self.assertEqual(result.status, "opened")
         self.assertEqual(result.url, "https://example.test/pull/9")
         self.assertIn("waiting for a manual merge", result.detail)
         self.assertIn("GraphQL: no quota", result.detail)
+
+    def test_no_auto_merge_leaves_the_new_pr_unarmed_without_a_graphql_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                mock.patch.object(sync, "clone", return_value=root / "repo"),
+                mock.patch.object(sync, "open_sync_prs", return_value=[]),
+                mock.patch.object(
+                    sync, "git", return_value=subprocess.CompletedProcess([], 0, "UI/TrackerHost.lua\0", "")
+                ),
+                mock.patch.object(sync, "fetch_branch", return_value=None),
+                mock.patch.object(sync, "sync_checkout"),
+                mock.patch.object(sync.signed_commit, "push"),
+                mock.patch.object(sync.signed_commit, "commit"),
+                mock.patch.object(
+                    sync,
+                    "open_or_update_pr",
+                    return_value=(9, "https://example.test/pull/9", "opened", "PR_9"),
+                ),
+                mock.patch.object(sync, "enable_auto_merge") as armed,
+            ):
+                result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: Path("key"))
+
+        self.assertEqual(result.status, "opened")
+        self.assertIsNone(result.detail)
+        armed.assert_not_called()
 
     def test_an_open_pr_is_armed_only_when_auto_merge_is_off(self):
         def listing(auto_merge):
@@ -742,7 +770,7 @@ class InPlaceSyncTest(unittest.TestCase):
         commit.assert_not_called()
         push.assert_not_called()
 
-    def run_fresh(self, root, heads, branch_heads, listings, push_errors):
+    def run_fresh(self, root, heads, branch_heads, listings, push_errors, auto_merge=False):
         """A sync whose open PR goes away mid-run."""
 
         def fake_git(root, *args, check=True):
@@ -761,16 +789,19 @@ class InPlaceSyncTest(unittest.TestCase):
             mock.patch.object(sync.signed_commit, "push", side_effect=push_errors) as push,
             mock.patch.object(sync, "left_alone") as alone,
             mock.patch.object(
-                sync, "open_or_update_pr", return_value=(8, "https://example.test/pull/8", "opened", None)
+                sync, "open_or_update_pr", return_value=(8, "https://example.test/pull/8", "opened", "PR_8")
             ) as opened,
+            mock.patch.object(sync, "enable_auto_merge") as armed,
         ):
-            result = sync.sync_consumer("legacy-forever", root, root, "abc123", get_key=lambda: root / "key")
-        return result, git, push, alone, opened
+            result = sync.sync_consumer(
+                "legacy-forever", root, root, "abc123", get_key=lambda: root / "key", auto_merge=auto_merge
+            )
+        return result, git, push, alone, opened, armed
 
     def test_a_pr_whose_branch_is_already_gone_gets_a_fresh_branch_from_main(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result, git, push, alone, opened = self.run_fresh(
+            result, git, push, alone, opened, _armed = self.run_fresh(
                 root, iter(["mainoid"]), [None], [[self.PULL], []], [None]
             )
 
@@ -783,7 +814,7 @@ class InPlaceSyncTest(unittest.TestCase):
     def test_a_pr_that_merges_before_the_push_is_synced_again_from_the_new_main(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result, git, push, alone, opened = self.run_fresh(
+            result, git, push, alone, opened, _armed = self.run_fresh(
                 root,
                 iter(["mainoid", "newmainoid"]),
                 ["proid", None],
@@ -803,6 +834,24 @@ class InPlaceSyncTest(unittest.TestCase):
         )
         alone.assert_not_called()
         self.assertIsNone(opened.call_args.args[2])
+
+    def test_a_retry_after_a_lease_rejection_keeps_auto_merge_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result, _git, _push, alone, opened, armed = self.run_fresh(
+                root,
+                iter(["mainoid", "newmainoid"]),
+                ["proid", None],
+                [[self.PULL], [], [], []],
+                [sync.signed_commit.LeaseRejected("stale info"), None],
+                auto_merge=True,
+            )
+
+        self.assertEqual(result.status, "opened")
+        self.assertIsNone(result.detail)
+        alone.assert_not_called()
+        self.assertEqual(opened.call_count, 1)
+        armed.assert_called_once_with("PR_8")
 
 
 class StaleBranchTest(unittest.TestCase):
@@ -1070,14 +1119,6 @@ class PinTest(unittest.TestCase):
     def test_a_consumer_without_a_pin_file_is_untouched(self):
         self.assertIsNone(self.bump(self.root, "v1.4.0"))
         self.assertEqual(sorted(self.pin.parent.iterdir()), [])
-
-    def test_a_prefixed_consumer_uses_the_repository_pin(self):
-        root = Path(self.tmp.name) / "kiln-forever"
-        pin = root / "tools" / "forever-core.txt"
-        pin.parent.mkdir(parents=True)
-        pin.write_text("v1.0.0\n", encoding="utf-8")
-        self.assertEqual(self.bump(root, "v1.4.0"), "v1.0.0")
-        self.assertEqual(pin.read_text(encoding="utf-8"), "v1.4.0\n")
 
     def test_a_failed_latest_release_read_warns_and_bumps_nothing(self):
         self.write_pin("v1.3.2\n")
@@ -1578,34 +1619,16 @@ class BundleTest(unittest.TestCase):
         self.assertIn("has no `## OptionalDeps:` or `## Dependencies:` line", out.getvalue())
 
     def test_a_non_bundling_addon_only_moves_its_ci_pin(self):
-        root = Path(self.tmp.name) / "kiln-forever"
+        root = Path(self.tmp.name) / "example-forever"
         pin = root / sync.PIN_PATH
         pin.parent.mkdir(parents=True)
         pin.write_text("v1.0.0\n", encoding="utf-8")
-        toc = root / "addon" / "KilnForever" / "KilnForever.toc"
-        toc.parent.mkdir(parents=True)
+        toc = root / "Example.toc"
         required = "## OptionalDeps: Blizzard_ObjectiveTracker\n## Dependencies: ForeverCore\n"
         toc.write_text(required, encoding="utf-8")
         self.assertEqual(sync.bump_pin(root, "v1.4.0"), "v1.0.0")
         self.assertEqual(pin.read_text(encoding="utf-8"), "v1.4.0\n")
         self.assertEqual(toc.read_text(encoding="utf-8"), required)
-
-    def test_a_nested_addon_gets_its_bundle_below_its_addon_folder(self):
-        root = Path(self.tmp.name) / "kiln-forever"
-        addon = root / "addon" / "KilnForever"
-        addon.mkdir(parents=True)
-        (root / "tools").mkdir()
-        (root / "tools" / "forever-core.txt").write_text("v1.3.2\n", encoding="utf-8")
-        (addon / ".pkgmeta").write_text(self.PKGMETA.replace("LegacyForever", "KilnForever"), encoding="utf-8")
-        (addon / "KilnForever.toc").write_text(self.TOC, encoding="utf-8")
-        (root / "CHANGELOG.md").write_text(self.CHANGELOG, encoding="utf-8")
-
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(sync.bump_pin(root, "v1.4.0"), "v1.3.2")
-
-        self.assertIn("v1.4.0/ForeverCore-v1.4.0-forever.zip", (addon / ".pkgmeta").read_text(encoding="utf-8"))
-        self.assertIn("## X-Forever-Core: v1.4.0\n", (addon / "KilnForever.toc").read_text(encoding="utf-8"))
-        self.assertIn(sync.SYNC_BULLET, (root / "CHANGELOG.md").read_text(encoding="utf-8"))
 
 
 class OptionalDependencyTest(unittest.TestCase):
@@ -1769,7 +1792,7 @@ class MainTest(unittest.TestCase):
         for needs_commit in (False, True):
             paths = []
 
-            def sync_all(get_key, needs_commit=needs_commit, paths=paths):
+            def sync_all(get_key, needs_commit=needs_commit, paths=paths, **_kwargs):
                 self.assertNotIn("SYNC_SIGNING_KEY", os.environ)
                 if needs_commit:
                     path = get_key()
@@ -1789,15 +1812,69 @@ class MainTest(unittest.TestCase):
             if needs_commit:
                 self.assertFalse(paths[0].exists())
 
+    def test_manual_run_passes_selected_consumers_and_auto_merge_opt_in(self):
+        calls = []
+
+        def sync_all(get_key, consumers=None, *, auto_merge=False):
+            calls.append((consumers, auto_merge))
+            return 0
+
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "test"}),
+            mock.patch.object(sync, "sync_all", side_effect=sync_all),
+        ):
+            self.assertEqual(sync.main(["--consumer", "legacy-forever, tweaks-forever"]), 0)
+            self.assertEqual(sync.main(["--consumer", "\nlegacy-forever\n tweaks-forever\n"]), 0)
+            self.assertEqual(sync.main(["--consumer", "hud-forever", "--auto-merge"]), 0)
+        self.assertEqual(
+            calls,
+            [
+                (["legacy-forever", "tweaks-forever"], False),
+                (["legacy-forever", "tweaks-forever"], False),
+                (["hud-forever"], True),
+            ],
+        )
+
+    def test_an_explicit_consumer_input_with_no_names_is_rejected(self):
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "test"}),
+            mock.patch.object(sync, "sync_all") as synced,
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(sync.main(["--consumer", ", ,\n"]), 1)
+        synced.assert_not_called()
+        self.assertIn("named no consumers", out.getvalue())
+
+    def test_sync_all_limits_to_selected_consumers_and_rejects_unknown_names(self):
+        seen = []
+
+        def fake_sync(repo, *_args, get_key=None, auto_merge=False, **_kwargs):
+            seen.append((repo, auto_merge))
+            return sync.Result(repo, "up to date")
+
+        with (
+            mock.patch.object(sync, "discover_tooling_repos", return_value=set()),
+            mock.patch.object(sync, "consumer_repos", return_value=["a-forever", "b-forever"]),
+            mock.patch.object(sync, "git", return_value=subprocess.CompletedProcess([], 0, "a" * 40 + "\n", "")),
+            mock.patch.object(sync, "latest_core_release", return_value=None),
+            mock.patch.object(sync, "sync_consumer", side_effect=fake_sync),
+            mock.patch.object(sync, "write_summary"),
+        ):
+            self.assertEqual(sync.sync_all(lambda: Path("key"), consumers=["b-forever"], auto_merge=True), 0)
+            with self.assertRaisesRegex(sync.SyncError, "unknown consumer.*missing-forever"):
+                sync.sync_all(lambda: Path("key"), consumers=["missing-forever"])
+        self.assertEqual(seen, [("b-forever", True)])
+
     def test_private_clone_and_all_remote_reads_use_the_github_header(self):
         with (
             mock.patch.dict(os.environ, {"GH_TOKEN": "test"}),
             mock.patch.object(sync, "run") as run,
         ):
-            root = sync.clone("kiln-forever", Path("workspace"))
+            root = sync.clone("example-forever", Path("workspace"))
             sync.git(root, "fetch", "--depth=1", "origin", "refs/heads/forever-core-sync")
             sync.git(root, "ls-remote", "--tags", "origin")
-        self.assertIn("https://github.com/cjber/kiln-forever.git", run.call_args_list[0].args[0])
+        self.assertIn("https://github.com/cjber/example-forever.git", run.call_args_list[0].args[0])
         for call in run.call_args_list:
             env = call.kwargs["env"]
             index = int(env["GIT_CONFIG_COUNT"]) - 1

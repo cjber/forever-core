@@ -117,6 +117,7 @@ jobs:
       - name: Verify full CI and the release smoke on the commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURSEFORGE_CORE_API_KEY: ${{ secrets.CURSEFORGE_CORE_API_KEY }}
           RELEASE_COMMIT: ${{ steps.target.outputs.commit }}
           SKIP_VISUAL_PROOF: ${{ inputs.skip_visual_proof }}
         run: |
@@ -132,6 +133,19 @@ jobs:
         run: |
           python3 tools/changelog.py --check "$RELEASE_TAG"
           python3 tools/changelog.py "$RELEASE_TAG" > .release-notes.md
+      - name: Hold the release while stores are held
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Read from ForeverCore's main now: the released commit's own release_check.py can predate the hold, and
+          # the hold can start while this run builds.
+          set -o pipefail
+          released=$(gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/cjber/forever-core/contents/store-hold.json?ref=main" | jq '.held == false') || released=unreadable
+          if [ "$released" != true ]; then
+            echo "::error::Store releases are held, or store-hold.json on cjber/forever-core main cannot be read."
+            exit 1
+          fi
       - name: Tag a manual release
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -251,6 +265,19 @@ jobs:
         run: |
           python3 .agents/skills/wow-forever-addon/tooling/forever_sim/fetch.py
           python3 tools/check_release_archive.py
+      - name: Hold the release while stores are held
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Read from ForeverCore's main now: the released commit's own release_check.py can predate the hold, and
+          # the hold can start while this run builds.
+          set -o pipefail
+          released=$(gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/cjber/forever-core/contents/store-hold.json?ref=main" | jq '.held == false') || released=unreadable
+          if [ "$released" != true ]; then
+            echo "::error::Store releases are held, or store-hold.json on cjber/forever-core main cannot be read."
+            exit 1
+          fi
       - name: Verify the validated archive has not changed
         env:
           ARCHIVE: ${{ steps.validated.outputs.archive }}
@@ -278,4 +305,4 @@ jobs:
         if: ${{ !contains(steps.target.outputs.tag, '-beta.') }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run sync-consumers.yml --ref main
+        run: gh workflow run sync-consumers.yml --ref main -f auto_merge=true

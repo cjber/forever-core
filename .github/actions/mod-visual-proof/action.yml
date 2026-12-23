@@ -21,6 +21,10 @@ inputs:
     description: The commit the change is measured from, for check mode. Empty verifies the proof unconditionally.
     required: false
     default: ""
+  only:
+    description: Comma-separated capture shot names to retake in capture mode. Empty retakes every gallery shot.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -39,6 +43,14 @@ runs:
     - name: Capture the gallery
       if: inputs.mode == 'capture'
       shell: bash
+      env:
+        ONLY: ${{ inputs.only }}
       run: |
-        python3 "$GITHUB_ACTION_PATH/../../../tools/mod_visual_proof.py" --repo "$GITHUB_WORKSPACE" capture \
-          --out "$GITHUB_WORKSPACE/visual-proof-pending.json"
+        if [ -n "$ONLY" ]; then
+          python3 "$GITHUB_ACTION_PATH/../../../tools/mod_visual_proof.py" --repo "$GITHUB_WORKSPACE" capture \
+            --out "$GITHUB_WORKSPACE/visual-proof-pending.json" \
+            --only "$ONLY"
+        else
+          python3 "$GITHUB_ACTION_PATH/../../../tools/mod_visual_proof.py" --repo "$GITHUB_WORKSPACE" capture \
+            --out "$GITHUB_WORKSPACE/visual-proof-pending.json"
+        fi

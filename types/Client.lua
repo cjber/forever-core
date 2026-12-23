@@ -120,12 +120,14 @@ WorldMapFrame = nil
 QuestMapFrameOverrides = nil
 ---@type string
 QUESTS_LABEL = nil
+---@type string
+SETTINGS_DEFAULTS = nil
 
 -- The templates UI/SettingsPage.lua creates, each the widget its row is: the return type of CreateFrame with a
 -- template is the union of the template class and the widget class.
 ---@class InterfaceOptionsCheckButtonTemplate : CheckButton
 ---@class OptionsSliderTemplate : Slider
----@class UIPanelButtonTemplate : Button
+---@class SharedButtonSmallTemplate : Button
 
 -- Settings: the settings page's canvas category.
 ---@class ForeverSettings

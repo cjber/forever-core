@@ -64,6 +64,14 @@ class CheckConsumersTest(unittest.TestCase):
             any("tools/lint_client_calls.py: tools/typecheck.sh never runs it" in failure for failure in failures)
         )
 
+    def test_local_consumer_requires_wowlua_gate_invocation(self):
+        (self.repo / "tools/typecheck.sh").write_text("# python3 tools/lint_wowlua.py\n")
+        with mock.patch.dict(check_consumers.VENDORED, {"tools/lint_wowlua.py": ("legacy-forever",)}):
+            failures = check_consumers.check_consumer_gates("legacy-forever", "main", self.checkouts)
+        self.assertTrue(
+            any("tools/lint_wowlua.py: tools/typecheck.sh never runs it" in failure for failure in failures)
+        )
+
     def run_main(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -909,6 +917,16 @@ class GazetteCheckTest(unittest.TestCase):
         failures = self.check()
         self.assertIn("release.yml: opts in to Addon Gazette but runs no BigWigs package build", failures[0])
 
+    def test_a_pin_the_consumer_moved_is_kept(self):
+        newer = f"simonjacknine/addongazette@{'a' * 40} # v9.0.0"
+        release = check_consumers.gazette_edit(self.release, True, True).replace(check_consumers.GAZETTE_ACTION, newer)
+        ci = check_consumers.gazette_edit(self.ci, False, True).replace(check_consumers.GAZETTE_ACTION, newer)
+        self.write(opted=True, release=release, ci=ci)
+        self.assertEqual(self.check(), [])
+        self.assertEqual(check_consumers.gazette_edit(release, True, True), release)
+        stale = f"# was uses: simonjacknine/addongazette@{'b' * 40} # v1.0.0\n"
+        self.assertEqual(check_consumers.gazette_edit(stale + release, True, True), stale + release)
+
 
 class SpeedpatrolCheckTest(unittest.TestCase):
     """A consumer's speedpatrol workflow installs the version core's toolchain pins."""
@@ -1052,6 +1070,28 @@ jobs:
             with self.subTest(label=label):
                 self.workflow.write_text(mutated, encoding="utf-8")
                 self.assertEqual(len(self.check()), 1, label)
+
+
+class CurseForgeWebsiteApiTest(unittest.TestCase):
+    def test_no_tracked_non_test_script_or_workflow_requests_the_curseforge_website_api(self):
+        listed = subprocess.run(
+            ["git", "-C", str(CORE), "ls-files", "-z"],
+            check=True,
+            capture_output=True,
+        ).stdout.split(b"\0")
+        offenders = []
+        for raw in listed:
+            if not raw:
+                continue
+            path = raw.decode("utf-8")
+            relative = Path(path)
+            if relative.suffix not in {".py", ".sh", ".yml"}:
+                continue
+            if "tests" in relative.parts or relative.name.startswith("test_"):
+                continue
+            if "www.curseforge.com/api" in (CORE / path).read_text(encoding="utf-8", errors="replace"):
+                offenders.append(path)
+        self.assertEqual(offenders, [])
 
 
 if __name__ == "__main__":

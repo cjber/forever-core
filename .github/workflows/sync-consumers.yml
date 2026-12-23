@@ -1,13 +1,22 @@
 name: Sync consumers
 
 # Every consumer carries a copy of this repo's development tooling and pins the ForeverCore release its specs and CI
-# check out. A push to main refreshes those copies in one PR per consumer, with squash auto-merge armed so the
-# consumer's own checks decide when it lands. release.yml starts the same sync once a release is published, which
-# moves every pin to that release.
+# check out. release.yml starts this sync once a release is published, which moves every pin to that release. A manual
+# run can sync every consumer or just the named ones, and leaves squash auto-merge off unless auto_merge is enabled:
+# merging a sync PR runs that consumer's own push workflows.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      consumers:
+        description: Consumer repository names separated by commas or spaces; empty syncs every consumer
+        required: false
+        default: ""
+        type: string
+      auto_merge:
+        description: Arm squash auto-merge on each sync PR (leave off to verify each consumer before merging)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -25,12 +34,20 @@ jobs:
         with:
           fetch-depth: 0 # Verify consumer tooling stamps against their historical producer manifests.
           persist-credentials: false
-      - name: Sync every consumer
+      - name: Sync consumers
         env:
-          # Fine-grained PAT with Contents, Pull requests, Workflows and Actions write on the consumers, the private
-          # kiln-forever repository included (Actions because release-consumers.yml dispatches their release.yml). When
-          # it is unset the script prints a notice and the job stays green; a token without access to kiln-forever
-          # reports that consumer as failed in the run summary rather than skipping it silently.
+          # Fine-grained PAT with Contents, Pull requests, Workflows and Actions write on the consumers.
+          # Actions write allows release dispatch. Missing consumer access fails the job.
           GH_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
           SYNC_SIGNING_KEY: ${{ secrets.CONSUMER_SYNC_SIGNING_KEY }}
-        run: python3 tools/sync_consumer_prs.py
+          CONSUMERS: ${{ inputs.consumers }}
+          AUTO_MERGE: ${{ inputs.auto_merge }}
+        run: |
+          args=()
+          if [ -n "$CONSUMERS" ]; then
+            args+=("--consumer=$CONSUMERS")
+          fi
+          if [ "$AUTO_MERGE" = "true" ]; then
+            args+=(--auto-merge)
+          fi
+          python3 tools/sync_consumer_prs.py "${args[@]}"

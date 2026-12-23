@@ -1,6 +1,8 @@
-"""Open or update the per-consumer sync PR after a push to forever-core main or a release.
+"""Open or update the per-consumer sync PR after a release or a manual workflow run.
 
-release.yml starts this sync itself once a release is published, so the pins below move to it straight away.
+release.yml starts this sync itself once a release is published, so the pins below move to it straight away. A manual
+run can name one or more consumers and leaves squash auto-merge off unless it is explicitly enabled, because merging a
+sync PR runs the consumer's own push workflows.
 
 The consumers are the repositories in `check_core_shared.VENDORED`, plus every non-archived `cjber` repository that
 vendors `tools/forever_tools/MANIFEST.json` or `tools/forever_sim/MANIFEST.json`. There is no second consumer list to
@@ -11,8 +13,8 @@ repository, then the consumer's own `forever_tools/sync.py update` and `forever_
 copy of this checkout's own `sync.py` so the updater that runs is the one being installed), regenerates the consumer's
 `Locales/phrases.txt` when it has `tools/phrases.py` and its README.md and docs/curseforge.md family block when it has
 `tools/check_family.py`, and, if anything changed, stages the result, signs a local SSH commit as
-`cjber <cjberragan@gmail.com>`, and pushes it to `forever-core-sync` before opening or refreshing the PR with
-squash auto-merge enabled.
+`cjber <cjberragan@gmail.com>`, and pushes it to `forever-core-sync` before opening or refreshing the PR. Squash
+auto-merge is enabled only when the run asks for it.
 
 An open sync PR that holds a commit the sync did not make (a fix, a merge, a recorded proof) is held: the person who
 pushed it owns the PR, so the run neither commits to it nor comments, and the newer core lands with the next sync after
@@ -49,7 +51,7 @@ and can say what is. The changelog decision is that same fact rather than whethe
 the consumer's newest released tag on `origin` and the core that release bundles (its `.pkgmeta` ForeverCore external,
 or its root TOC's `## X-Forever-Core:` field) and adds the sync fragment when that core differs from the pin, so a
 re-run repairs a consumer whose `main` already pins the new core while its last release still ships an older one. A
-consumer that neither ships the external nor embeds core (kiln-forever) gets only the CI pin update.
+consumer that neither ships the external nor embeds core gets only the CI pin update.
 A consumer whose `## [Unreleased]`
 section holds notes gets the plain shared-code bullet joined to those notes instead. Every other consumer gets a
 `changes/forever-core-sync.md` fragment, so the core ships in the addon's own next player-facing release and the sync
@@ -57,14 +59,17 @@ never adds a dated pin-only entry (CurseForge Fair Play). A consumer whose newes
 tag on the consumer's remote gets nothing: that pending version ships the bump. A consumer with no `CHANGELOG.md` or no
 release entry gets a notice and no fragment.
 
-    python3 tools/sync_consumer_prs.py
+    python3 tools/sync_consumer_prs.py [--consumer REPO ...] [--auto-merge]
+
+Without `--consumer`, every consumer is synced. Each `--consumer` value may name one repository or a comma- or
+space-separated list; an unknown or empty selection fails the run before any consumer is touched. Without
+`--auto-merge`, newly opened PRs are left unarmed and existing auto-merge settings are left as they are.
 
 Set `GH_TOKEN` to the `CONSUMER_SYNC_TOKEN` secret, a fine-grained PAT with Contents, Pull requests, Workflows and
 Actions write on the consumer repositories (Workflows because `.github/workflows/core-shared-drift.yml` and
 `.github/workflows/visual-proof.yml` are vendored,
-Actions because `tools/release_consumers.py` dispatches each consumer's `release.yml`). The token must also reach the
-private `kiln-forever` repository, which is in the vendoring map; without access its sync is reported as failed in the
-run summary rather than silently leaving that consumer behind. Without a token at all the script prints a notice and
+Actions because `tools/release_consumers.py` dispatches each consumer's `release.yml`).
+Without a token at all the script prints a notice and
 exits 0, so the workflow stays green until the owner adds the secret. Runs that need to commit read
 `SYNC_SIGNING_KEY` from the `CONSUMER_SYNC_SIGNING_KEY` secret, an OpenSSH private key whose public key is
 registered for signing on GitHub.
@@ -1032,6 +1037,7 @@ def sync_consumer(
     *,
     get_key: Callable[[], Path],
     retry: bool = True,
+    auto_merge: bool = False,
 ) -> Result:
     """Sync one consumer using a lease on the branch head read before building the commit."""
     try:
@@ -1078,13 +1084,22 @@ def sync_consumer(
             if pull is None:
                 raise
             if retry and not open_sync_prs(repo):
-                return sync_consumer(repo, core_root, workspace / "retry", sha, latest, get_key=get_key, retry=False)
+                return sync_consumer(
+                    repo,
+                    core_root,
+                    workspace / "retry",
+                    sha,
+                    latest,
+                    get_key=get_key,
+                    retry=False,
+                    auto_merge=auto_merge,
+                )
             return left_alone(repo, pull, str(error))
         listed = open_sync_prs(repo)
         pull = listed[0] if listed else None
         status = "opened" if pull is None else "updated in place" if in_place else "rebuilt from main"
         number, url, _, node_id = open_or_update_pr(repo, body, pull)
-        warning = auto_merge_warning(node_id) if node_id else None
+        warning = auto_merge_warning(node_id) if auto_merge and node_id else None
         if proof_needed(root, list(pr_files)):
             print(proof_hint(repo, oid))
         return Result(repo, status, files, url, warning)
@@ -1125,7 +1140,31 @@ def write_summary(markdown: str) -> None:
             summary.write(markdown)
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None):
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Open or update per-consumer ForeverCore sync pull requests.")
+    parser.add_argument(
+        "--consumer",
+        action="append",
+        default=[],
+        metavar="REPO",
+        help="Sync only this consumer; may be repeated or hold a comma/space-separated list. Default: every consumer.",
+    )
+    parser.add_argument(
+        "--auto-merge",
+        action="store_true",
+        help="Arm squash auto-merge on every opened or updated sync PR. Off by default.",
+    )
+    return parser.parse_args([] if argv is None else argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    consumers = sorted({name for value in args.consumer for name in re.split(r"[,\s]+", value.strip()) if name})
+    if args.consumer and not consumers:
+        print("::error::--consumer was given but named no consumers")
+        return 1
     key = os.environ.pop("SYNC_SIGNING_KEY", "")
     if not os.environ.get("GH_TOKEN"):
         print("::notice::CONSUMER_SYNC_TOKEN is not set; skipping the consumer sync.")
@@ -1138,16 +1177,28 @@ def main() -> int:
             def get_key() -> Path:
                 return stack.enter_context(signed_commit.signing_key(key))
 
-            return sync_all(get_key)
+            return sync_all(get_key, consumers=consumers or None, auto_merge=args.auto_merge)
     except (SyncError, signed_commit.SignedCommitError, OSError) as error:
         print(f"::error::{error}")
         return 1
 
 
-def sync_all(get_key: Callable[[], Path]) -> int:
+def sync_all(
+    get_key: Callable[[], Path],
+    consumers: list[str] | None = None,
+    *,
+    auto_merge: bool = False,
+) -> int:
     core_root = Path(__file__).resolve().parent.parent
+    available = consumer_repos(discover_tooling_repos())
+    if consumers is not None:
+        unknown = sorted(set(consumers) - set(available))
+        if unknown:
+            raise SyncError(f"unknown consumer(s): {', '.join(unknown)}")
+        repos = sorted(set(consumers))
+    else:
+        repos = available
     sha = git(core_root, "rev-parse", "HEAD").stdout.strip()
-    repos = consumer_repos(discover_tooling_repos())
     # One read for the whole run: every consumer's pin moves to the same release, or none of them do.
     latest = latest_core_release()
 
@@ -1155,7 +1206,7 @@ def sync_all(get_key: Callable[[], Path]) -> int:
     with tempfile.TemporaryDirectory(prefix="forever-core-sync-") as directory:
         workspace = Path(directory)
         for repo in repos:
-            result = sync_consumer(repo, core_root, workspace, sha, latest, get_key=get_key)
+            result = sync_consumer(repo, core_root, workspace, sha, latest, get_key=get_key, auto_merge=auto_merge)
             results.append(result)
             suffix = f" {result.url}" if result.url else ""
             if result.detail:
@@ -1167,4 +1218,4 @@ def sync_all(get_key: Callable[[], Path]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

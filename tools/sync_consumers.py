@@ -7,23 +7,24 @@ visible in `git status` for the consumer's own PR.
 The shared load warning is copied into each addon and wired into its TOC ahead of `Core/Require.lua`. It must
 be available even when the loaded ForeverCore cannot provide the API the addon requires.
 
-A consumer whose addon lives below its repo root (kiln-forever, whose repository also carries a bridge) gets every file
+A consumer whose addon lives below its repo root gets every file
 under the addon folder CONSUMER_ROOT names. The visual-proof workflow stays a root file and reaches only the published
 addons; its job imports tools/forever_tools/visual_proof.py, so a rollout that changes it also carries the full
 forever_tools sync, never the workflow alone.
 
 The release workflow is not a vendored file: each addon keeps its own. A full sync therefore inserts the ForeverCore
 release gate directly above the BigWigs packager step in every consumer that has one, idempotently, so a core release
-that lands between CI and the upload is still caught. A workflow with no packager step (kiln-forever's own tar build)
+that lands between CI and the upload is still caught. A workflow with no packager step
 is left alone and its exact step is printed for the maintainer. The same full sync inserts the release-prep pin gate
 (`forever_tools.core_pin --latest-if-release-prep`) into each consumer's CI workflow right after its changelog check,
 so a release-prep PR with a stale pin fails before tagging while normal PRs stay unaffected. It also puts the bare
 version step (`forever_tools.toc_version`) above each package build in the release and CI workflows, so the zip's TOC
 never carries the tag's `v`, wraps each package build in the Addon Gazette steps when the root TOC sets
 `## X-AddonGazette: 1` (and unwraps it when the TOC drops the line), sets the `package: speedpatrol@X` line of each
-speedpatrol workflow to the version tools/toolchain.json pins, and removes the retired Wago store metadata,
-upload credential and store links from consumer-owned publishing files. It also adds `CLAUDE.md` to each consumer's
-`.pkgmeta` ignore list, straight after `AGENTS.md`, because the pointer file must never ship.
+speedpatrol workflow to the version tools/toolchain.json pins, puts the store hold before the tag step and each upload
+and passes `CURSEFORGE_CORE_API_KEY` to every release-check step in the release workflow, and removes the retired Wago
+store metadata, upload credential and store links from consumer-owned publishing files. It also adds `CLAUDE.md` to
+each consumer's `.pkgmeta` ignore list, straight after `AGENTS.md`, because the pointer file must never ship.
 
 """
 
@@ -49,6 +50,8 @@ from check_consumers import (
     has_pr_pin_gate,
     missing_version_steps,
     pkgmeta_field,
+    release_hold_edit,
+    release_key_edit,
     speedpatrol_edit,
     speedpatrol_version,
     workflow_step,
@@ -479,7 +482,7 @@ def sync_pkgmeta_ignore(root, repo, dry_run):
 def sync_release_steps(root, repo, dry_run):
     """Replace each of `repo`'s RELEASE_STEPS with core's own, returning whether any changed.
 
-    A missing step goes directly after the one before it. A workflow without the first (Kiln Forever's own build) is
+    A missing step goes directly after the one before it. A workflow without the first is
     left alone: it has no manual release to tag.
     """
     path = root / RELEASE_WORKFLOW
@@ -506,6 +509,31 @@ def sync_release_steps(root, repo, dry_run):
     if not dry_run:
         path.write_text(text, encoding="utf-8")
     return 1
+
+
+def sync_release_workflow(root, repo, dry_run, edit, label):
+    """Apply a pure release-workflow edit to `repo`, returning whether its workflow changed."""
+    path = root / RELEASE_WORKFLOW
+    if not path.is_file():
+        return 0
+    text = path.read_text(encoding="utf-8")
+    updated = edit(text)
+    if updated == text:
+        return 0
+    print(f"{repo}: {RELEASE_WORKFLOW}: {label}")
+    if not dry_run:
+        path.write_text(updated, encoding="utf-8")
+    return 1
+
+
+def sync_release_hold(root, repo, dry_run):
+    """Put core's store hold before `repo`'s tag step and each upload, returning whether its workflow changed."""
+    return sync_release_workflow(root, repo, dry_run, release_hold_edit, "the store hold")
+
+
+def sync_release_key(root, repo, dry_run):
+    """Pass the Core API key to `repo`'s release check step, returning whether its workflow changed."""
+    return sync_release_workflow(root, repo, dry_run, release_key_edit, "the release check Core API key")
 
 
 def main(argv=None):
@@ -609,6 +637,9 @@ def main(argv=None):
                 changed += sync_version_step(root, repo, arguments.dry_run)
                 # Last: the Gazette steps go directly above each package build, after the version and embed steps.
                 changed += sync_gazette(root, repo, arguments.dry_run)
+                # After every step that is inserted above a packager, so the hold stays next to the upload.
+                changed += sync_release_hold(root, repo, arguments.dry_run)
+                changed += sync_release_key(root, repo, arguments.dry_run)
                 changed += sync_speedpatrol(root, repo, arguments.dry_run)
             except (OSError, ValueError) as error:
                 print(f"{repo}: {RELEASE_WORKFLOW}: {error}", file=sys.stderr)
