@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: SimFlavor
+Shared.lua
+[Family]/Family.lua
+[Game]/Game.lua
+Standard.lua [AllowLoadGameType standard]
+Forever.lua [AllowLoadGameType camelot]
+ForeverAlias.lua [AllowLoadGameType forever]
+Classic.lua [AllowLoadGameType classic]
+Mainline.lua [AllowLoadGameType mainline]
+Mists.lua [AllowLoadGameType mists]
+TBC.lua [AllowLoadGameType tbc]
+Vanilla.lua [AllowLoadGameType vanilla]
+NotCamelot.lua [ExcludeLoadGameType camelot]
+NotClassic.lua [ExcludeLoadGameType classic]

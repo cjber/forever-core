@@ -37,6 +37,7 @@ core.Open = ns.Open
 core.OpenMap = ns.OpenMap
 core.OpenSettingsPanel = ns.OpenSettingsPanel
 core.CharacterKey = ns.CharacterKey
+core.flavor = ns.Flavor
 -- How long core spent running each addon's own work, per addon and kind, as a fresh copy. Core's own measurement, so
 -- it does not depend on the client's profiler; !!DevPerf reads it and nothing in core does.
 core.HostTimings = ns.HostTimings

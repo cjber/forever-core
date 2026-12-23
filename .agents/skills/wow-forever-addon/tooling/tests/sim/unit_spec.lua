@@ -541,6 +541,92 @@ test("loader: addon metadata excludes unsupported game types on every load path"
 	eq(Loader.eligible({ AllowLoad = "Glue" }), false)
 end)
 
+test("loader: each client flavor selects only its own TOC conditions, family, game and interface", function()
+	local expected = {
+		forever = {
+			name = "Forever",
+			interface = 16001,
+			project = 18,
+			family = "Mainline",
+			game = "Camelot",
+			accepts = { "camelot", "forever", "mainline" },
+			rejects = { "standard", "classic", "mists", "tbc", "vanilla" },
+		},
+		retail = {
+			name = "Retail",
+			interface = 120107,
+			project = 1,
+			family = "Mainline",
+			game = "Standard",
+			accepts = { "standard", "mainline" },
+			rejects = { "camelot", "forever", "classic", "mists", "tbc", "vanilla" },
+		},
+		mists = {
+			name = "Mists Classic",
+			interface = 50504,
+			project = 19,
+			family = "Classic",
+			game = "Mists",
+			accepts = { "mists", "classic" },
+			rejects = { "mainline", "standard", "camelot", "forever", "tbc", "vanilla" },
+		},
+		anniversary = {
+			name = "Anniversary",
+			interface = 20506,
+			project = 5,
+			family = "Classic",
+			game = "TBC",
+			accepts = { "tbc", "classic" },
+			rejects = { "mainline", "standard", "camelot", "forever", "mists", "vanilla" },
+		},
+		classic = {
+			name = "Classic Era",
+			interface = 11509,
+			project = 2,
+			family = "Classic",
+			game = "Vanilla",
+			accepts = { "vanilla", "classic" },
+			rejects = { "mainline", "standard", "camelot", "forever", "mists", "tbc" },
+		},
+	}
+	for key, want in pairs(expected) do
+		local flavor = Loader.flavor(key)
+		eq(flavor.key, key, key .. " key")
+		eq(flavor.name, want.name, key .. " name")
+		eq(flavor.interface, want.interface, key .. " interface")
+		eq(flavor.project, want.project, key .. " project")
+		eq(flavor.family, want.family, key .. " family")
+		eq(flavor.game, want.game, key .. " game")
+		for _, token in ipairs(want.accepts) do
+			eq(Loader.allowed("[AllowLoadGameType " .. token .. "]", flavor), true, key .. " accepts " .. token)
+			eq(Loader.allowed("[ExcludeLoadGameType " .. token .. "]", flavor), false, key .. " excludes " .. token)
+		end
+		for _, token in ipairs(want.rejects) do
+			eq(Loader.allowed("[AllowLoadGameType " .. token .. "]", flavor), false, key .. " rejects " .. token)
+			eq(Loader.allowed("[ExcludeLoadGameType " .. token .. "]", flavor), true, key .. " keeps " .. token)
+		end
+		local toc = Loader.parseToc(
+			"[Family]/Family.lua\n[Game]/Game.lua\nOther.lua [AllowLoadGameType "
+				.. want.rejects[1]
+				.. "]\nShared.lua\n",
+			flavor
+		)
+		eq(toc.files[1], want.family .. "/Family.lua", key .. " [Family] folder")
+		eq(toc.files[2], want.game .. "/Game.lua", key .. " [Game] folder")
+		eq(toc.files[3], "Shared.lua", key .. " unconditional line")
+		eq(#toc.files, 3, key .. " filtered file count")
+		eq(Loader.eligible({ AllowLoadGameType = want.accepts[1] }, flavor), true, key .. " metadata allows")
+		eq(Loader.eligible({ AllowLoadGameType = want.rejects[1] }, flavor), false, key .. " metadata rejects")
+	end
+	-- Common aliases resolve to the same client, and an unknown flavor fails with the choices named.
+	eq(Loader.flavor("classic-era"), Loader.flavor("classic"), "classic-era alias")
+	eq(Loader.flavor("mists-classic"), Loader.flavor("mists"), "mists-classic alias")
+	eq(Loader.flavor("camelot"), Loader.flavor("forever"), "camelot alias")
+	local ok, err = pcall(Loader.flavor, "wrath")
+	eq(ok, false, "unknown flavor is refused")
+	assert(tostring(err):find("forever, retail, mists, anniversary, classic", 1, true), tostring(err))
+end)
+
 test("xml: elements, attributes, entities, CDATA and line numbers", function()
 	local root = XML.parse(
 		'<Ui>\n<Frame name="A" x="1 &amp; 2">\n<Scripts><OnLoad><![CDATA[print("<hi>")]]></OnLoad></Scripts>'

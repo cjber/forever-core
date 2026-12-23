@@ -47,7 +47,10 @@ source to check that a client event or another frame moving never moves the colu
 tracker carries it through the anchor alone, and that only a dirty section rebuilds. `tests/sim/jitter795_scenario.lua`
 is the #795 loop under forever_sim (`luajit .agents/skills/wow-forever-addon/tooling/forever_sim/run.lua -v
 --only=jitter795`): 0 column moves while the section heights swing. The other tracker specs stub everything and run anywhere. `tests/api_spec.lua` loads the TOC in order,
-registers two fake addons and checks the public API.
+registers two fake addons and checks the public API. The simulator selects a client flavor for TOC conditions,
+`[Family]`/`[Game]` folders, client identity and TOC suffixes with `Sim.new{ flavor = ... }`, a scenario's
+`{ flavor = ... }`, `--flavor=NAME` or `FOREVER_SIM_FLAVOR`; the choices are in
+[`forever_sim/README.md`](../.agents/skills/wow-forever-addon/tooling/forever_sim/README.md#client-flavors).
 
 
 ## CI

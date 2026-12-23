@@ -68,6 +68,8 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
 - `Core/Text.lua`: the shared search fold and ranking.
 - `Core/Character.lua`: `CharacterKey`, the one key every addon files per-character saved data under, on a named realm
   and on a Forever realm, which has no name.
+- `Core/Flavor.lua`: the client flavor detection (`Forever`, `Retail`, `Mists Classic`, `Anniversary`, `Classic Era`)
+  published as `ForeverCore.flavor`, read from `WOW_PROJECT_ID` with the `GetBuildInfo` interface number as fallback.
 - `UI/SettingsPage.lua`: the settings canvas; `Register(name, build, L)` reads every label and tooltip through the
   calling addon's L, and carries the debug-capture notice while `/forever debug on` is active.
 - `UI/MapCanvas.lua`: read-only drawings on the world map, with each addon's markers keyed on its name, and the
