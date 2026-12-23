@@ -138,6 +138,23 @@ class WowluaTest(unittest.TestCase):
         )
         self.assertEqual(status, 0, out + err)
 
+    def test_a_waiver_does_not_excuse_uses_folded_into_one_finding(self):
+        (self.root / "Core.lua").write_text("if a == b then end -- wowlua-ok: reviewed\n", encoding="utf-8")
+        status, out, _ = self.run_lint(
+            stdout="Core.lua:1:4: warning[secret-comparison] may be secret (and 1 more use below)\n",
+            stderr="Checked 1 files (1 lines) in 0.0s\n",
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("a wowlua-ok covers one use, so guard the value", out)
+        self.assertNotIn("wowlua-waiver-unused", out)
+
+    def test_a_file_the_checker_cannot_parse_fails(self):
+        status, out, _ = self.run_lint(
+            stdout="Core.lua:1:9: error[syntax] unexpected token\n", stderr="Checked 1 files (1 lines) in 0.0s\n"
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("Core.lua:1: syntax:", out)
+
     def test_a_diagnostic_comment_does_not_reach_the_checker(self):
         (self.root / "Core.lua").write_text(
             "---@diagnostic disable-next-line: secret-comparison\nlocal x = 1\n--- @diagnostic disable\n",

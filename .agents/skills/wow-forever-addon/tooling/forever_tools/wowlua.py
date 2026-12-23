@@ -12,7 +12,7 @@ a run without that line, or with fewer files than were copied, is refused rather
 
 A finding is excused by `-- wowlua-ok: <reason>` on its line or the line above, in a Lua comment (a marker inside a
 string is not a waiver). A waiver that names no reason or excuses nothing is itself a finding. `---@diagnostic` comments
-do not excuse one.
+do not excuse one, and neither does a waiver when the finding stands for several uses of the value.
 """
 
 from __future__ import annotations
@@ -38,6 +38,8 @@ DIAGNOSTIC = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+):\s+[A-Za-z]+\[(?P<code>[^\]]+)\]\s*(?P<message>.*)$"
 )
 DIRECTIVE = re.compile(rb"(---\s*)@(?=diagnostic\b)")
+# The checker reports a value's repeated uses once, at the first; the others may be lines away.
+FOLDED = re.compile(r"\(and \d+ more uses? below\)$")
 WAIVER = re.compile(r"wowlua-ok:\s*\S")
 MARK = re.compile(r"wowlua-ok")
 
@@ -100,7 +102,8 @@ def _parse(stdout: str) -> list[tuple[str, int, str, str]]:
         if match is None:
             continue
         code = match.group("code")
-        if not (code.startswith("secret-") or code == "wrong-flavor-api"):
+        # A file the checker cannot parse was not checked, so a syntax error counts too.
+        if not (code.startswith("secret-") or code in ("wrong-flavor-api", "syntax")):
             continue
         found.append(
             (
@@ -186,12 +189,14 @@ def run(root: Path) -> int:
                 (at for at in (line, line - 1) if at >= 1 and WAIVER.search(notes.get(at, ""))),
                 None,
             )
-            if waiver is None:
-                kept.append((shown, line, code, message))
-            else:
+            if waiver is not None:
                 excused.add((shown, waiver))
-        for shown, path in zip([rel.as_posix() for rel in relative], runtime, strict=True):
-            for line, comment in _comments(path).items():
+                if not FOLDED.search(message):
+                    continue
+                message += "; a wowlua-ok covers one use, so guard the value"
+            kept.append((shown, line, code, message))
+        for shown in (rel.as_posix() for rel in copied):
+            for line, comment in file_comments(shown).items():
                 if MARK.search(comment) and (shown, line) not in excused:
                     reason = "names no reason" if not WAIVER.search(comment) else "excuses no finding"
                     kept.append((shown, line, "wowlua-waiver-unused", f"this wowlua-ok {reason}"))
