@@ -18,9 +18,9 @@
 -- `allowGamepadTaint = true`. It also fails on any object-form hooksecurefunc whose receiver is not proved
 -- addon-created (WFA-38); that check has no exemption option. After the declared scenarios, the runner runs
 -- Sim:exercise() for the repository's addon, so a repository needs no scenario file for it; a declared scenario
--- that calls Sim:exercise with its own options replaces the automatic one. An addon whose TOC depends on
--- ForeverCore gets that checkout (from $FOREVER_CORE, else ../forever-core) loaded for the exercise, so its UI
--- builds. Exit status: 0 when every scenario passes.
+-- that calls Sim:exercise with its own options on the default flavor replaces the automatic one. An addon whose
+-- TOC depends on ForeverCore gets that checkout (from $FOREVER_CORE, else ../forever-core) loaded for the exercise,
+-- so its UI builds. Exit status: 0 when every scenario passes.
 local here = debug.getinfo(1, "S").source:match("^@(.*[/\\])") or "./"
 local Sim = dofile(here .. "sim.lua")
 local Loader = require("loader")
@@ -176,7 +176,7 @@ local function runScenario(sc)
 			print("     client errors:\n     " .. Sim.describe(sim.errors):gsub("\n", "\n     "))
 		end
 	end
-	if sim and sim.exerciseRan then
+	if sim and sim.exerciseRan and sim.flavor == defaultFlavor.key then
 		exercised = true
 	end
 end
@@ -187,10 +187,10 @@ for _, sc in ipairs(scenarios) do
 	end
 end
 
--- Every run exercises the repository's addon, whether or not it declares a scenario for it. A declared scenario that
--- called Sim:exercise with its own options (extra commands, saved variables) is that run's exercise, so it is not
--- repeated here. When the addon depends on ForeverCore, the exercise loads that checkout so the addon's UI builds,
--- and still walks only the repository's own widgets.
+-- Every run exercises the repository's addon on the default flavor, whether or not it declares a scenario for it. A
+-- declared scenario on that flavor that called Sim:exercise with its own options (extra commands, saved variables) is
+-- that exercise, so it is not repeated here. When the addon depends on ForeverCore, the exercise loads that checkout
+-- so the addon's UI builds, and still walks only the repository's own widgets.
 local exerciseScenario = {
 	name = "exercise: every surface and the addon's own widgets",
 	options = { addons = dependencyAddons(addonToc, defaultFlavor), flavor = defaultFlavor.key },

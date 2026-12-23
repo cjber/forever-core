@@ -54,12 +54,6 @@
 -- The client flavors core detects. Core/Flavor.lua sets ns.Flavor and ForeverCore.flavor from these.
 ---@alias ForeverFlavorId "forever"|"retail"|"mists"|"anniversary"|"classic"
 
----@class ForeverFlavor
----@field id? ForeverFlavorId nil on a client core does not know
----@field name? string
----@field interface? integer
----@field project? integer
-
 -- UI/SettingsPage.lua, the shared settings canvas a consumer's settings page is drawn on.
 ---@class ForeverSettingsPageModule
 ---@field Register fun(name: string, build: function, L?: table<string, string>, safeCall?: function): table?, Frame?
@@ -298,7 +292,7 @@ ForeverCore = nil
 ---@field OpenMap fun(mapID?: integer): boolean
 ---@field OpenSettingsPanel fun(categoryID?: integer, element?: string): boolean
 ---@field CharacterKey fun(): string?
----@field Flavor? ForeverFlavor
+---@field Flavor? ForeverFlavorId
 ---@field SettingsPage? ForeverSettingsPageModule
 ---@field MapCanvas? ForeverCanvasAPI
 ---@field MinimapButton? ForeverMinimapButtonAPI

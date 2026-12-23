@@ -254,7 +254,7 @@ end
 local KNOWN_SUFFIXES = {}
 for _, key in ipairs(M.FLAVOR_ORDER) do
 	for _, suffix in ipairs(M.FLAVORS[key].toc_suffixes) do
-		if suffix ~= "" and not KNOWN_SUFFIXES[suffix] then
+		if suffix ~= "" then
 			KNOWN_SUFFIXES[suffix] = true
 		end
 	end
@@ -328,10 +328,8 @@ function M.findToc(dir, name, value)
 end
 
 function M.build(sim)
-	local flavor = M.flavor(sim.flavorInfo or sim.flavor)
-	sim.flavorInfo = flavor
-	sim.flavor = flavor.key
-	local L = { loaded = {}, partialLoaded = {}, loading = {}, addons = {}, order = {}, flavor = flavor }
+	local flavor = sim.flavorInfo
+	local L = { loaded = {}, partialLoaded = {}, loading = {}, addons = {}, order = {} }
 	sim.loader = L
 	local bootstrapped = {}
 

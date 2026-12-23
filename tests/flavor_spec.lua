@@ -29,29 +29,23 @@ local function Load(client)
 end
 
 local cases = {
-	{ project = 18, interface = 16001, id = "forever", name = "Forever" },
-	{ project = 1, interface = 120107, id = "retail", name = "Retail" },
-	{ project = 1, interface = 16001, id = "forever", name = "Forever" },
-	{ project = 19, interface = 50504, id = "mists", name = "Mists Classic" },
-	{ project = 5, interface = 20506, id = "anniversary", name = "Anniversary" },
-	{ project = 2, interface = 11509, id = "classic", name = "Classic Era" },
-	{ project = nil, interface = 16002, id = "forever", name = "Forever" },
-	{ project = nil, interface = 120200, id = "retail", name = "Retail" },
-	{ project = nil, interface = 50504, id = "mists", name = "Mists Classic" },
-	{ project = nil, interface = 20506, id = "anniversary", name = "Anniversary" },
-	{ project = nil, interface = 11509, id = "classic", name = "Classic Era" },
-	{ project = 11, interface = 30405, id = nil, name = nil },
-	{ project = nil, interface = nil, id = nil, name = nil },
+	{ project = 18, interface = 16001, id = "forever" },
+	{ project = 1, interface = 120107, id = "retail" },
+	{ project = 1, interface = 16001, id = "forever" },
+	{ project = 19, interface = 50504, id = "mists" },
+	{ project = 5, interface = 20506, id = "anniversary" },
+	{ project = 2, interface = 11509, id = "classic" },
+	{ project = nil, interface = 16002, id = "forever" },
+	{ project = nil, interface = 120200, id = "retail" },
+	{ project = nil, interface = 50504, id = "mists" },
+	{ project = nil, interface = 20506, id = "anniversary" },
+	{ project = nil, interface = 11509, id = "classic" },
+	{ project = 11, interface = 30405, id = nil },
+	{ project = nil, interface = nil, id = nil },
 }
 for _, case in ipairs(cases) do
-	local flavor = Load(case)
 	local label = ("project %s, interface %s"):format(tostring(case.project), tostring(case.interface))
-	equal(flavor.id, case.id, label .. " id")
-	equal(flavor.name, case.name, label .. " name")
-	equal(flavor.interface, case.interface, label .. " interface")
-	if case.project ~= nil then
-		equal(flavor.project, case.project, label .. " project")
-	end
+	equal(Load(case), case.id, label)
 end
 
 -- The pure detector answers without a client for every known project and interface range.

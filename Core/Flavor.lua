@@ -5,14 +5,6 @@
 
 local _, ns = ...
 
-local FLAVORS = {
-	forever = { key = "forever", name = "Forever", interface = 16001, project = 18 },
-	retail = { key = "retail", name = "Retail", interface = 120107, project = 1 },
-	mists = { key = "mists", name = "Mists Classic", interface = 50504, project = 19 },
-	anniversary = { key = "anniversary", name = "Anniversary", interface = 20506, project = 5 },
-	classic = { key = "classic", name = "Classic Era", interface = 11509, project = 2 },
-}
-
 -- The game type each WOW_PROJECT_ID names. Wrath (11) and Cataclysm (14) are deliberately not listed: they are not
 -- flavors this core knows, so they answer nil rather than being guessed from an interface range.
 ---@param project any
@@ -82,12 +74,4 @@ if type(getBuildInfo) == "function" then
 	end
 end
 
-local id = ns.DetectFlavor(project, interface)
-local flavor = id and FLAVORS[id] or nil
-
-ns.Flavor = {
-	id = id,
-	name = flavor and flavor.name or nil,
-	interface = interface or (flavor and flavor.interface) or nil,
-	project = project or (flavor and flavor.project) or nil,
-}
+ns.Flavor = ns.DetectFlavor(project, interface)

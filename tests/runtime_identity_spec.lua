@@ -94,7 +94,7 @@ end
 ns.DebugCommand = function()
 	return true
 end
-ns.Flavor = { id = "forever" }
+ns.Flavor = "forever"
 
 setfenv(assert(loadfile("Expose.lua")), env)("ForeverCore", ns)
 check(env.ForeverCore == nil, "converted Expose never publishes the global facade")

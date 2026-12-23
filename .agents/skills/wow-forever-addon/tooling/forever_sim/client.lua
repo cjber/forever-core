@@ -4,6 +4,7 @@ local Secret = require("veil")
 local Docs = require("docs")
 local Surface = require("client_surface")
 local Clock = require("clock")
+local Loader = require("loader")
 
 local M = {}
 
@@ -903,15 +904,7 @@ function M.build(sim)
 		sim.reloadRequested = true
 	end
 	-- The client's project constants and build identity follow the selected flavor.
-	local flavor = sim.flavorInfo
-		or {
-			key = "forever",
-			project = 18,
-			interface = 16001,
-			version = "1.60.1",
-			build = "70425",
-			date = "Oct 16 2026",
-		}
+	local flavor = Loader.flavor(sim.flavorInfo)
 	G.WOW_PROJECT_MAINLINE = 1
 	G.WOW_PROJECT_CLASSIC = 2
 	if flavor.key == "forever" then

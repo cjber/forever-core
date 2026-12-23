@@ -259,7 +259,7 @@ end
 ns.HostTimings = function()
 	return {}
 end
-ns.Flavor = { id = "forever" }
+ns.Flavor = "forever"
 
 env.SlashCmdList = {}
 ns.CoreAPI = { version = 2, minor = 5 }

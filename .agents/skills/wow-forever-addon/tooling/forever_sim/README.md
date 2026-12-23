@@ -123,7 +123,7 @@ pass. It does that with the gamepad interface off and then on, repeats the comma
 reloads and runs both interfaces again. It fails on an error either client caused; pass `addons`, `commands`,
 `savedVariables` or `allowErrors` to narrow or widen it.
 
-An addon that needs its own options declares the exercise, and the runner uses that instead of its automatic one:
+An addon that needs its own options declares the exercise; run on the default flavor, it replaces the automatic one:
 
 ```lua
 scenario("every surface with my own commands", function(sim)

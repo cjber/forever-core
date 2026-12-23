@@ -92,6 +92,14 @@ test("a declared exercise passes its own options and is not run a second time", 
 	has(out, "1 passed, 0 failed")
 end)
 
+test("an exercise on another flavor does not replace the automatic exercise on the default flavor", function()
+	local out = runFixture("SimExerciseOtherFlavor")
+	has(out, "ok   an exercise on Retail")
+	has(out, "FAIL exercise: every surface and the addon")
+	has(out, "tried to call the protected function 'C_Map.OpenWorldMap()'")
+	has(out, "1 passed, 1 failed")
+end)
+
 test("an addon that names ForeverCore in OptionalDeps gets that checkout loaded for the exercise", function()
 	local core = fixtures .. "SimExerciseCore/ForeverCore"
 	local out = runFixture("SimExerciseCore", 'FOREVER_CORE="' .. core .. '"')
