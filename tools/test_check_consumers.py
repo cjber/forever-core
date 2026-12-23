@@ -1072,5 +1072,27 @@ jobs:
                 self.assertEqual(len(self.check()), 1, label)
 
 
+class CurseForgeWebsiteApiTest(unittest.TestCase):
+    def test_no_tracked_non_test_script_or_workflow_requests_the_curseforge_website_api(self):
+        listed = subprocess.run(
+            ["git", "-C", str(CORE), "ls-files", "-z"],
+            check=True,
+            capture_output=True,
+        ).stdout.split(b"\0")
+        offenders = []
+        for raw in listed:
+            if not raw:
+                continue
+            path = raw.decode("utf-8")
+            relative = Path(path)
+            if relative.suffix not in {".py", ".sh", ".yml"}:
+                continue
+            if "tests" in relative.parts or relative.name.startswith("test_"):
+                continue
+            if "www.curseforge.com/api" in (CORE / path).read_text(encoding="utf-8", errors="replace"):
+                offenders.append(path)
+        self.assertEqual(offenders, [])
+
+
 if __name__ == "__main__":
     unittest.main()

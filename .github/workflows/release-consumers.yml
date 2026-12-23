@@ -30,5 +30,5 @@ jobs:
           # Actions write allows release dispatch. Missing consumer access fails the job.
           GH_TOKEN: ${{ secrets.CONSUMER_SYNC_TOKEN }}
           # Core API key: a release waits while the addon's newest CurseForge file is under 2 hours old.
-          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          CURSEFORGE_CORE_API_KEY: ${{ secrets.CURSEFORGE_CORE_API_KEY }}
         run: python3 tools/release_consumers.py

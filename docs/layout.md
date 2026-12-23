@@ -239,7 +239,7 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   20-minute schedule. For each consumer it reads main's head, that commit's `CHANGELOG.md`, and its `changes/`
   directory; pending fragments skip dispatch because their own release ships them, and a consumer whose only fragment is
   `forever-core-sync.md` waits for its next player-facing release. A consumer whose newest CurseForge file (Core API
-  `GET /v1/mods/<id>/files`, `CF_API_KEY`) is under 2 hours old also waits. When the newest
+  `GET /v1/mods/<id>/files`, `CURSEFORGE_CORE_API_KEY`) is under 2 hours old also waits. When the newest
   `## [X.Y.Z]` entry carries `<!-- forever-core-sync -->`, its tag does not exist, no `release.yml` run is queued or
   running, no `release.yml` run at that head has already failed, `ci.yml` on that head is green and the newest
   `headless-smoke` status on that head is `success`, it dispatches the consumer's `release.yml` with the version and

@@ -725,6 +725,80 @@ class TagStepTest(unittest.TestCase):
         self.assertIn("v1.0.1 does not name", result.stdout)
 
 
+class ReleaseKeyTest(unittest.TestCase):
+    """The sync gives the release check step the Core API key it reads CurseForge with."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.checkouts = Path(self.tmp.name)
+        self.root = self.checkouts / "legacy-forever"
+        self.workflow = self.root / sync.RELEASE_WORKFLOW
+        self.workflow.parent.mkdir(parents=True)
+        core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
+        self.key_line = f"          {check_consumers.CORE_API_KEY_LINE}\n"
+        self.assertIn(self.key_line, core)
+        self.stale = core.replace(self.key_line, "", 1)
+        self.assertNotEqual(self.stale, core)
+
+    def check(self):
+        return check_consumers.check_release_steps("legacy-forever", "main", self.checkouts)
+
+    def test_the_sync_adds_the_key_to_a_stale_workflow_and_is_idempotent(self):
+        self.workflow.write_text(self.stale, encoding="utf-8")
+        failures = self.check()
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("CURSEFORGE_CORE_API_KEY", failures[0])
+        self.assertIn("run tools/sync_consumers.py", failures[0])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(sync.sync_release_key(self.root, "legacy-forever", dry_run=False), 1)
+        self.assertIn("legacy-forever: .github/workflows/release.yml", out.getvalue())
+        text = self.workflow.read_text(encoding="utf-8")
+        self.assertIn(self.key_line, text)
+        self.assertEqual(self.check(), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sync.sync_release_key(self.root, "legacy-forever", dry_run=False), 0)
+        self.assertEqual(self.workflow.read_text(encoding="utf-8"), text)
+
+    def test_cores_own_release_workflow_is_a_fixed_point(self):
+        core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
+        self.assertEqual(check_consumers.release_key_edit(core), core)
+
+    def test_a_release_check_step_with_no_env_gains_one(self):
+        workflow = (
+            "jobs:\n"
+            "  release:\n"
+            "    steps:\n"
+            "      - name: Verify full CI on the commit\n"
+            "        run: |\n"
+            "          python3 -c 'from tools.release_check import main; main()'\n"
+        )
+        updated = check_consumers.release_key_edit(workflow)
+        self.assertEqual(
+            updated,
+            "jobs:\n"
+            "  release:\n"
+            "    steps:\n"
+            "      - name: Verify full CI on the commit\n"
+            "        env:\n"
+            "          CURSEFORGE_CORE_API_KEY: ${{ secrets.CURSEFORGE_CORE_API_KEY }}\n"
+            "        run: |\n"
+            "          python3 -c 'from tools.release_check import main; main()'\n",
+        )
+        self.assertEqual(check_consumers.release_key_edit(updated), updated)
+
+    def test_a_release_check_step_with_no_env_or_run_line_is_refused(self):
+        workflow = (
+            "jobs:\n"
+            "  release:\n"
+            "    steps:\n"
+            "      - run: |\n"
+            "          python3 -c 'from tools.release_check import main; main()'\n"
+        )
+        with self.assertRaisesRegex(ValueError, "line 4"):
+            check_consumers.release_key_edit(workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
 
