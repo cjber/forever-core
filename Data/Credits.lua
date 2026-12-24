@@ -57,6 +57,7 @@ ns.Credits = {
 		{ name = "BulletProof187", what = "The issue window fits its text in every locale" },
 		{ name = "forleong", what = "Tracker section headers stay readable under EllesmereUI" },
 		{ name = "leepeque", what = "Addon profession tabs under a replacement Professions window" },
+		{ name = "mmfw13", what = "Other addons' errors no longer list ForeverCore in their stack" },
 	},
 	inspired = {
 		{ name = "The game's own objective tracker", what = "The column's left edge, width and header spacing" },
