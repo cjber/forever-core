@@ -387,6 +387,35 @@ local chainedErrors = chainedNs.SafeCallFor("ChainedAddon"):CaughtErrors()
 equal(#chainedErrors, 1, "a chained BugGrabber error is one entry")
 equal(chainedErrors[1].count, 1, "a chained BugGrabber error is counted once")
 
+-- A player reads the stack the next handler captures, so another addon's error must not name this file there.
+do
+	local seen
+	local current = function()
+		seen = debug.traceback("", 2)
+		return "answer"
+	end
+	local env = setmetatable({
+		geterrorhandler = function()
+			return current
+		end,
+		seterrorhandler = function(handler)
+			current = handler
+		end,
+	}, { __index = _G })
+	env._G = env
+	local stackNs = {
+		AtStart = function(work)
+			work()
+		end,
+	}
+	setfenv(assert(loadfile("Core/SafeCall.lua")), env)("StackAddon", stackNs)
+	local answer = (function(...)
+		return (current(...))
+	end)("Interface/AddOns/OtherAddon/Other.lua:3: someone else's error")
+	equal(answer, "answer", "the next handler's answer is returned")
+	equal(seen:find("SafeCall.lua", 1, true), nil, "our handler leaves no frame in the next handler's stack")
+end
+
 do
 	local veil = dofile(".agents/skills/wow-forever-addon/tooling/forever_sim/veil.lua")
 	local env = setmetatable({}, { __index = _G })

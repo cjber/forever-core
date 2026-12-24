@@ -479,7 +479,8 @@ end
 local labels = {}
 
 local previousHandler
-local inHandler = false
+-- Set when our handler records an error and passes it on, so a BugGrabber further down the chain does not record it again.
+local passedOn = false
 -- Set while a caught error is handed to the game's handler, so that handler does not record it a second time.
 local delivering = false
 
@@ -521,7 +522,11 @@ end
 ---@param _ any the target this file registered, as EventRegistry passes it back
 ---@param tableID string the error object's tostring, as BugGrabber fires it
 local function FromBugGrabber(_, tableID)
-	if delivering or inHandler then
+	if delivering then
+		return
+	end
+	if passedOn then
+		passedOn = false
 		return
 	end
 	local grabber = _G["BugGrabber"]
@@ -550,6 +555,8 @@ local function AttachBugGrabber()
 		return
 	end
 	bugGrabberAttached = true
+	-- An error passed on before this callback existed must not make it skip the next one.
+	passedOn = false
 	pcall(registry.RegisterCallback, registry, "BugGrabber.BugGrabbed", FromBugGrabber, bugGrabberTarget)
 end
 
@@ -570,12 +577,9 @@ local function Handler(message)
 	if not previousHandler then
 		return nil
 	end
-	inHandler = true
-	local ok, result = pcall(previousHandler, message)
-	inHandler = false
-	if ok then
-		return result
-	end
+	passedOn = not delivering
+	-- A tail call, so this file is not a frame in the stack the next handler shows for an error that is not ours.
+	return previousHandler(message)
 end
 
 -- xpcall's message handler, at the error, before the stack unwinds: keep it for the caller's report, then hand it to
