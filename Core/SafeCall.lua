@@ -479,7 +479,9 @@ end
 local labels = {}
 
 local previousHandler
-local inHandler = false
+-- When our handler last passed an error on, so a BugGrabber further down the chain, which reports it in the same frame,
+-- does not record it a second time. A handler that never reports it leaves nothing behind for a later error.
+local passedOnAt
 -- Set while a caught error is handed to the game's handler, so that handler does not record it a second time.
 local delivering = false
 
@@ -521,7 +523,12 @@ end
 ---@param _ any the target this file registered, as EventRegistry passes it back
 ---@param tableID string the error object's tostring, as BugGrabber fires it
 local function FromBugGrabber(_, tableID)
-	if delivering or inHandler then
+	if delivering then
+		return
+	end
+	local passedAt = passedOnAt
+	passedOnAt = nil
+	if passedAt == GetTime() then
 		return
 	end
 	local grabber = _G["BugGrabber"]
@@ -570,12 +577,9 @@ local function Handler(message)
 	if not previousHandler then
 		return nil
 	end
-	inHandler = true
-	local ok, result = pcall(previousHandler, message)
-	inHandler = false
-	if ok then
-		return result
-	end
+	passedOnAt = not delivering and GetTime() or nil
+	-- A tail call, so this file is not a frame in the stack the next handler shows for an error that is not ours.
+	return previousHandler(message)
 end
 
 -- xpcall's message handler, at the error, before the stack unwinds: keep it for the caller's report, then hand it to

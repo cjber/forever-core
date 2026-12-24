@@ -91,6 +91,7 @@ One row per shipped contribution: a player with five shipped items has five rows
 | [BulletProof187](https://github.com/BulletProof187) | The issue window fits its text in every locale | GitHub; #1158 |
 | forleong | Tracker section headers stay readable under EllesmereUI | Discord; #1182 |
 | leepeque | Addon profession tabs under a replacement Professions window | CurseForge; thread 100079215; cjber/skillup-forever#1152 |
+| mmfw13 | Other addons' errors no longer list ForeverCore in their stack | CurseForge, #1344 |
 
 ## Inspired by
 
