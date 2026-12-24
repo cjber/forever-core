@@ -6,7 +6,9 @@ import os
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 import check_core_shared
 
@@ -176,6 +178,33 @@ class CheckCoreSharedTest(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
         self.assertIn("24 vendored files match", out)
+
+    def test_an_unreadable_core_is_not_reported_as_drift(self):
+        def fetch(path):
+            if path == "tools/check_client_load.py":
+                raise urllib.error.HTTPError("url", 429, "Too Many Requests", {}, None)
+            return self.fetch(path)
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = check_core_shared.main([], fetch=fetch)
+        self.assertEqual(code, 2, out.getvalue())
+        self.assertIn("Could not read forever-core main", out.getvalue())
+        self.assertIn("tools/check_client_load.py: HTTP Error 429", out.getvalue())
+        self.assertNotIn("differ", out.getvalue())
+
+    def test_core_read_retries_only_a_transient_failure(self):
+        for status, reads in ((429, 3), (503, 3), (404, 1)):
+            error = urllib.error.HTTPError("url", status, "no", {}, None)
+            with (
+                self.subTest(status=status),
+                mock.patch.object(check_core_shared, "core_main_commit", return_value="abc"),
+                mock.patch.object(check_core_shared.time, "sleep"),
+                mock.patch.object(check_core_shared.urllib.request, "urlopen", side_effect=error) as urlopen,
+                self.assertRaises(urllib.error.HTTPError),
+            ):
+                check_core_shared.core_main("tools/check_copy.py")
+            self.assertEqual(urlopen.call_count, reads)
 
     def test_check_copy_comes_from_the_skill_pack(self):
         self.assertEqual(
