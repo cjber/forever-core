@@ -14,7 +14,7 @@ Commissions, Macro Assist and Field Guide. It needs no setup.
 
 <!-- forever-credits:start -->
 
-Thanks to moshoutegong, ZiiMs, TechnoHunter, user_efwsfml273dlvfm5, serb1tar, tommyekholm, Crypa7, Shuro, dokiz, user_vyffn82yvmu3bflh, user_8vheexbirr5v6h4a, Laddylucks, thirex, axejess, p1tu, Mirades96, silhouetteone, kowakowa93, xh43k, cotijelucie, iPulse, _spada, Darkwavez76, Naburiel, MrFIXlT, deathmvp1, berserkerlxl, Alex21xx, Torpdotorgx, dryzee, procque, Fareed, Bolton_wow, hknylmz, Flangemuffler, Raynfeathyr, I3igAl, Wavebreaker90, Zerkuleez, user_h1s2g8ruvulbm6909075, KiraAkashiya, itanne99, existenzial, zobark, Naxorl, wesslan, AlexVMD, jonasherfort, BulletProof187, forleong, leepeque and everyone who reported a bug or asked for a feature.
+Thanks to moshoutegong, ZiiMs, TechnoHunter, user_efwsfml273dlvfm5, serb1tar, tommyekholm, Crypa7, Shuro, dokiz, user_vyffn82yvmu3bflh, user_8vheexbirr5v6h4a, Laddylucks, thirex, axejess, p1tu, Mirades96, silhouetteone, kowakowa93, xh43k, cotijelucie, iPulse, _spada, Darkwavez76, Naburiel, MrFIXlT, deathmvp1, berserkerlxl, Alex21xx, Torpdotorgx, dryzee, procque, Fareed, Bolton_wow, hknylmz, Flangemuffler, Raynfeathyr, I3igAl, Wavebreaker90, Zerkuleez, user_h1s2g8ruvulbm6909075, KiraAkashiya, itanne99, existenzial, zobark, Naxorl, wesslan, AlexVMD, jonasherfort, BulletProof187, forleong, leepeque, mmfw13 and everyone who reported a bug or asked for a feature.
 
 <!-- forever-credits:end -->
 
