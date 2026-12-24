@@ -23,6 +23,7 @@ only when that gate or the lint script changes.
 import argparse
 import functools
 import hashlib
+import http.client
 import shlex
 import subprocess
 import sys
@@ -254,6 +255,8 @@ def core_main_commit():
     return fields[0]
 
 
+# A short body raises HTTPException, which is not an OSError.
+FETCH_ERRORS = (OSError, http.client.HTTPException)
 # The raw host answers 429 or 503 when many consumers read core at once; both clear within seconds.
 RETRY_DELAYS = (2, 8)
 
@@ -267,7 +270,7 @@ def core_main(path):
         try:
             with urllib.request.urlopen(url, timeout=60) as response:
                 return response.read()
-        except OSError as error:
+        except FETCH_ERRORS as error:
             # An HTTP status other than throttling or a server fault will not change on a second try.
             status = getattr(error, "code", None)
             if delay is None or (status is not None and status != 429 and status < 500):
@@ -282,7 +285,7 @@ def compare(root, repo, paths, fetch=core_main):
         display = consumer_path(repo, path)
         try:
             expected = fetch(path)
-        except OSError as error:
+        except FETCH_ERRORS as error:
             unread.append(f"{display}: {error}")
             continue
         target = root / display

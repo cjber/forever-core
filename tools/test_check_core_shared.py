@@ -1,6 +1,7 @@
 """Tests for tools/check_core_shared.py, run against a throwaway consumer git repo."""
 
 import contextlib
+import http.client
 import io
 import os
 import subprocess
@@ -194,14 +195,17 @@ class CheckCoreSharedTest(unittest.TestCase):
         self.assertNotIn("differ", out.getvalue())
 
     def test_core_read_retries_only_a_transient_failure(self):
-        for status, reads in ((429, 3), (503, 3), (404, 1)):
-            error = urllib.error.HTTPError("url", status, "no", {}, None)
+        def status(code):
+            return urllib.error.HTTPError("url", code, "no", {}, None)
+
+        truncated = http.client.IncompleteRead(b"")
+        for error, reads in ((status(429), 3), (status(503), 3), (status(404), 1), (truncated, 3)):
             with (
-                self.subTest(status=status),
+                self.subTest(error=error),
                 mock.patch.object(check_core_shared, "core_main_commit", return_value="abc"),
                 mock.patch.object(check_core_shared.time, "sleep"),
                 mock.patch.object(check_core_shared.urllib.request, "urlopen", side_effect=error) as urlopen,
-                self.assertRaises(urllib.error.HTTPError),
+                self.assertRaises(type(error)),
             ):
                 check_core_shared.core_main("tools/check_copy.py")
             self.assertEqual(urlopen.call_count, reads)
