@@ -479,7 +479,7 @@ end
 local labels = {}
 
 local previousHandler
--- Set when our handler records an error and passes it on, so a BugGrabber further down the chain does not record it again.
+-- Set when our handler passes an error on, so a BugGrabber further down the chain does not record it a second time.
 local passedOn = false
 -- Set while a caught error is handed to the game's handler, so that handler does not record it a second time.
 local delivering = false
