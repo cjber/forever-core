@@ -1,8 +1,12 @@
 import contextlib
+import email.message
+import http.client
 import io
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 from forever_tools import fleet
 
@@ -63,6 +67,35 @@ class FleetTest(unittest.TestCase):
         self.write(EMBEDDED)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(fleet.main(self.root, readers(dict.fromkeys(fleet.EMBED_FLEET, EMBEDDED))), 0)
+
+    def test_a_read_retries_what_can_clear_and_nothing_else(self):
+        def status(code):
+            return urllib.error.HTTPError("url", code, "", email.message.Message(), None)
+
+        short = http.client.IncompleteRead(b"")
+        for error, reads in ((status(429), 3), (status(503), 3), (OSError("reset"), 3), (short, 3), (status(403), 1)):
+            with (
+                self.subTest(error=error),
+                mock.patch("time.sleep"),
+                mock.patch.object(fleet.urllib.request, "urlopen", side_effect=error) as urlopen,
+            ):
+                with self.assertRaises(fleet.FleetUnreadable):
+                    fleet._get("https://example.test")
+                self.assertEqual(urlopen.call_count, reads)
+
+    def test_a_read_that_clears_is_used(self):
+        error = urllib.error.HTTPError("url", 503, "", email.message.Message(), None)
+        with (
+            mock.patch("time.sleep"),
+            mock.patch.object(fleet.urllib.request, "urlopen", side_effect=[error, io.BytesIO(b"text")]),
+        ):
+            self.assertEqual(fleet._get("https://example.test"), "text")
+
+    def test_a_missing_file_is_read_once(self):
+        error = urllib.error.HTTPError("url", 404, "", email.message.Message(), None)
+        with mock.patch.object(fleet.urllib.request, "urlopen", side_effect=error) as urlopen:
+            self.assertIsNone(fleet._get("https://example.test"))
+        self.assertEqual(urlopen.call_count, 1)
 
 
 if __name__ == "__main__":
