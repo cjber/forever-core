@@ -72,8 +72,7 @@ class FleetTest(unittest.TestCase):
         def status(code):
             return urllib.error.HTTPError("url", code, "", email.message.Message(), None)
 
-        short = http.client.IncompleteRead(b"")
-        for error, reads in ((status(429), 3), (status(503), 3), (OSError("reset"), 3), (short, 3), (status(403), 1)):
+        for error, reads in ((status(429), 3), (status(500), 3), (OSError("reset"), 3), (status(403), 1)):
             with (
                 self.subTest(error=error),
                 mock.patch("time.sleep"),
@@ -85,9 +84,11 @@ class FleetTest(unittest.TestCase):
 
     def test_a_read_that_clears_is_used(self):
         error = urllib.error.HTTPError("url", 503, "", email.message.Message(), None)
+        short = mock.MagicMock()
+        short.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"")
         with (
             mock.patch("time.sleep"),
-            mock.patch.object(fleet.urllib.request, "urlopen", side_effect=[error, io.BytesIO(b"text")]),
+            mock.patch.object(fleet.urllib.request, "urlopen", side_effect=[error, short, io.BytesIO(b"text")]),
         ):
             self.assertEqual(fleet._get("https://example.test"), "text")
 
