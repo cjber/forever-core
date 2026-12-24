@@ -29,6 +29,12 @@ _G.time = function()
 	return clock
 end
 
+-- The client's clock, which stands still within a frame.
+local frameTime = 0
+_G.GetTime = function()
+	return frameTime
+end
+
 local frames = {}
 _G.CreateFrame = function(kind)
 	local frame = { kind = kind, events = {} }
@@ -386,6 +392,25 @@ chainedCurrent("Interface/AddOns/ChainedAddon/Core/Boom.lua:9: chained error")
 local chainedErrors = chainedNs.SafeCallFor("ChainedAddon"):CaughtErrors()
 equal(#chainedErrors, 1, "a chained BugGrabber error is one entry")
 equal(chainedErrors[1].count, 1, "a chained BugGrabber error is counted once")
+
+-- A BugGrabber that stays silent about an error we passed on must not cost a later one its record.
+do
+	local ourHandler = chainedCurrent
+	chainedGrabber.GetErrorByID = function(_, id)
+		return { message = id, stack = "" }
+	end
+	local fire = chainedRegistry.TriggerEvent
+	chainedRegistry.TriggerEvent = function() end
+	ourHandler("Interface/AddOns/OtherAddon/Other.lua:4: never reported")
+	chainedRegistry.TriggerEvent = fire
+	frameTime = frameTime + 1
+	fire(
+		chainedRegistry,
+		"BugGrabber.BugGrabbed",
+		"Interface/AddOns/ChainedAddon/Core/Boom.lua:10: reported a frame later"
+	)
+	equal(#chainedNs.SafeCallFor("ChainedAddon"):CaughtErrors(), 2, "a later error is still recorded")
+end
 
 -- A player reads the stack the next handler captures, so another addon's error must not name this file there.
 do

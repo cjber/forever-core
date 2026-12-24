@@ -479,8 +479,9 @@ end
 local labels = {}
 
 local previousHandler
--- Set when our handler passes an error on, so a BugGrabber further down the chain does not record it a second time.
-local passedOn = false
+-- When our handler last passed an error on, so a BugGrabber further down the chain, which reports it in the same frame,
+-- does not record it a second time. A handler that never reports it leaves nothing behind for a later error.
+local passedOnAt
 -- Set while a caught error is handed to the game's handler, so that handler does not record it a second time.
 local delivering = false
 
@@ -525,8 +526,9 @@ local function FromBugGrabber(_, tableID)
 	if delivering then
 		return
 	end
-	if passedOn then
-		passedOn = false
+	local passedAt = passedOnAt
+	passedOnAt = nil
+	if passedAt == GetTime() then
 		return
 	end
 	local grabber = _G["BugGrabber"]
@@ -555,8 +557,6 @@ local function AttachBugGrabber()
 		return
 	end
 	bugGrabberAttached = true
-	-- An error passed on before this callback existed must not make it skip the next one.
-	passedOn = false
 	pcall(registry.RegisterCallback, registry, "BugGrabber.BugGrabbed", FromBugGrabber, bugGrabberTarget)
 end
 
@@ -577,7 +577,7 @@ local function Handler(message)
 	if not previousHandler then
 		return nil
 	end
-	passedOn = not delivering
+	passedOnAt = not delivering and GetTime() or nil
 	-- A tail call, so this file is not a frame in the stack the next handler shows for an error that is not ours.
 	return previousHandler(message)
 end
