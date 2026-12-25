@@ -1,67 +1,78 @@
 {
-  "input_digest": "28a6bcf840cbbf954eba3f489100c4e21ead68026b0c1b8aeed4c09c0347fd39",
-  "runtime_sha256": "28a6bcf840cbbf954eba3f489100c4e21ead68026b0c1b8aeed4c09c0347fd39",
-  "candidate": "4e0d5c2ae1d781db18a6008ad6425500afbeb66b427138c489f794cb858322ac",
+  "input_digest": "14566df1bb3abf9b5646910395774267c38509995213a59a84d3e0231551f927",
+  "runtime_sha256": "14566df1bb3abf9b5646910395774267c38509995213a59a84d3e0231551f927",
+  "candidate": "5a92a953cf9ea31df9e1709f873a252b2e00e0ee97cbc53969a5c2840686675e",
   "client_build": "1.60.1.71619 (Interface 16001)",
   "tested_artifact": "source-tree",
-  "source_commit": "3c1a17033e84d1bc5eb25b284e7f82bdb95e8b91",
+  "source_commit": "5cbfe8fc2ce372006e80e99aecd745c90f0fa7d4",
   "flows": [
     {
-      "name": "scrolled-section-reopened",
+      "name": "cut-to-header",
       "steps": [
-        "sha256:4a627658e9d63731bb859b07c7c6715c43406a718df15edc2b115f639403aad3 scrolled-section-reopened.lua"
+        "sha256:ec06f868afb04290f7f7ae3f32aff7f13b8e0bd2f26b41a753fb5c3ff92852cf run-cut-to-header.lua"
       ],
       "result": "pass"
     },
     {
-      "name": "full-column",
+      "name": "cut-collapsed",
       "steps": [
-        "sha256:736d90746620f232b45ed2a45705ca41904d77d19e5284f7f5dfda35cea0c502 full-column.lua"
+        "sha256:4daf65f56cee1e1e82ddc7d3c9ed9634436b43801e77db873acb7fd27f8ab822 run-cut-collapsed.lua"
       ],
       "result": "pass"
     },
     {
-      "name": "zone-section-on",
+      "name": "cut-expanded",
       "steps": [
-        "sha256:7d7f88e3f9ed2b43e20a19c095e38dcd5c4731f55cef56ec315caf7ea1247d91 zone-section-on.lua"
+        "sha256:f6982653ed406d3651a86e9742b9ea88e50e3d8b29e4e04a56b7d807684a8d5f run-cut-expanded.lua"
       ],
       "result": "pass"
     },
     {
-      "name": "zone-section-collapsed",
+      "name": "with-room",
       "steps": [
-        "sha256:a5a0149fafa2899fe6e9c3c6e8e80e4cfd0f0e03a4bfe86a80601b9bfc7d8f7f zone-section-collapsed.lua"
+        "sha256:08a42fc6f1b3e6102091fe9b2a633492fa8302eb7f9ecdb1581ed399fcc8d5cb run-with-room.lua"
       ],
       "result": "pass"
     },
     {
-      "name": "zone-section-after-reload",
+      "name": "with-room-collapsed",
       "steps": [
-        "sha256:da0f8bd9f146e6ece537b8459cbba890c628fb8ffdee124bd663715026d6f078 zone-section-after-reload.lua"
+        "sha256:7531fd222c3f4ed63999cab78054fecb86c1f9ceecbffea8928bc8fbaa568eab run-with-room-collapsed.lua"
+      ],
+      "result": "pass"
+    },
+    {
+      "name": "with-room-expanded",
+      "steps": [
+        "sha256:6b06d6a1ce24edc002514b0b4a64b76af05751729ca339925f010da4c495b6c7 run-with-room-expanded.lua"
       ],
       "result": "pass"
     }
   ],
   "images": [
     {
-      "url": "https://gist.githubusercontent.com/cjber/feae0cc6ef9ce4582a2c757076cf7429/raw/db3cee9e3b5a58abeaa1fdaa6f06c032fa113cf9/1-scrolled-section-reopened.png",
-      "sha256": "4fbb1893a1b9866495e36523e555e2451cbf1e3ddd6ad6f2197ef656dec2477f"
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/1-cut-to-header.png",
+      "sha256": "773e3b8f4667bcc73e47e62db026cddd86fe4b1ed9ce9e4a0b1d7f0853414f09"
     },
     {
-      "url": "https://gist.githubusercontent.com/cjber/feae0cc6ef9ce4582a2c757076cf7429/raw/db3cee9e3b5a58abeaa1fdaa6f06c032fa113cf9/2-full-column.png",
-      "sha256": "5d70ff51f7f1a13a8cc0ddeb0d227d06cb775d71ad78741d4941c6ad0791c42c"
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/2-cut-collapsed.png",
+      "sha256": "ab7ebf7df1353a4d4125fa9a8b3348b1b043da9ef30e95c92c11fd9480da9830"
     },
     {
-      "url": "https://gist.githubusercontent.com/cjber/feae0cc6ef9ce4582a2c757076cf7429/raw/db3cee9e3b5a58abeaa1fdaa6f06c032fa113cf9/3-zone-section-on.png",
-      "sha256": "6c011d05a47cbd4fee3d748fcfff860e5188993f3e3ba1bb7dfbb89e52388ae9"
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/3-cut-expanded.png",
+      "sha256": "99858474ba2e2b96951122acbb99eb5138f32c996caed5e887103d5fe7aefd62"
     },
     {
-      "url": "https://gist.githubusercontent.com/cjber/feae0cc6ef9ce4582a2c757076cf7429/raw/db3cee9e3b5a58abeaa1fdaa6f06c032fa113cf9/4-zone-section-collapsed.png",
-      "sha256": "af1706e31eaa4096bb38d221c306c8b439faab3f157f543ce39544a4cdc950e9"
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/4-with-room.png",
+      "sha256": "e032da00c118ca5d2dae804341db6ae610bff4fb0ded8ea4af9fcc1207dd3179"
     },
     {
-      "url": "https://gist.githubusercontent.com/cjber/feae0cc6ef9ce4582a2c757076cf7429/raw/db3cee9e3b5a58abeaa1fdaa6f06c032fa113cf9/5-zone-section-after-reload.png",
-      "sha256": "61acc68d6b51dccfb0a8bb12ad0f44d76068ab8afb73a9f4434ae1ba8b9ea56b"
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/5-with-room-collapsed.png",
+      "sha256": "c355ab75c17684a0a308acb146af76297ddfd6993f1127d6af7f03165aa2db56"
+    },
+    {
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/6-with-room-expanded.png",
+      "sha256": "93c1d173e94bebec8497a384ba2e13eb826ad2cd493b828fada54b289ca78ad1"
     }
   ]
 }
