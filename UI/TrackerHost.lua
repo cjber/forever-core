@@ -911,10 +911,11 @@ end
 -- Under screen pressure, keep the first objective and its title visible.
 local function UsableHeight(module)
 	local minimum = module:GetMinimumHeight()
-	if minimum == 0 then
-		return 0
-	end
 	local block = module.firstBlock
+	-- A section with no block to show is its header alone.
+	if minimum == 0 or not block then
+		return minimum
+	end
 	local ends = {}
 	local first = math.huge
 	for _, line in pairs(block.usedLines or {}) do
@@ -1044,10 +1045,13 @@ function Module:UpdateHeight()
 	end
 end
 
--- Prefer the measured height of the first complete block.
+-- Prefer the measured height of the first complete block. A collapsed section with something to list is its header.
 function Module:GetMinimumHeight()
-	if not self.trackerScrollable or type(self.IsCollapsed) == "function" and self:IsCollapsed() then
+	if not self.trackerScrollable then
 		return 0
+	end
+	if type(self.IsCollapsed) == "function" and self:IsCollapsed() then
+		return type(self.IsDisplayable) == "function" and self:IsDisplayable() and self.headerHeight or 0
 	end
 	local block = self.firstBlock
 	if not block then
@@ -1197,6 +1201,17 @@ local function SectionCap(module, available)
 	return math.min(available, math.max(minimum, maximum))
 end
 
+-- The native header template starts at 260 units; it does not stretch with its module. The viewport follows that
+-- header, so both take the column's width before any scroll contents are measured.
+---@param module ForeverTrackerModule
+---@param width number
+local function SetSectionWidth(module, width)
+	module:SetWidth(width)
+	if module.Header then
+		module.Header:SetWidth(width)
+	end
+end
+
 -- Lays every section out from the host's top, each in the room the ones above it left, less the gap under it, so the
 -- column never runs past `available`. Returns whether any section drew. One section's layout error is recorded in its
 -- own journal and leaves the sections below it to lay out, instead of breaking the whole column.
@@ -1259,12 +1274,7 @@ local function LayoutPass(width, available)
 		if unlaidMinimum > 0 then
 			cap = math.min(cap, math.max(0, room - unlaidMinimum))
 		end
-		module:SetWidth(width)
-		-- The native header template starts at 260 units; it does not stretch with its module. The viewport
-		-- follows that header, so give both the same width before measuring any scroll contents.
-		if module.Header then
-			module.Header:SetWidth(width)
-		end
+		SetSectionWidth(module, width)
 		local previousMinimum = type(module.GetMinimumHeight) == "function" and module:GetMinimumHeight() or 0
 		local previousUsable = module.trackerScrollable and UsableHeight(module) or 0
 		local ok = RunSafe(module.safeCall, "tracker section update", TimedUpdate, module, cap)
@@ -1327,6 +1337,14 @@ end
 local MAX_PASSES = 3
 local function LayoutModules(width, available)
 	ns.TrackerOrder.Sort(modules)
+	-- A section turned on since its last build has no floor yet. It builds before the floors are shared out, or the
+	-- later sections' floors leave it no room, and with no room it never builds (#1352).
+	for _, module in ipairs(modules) do
+		if module.trackerScrollable and module:GetMinimumHeight() == 0 then
+			SetSectionWidth(module, width)
+			RunSafe(module.safeCall, "tracker section update", TimedUpdate, module, SectionCap(module, available))
+		end
+	end
 	local hasSections, floorsMoved
 	for _ = 1, MAX_PASSES do
 		hasSections, floorsMoved = LayoutPass(width, available)
