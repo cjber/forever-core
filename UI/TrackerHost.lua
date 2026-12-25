@@ -1035,6 +1035,23 @@ function Module:LayoutTrackerScroll()
 		modifiers = modifiers + value
 	end
 	self:SetHeight(header + viewport + (self.bottomSpacing or 0) + modifiers)
+	self:HideHeaderOverhang(viewport == 0)
+end
+
+-- A section may hang its own row under its header, outside the viewport (Legacy's zone progress bar), so with no
+-- viewport that row would draw over the next section (#1354). Alpha, not Show: the owner decides whether it is shown.
+function Module:HideHeaderOverhang(hide)
+	local header = self.Header
+	local bottom = header.GetChildren and header:GetBottom()
+	if not bottom then
+		return
+	end
+	for _, child in ipairs({ header:GetChildren() }) do
+		local top = child:GetTop()
+		if top and top <= bottom then
+			child:SetAlpha(hide and 0 or 1)
+		end
+	end
 end
 
 -- The module's own UpdateHeight still runs, so Blizzard's height modifiers and bottom spacing stay in one place.
