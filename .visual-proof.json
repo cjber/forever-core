@@ -1,23 +1,78 @@
 {
-  "input_digest": "59f9b33034c6ee8c1303690ba9b3a5525beefb296cf610d6c514f2e93f733ec1",
-  "runtime_sha256": "59f9b33034c6ee8c1303690ba9b3a5525beefb296cf610d6c514f2e93f733ec1",
-  "candidate": "70759c57770b0e6610f7f05690e9a012779f8d3ba977f51c4f5b8cb5e7407049",
+  "input_digest": "14566df1bb3abf9b5646910395774267c38509995213a59a84d3e0231551f927",
+  "runtime_sha256": "14566df1bb3abf9b5646910395774267c38509995213a59a84d3e0231551f927",
+  "candidate": "5a92a953cf9ea31df9e1709f873a252b2e00e0ee97cbc53969a5c2840686675e",
   "client_build": "1.60.1.71619 (Interface 16001)",
   "tested_artifact": "source-tree",
-  "source_commit": "27f4339380ce32faebcc484d273354de8511d0da",
+  "source_commit": "5cbfe8fc2ce372006e80e99aecd745c90f0fa7d4",
   "flows": [
     {
-      "name": "canvas-defaults",
+      "name": "cut-to-header",
       "steps": [
-        "sha256:7bfc8d031ac6ec837d32321ef011b27aad83aa6522fbdfc3f15f7992e5b06814 defaults-flow.lua"
+        "sha256:ec06f868afb04290f7f7ae3f32aff7f13b8e0bd2f26b41a753fb5c3ff92852cf run-cut-to-header.lua"
+      ],
+      "result": "pass"
+    },
+    {
+      "name": "cut-collapsed",
+      "steps": [
+        "sha256:4daf65f56cee1e1e82ddc7d3c9ed9634436b43801e77db873acb7fd27f8ab822 run-cut-collapsed.lua"
+      ],
+      "result": "pass"
+    },
+    {
+      "name": "cut-expanded",
+      "steps": [
+        "sha256:f6982653ed406d3651a86e9742b9ea88e50e3d8b29e4e04a56b7d807684a8d5f run-cut-expanded.lua"
+      ],
+      "result": "pass"
+    },
+    {
+      "name": "with-room",
+      "steps": [
+        "sha256:08a42fc6f1b3e6102091fe9b2a633492fa8302eb7f9ecdb1581ed399fcc8d5cb run-with-room.lua"
+      ],
+      "result": "pass"
+    },
+    {
+      "name": "with-room-collapsed",
+      "steps": [
+        "sha256:7531fd222c3f4ed63999cab78054fecb86c1f9ceecbffea8928bc8fbaa568eab run-with-room-collapsed.lua"
+      ],
+      "result": "pass"
+    },
+    {
+      "name": "with-room-expanded",
+      "steps": [
+        "sha256:6b06d6a1ce24edc002514b0b4a64b76af05751729ca339925f010da4c495b6c7 run-with-room-expanded.lua"
       ],
       "result": "pass"
     }
   ],
   "images": [
     {
-      "url": "https://gist.githubusercontent.com/cjber/cecaaaf704fa7ba1be80e85b944eae3c/raw/f95b951dc397e5804bc71cad82a793be37523a2b/1-canvas-defaults.png",
-      "sha256": "f9120ed423646ccbb6ded3500bb43e8369226a632e1c6db9f42bb6da5e5a1a15"
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/1-cut-to-header.png",
+      "sha256": "773e3b8f4667bcc73e47e62db026cddd86fe4b1ed9ce9e4a0b1d7f0853414f09"
+    },
+    {
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/2-cut-collapsed.png",
+      "sha256": "ab7ebf7df1353a4d4125fa9a8b3348b1b043da9ef30e95c92c11fd9480da9830"
+    },
+    {
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/3-cut-expanded.png",
+      "sha256": "99858474ba2e2b96951122acbb99eb5138f32c996caed5e887103d5fe7aefd62"
+    },
+    {
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/4-with-room.png",
+      "sha256": "e032da00c118ca5d2dae804341db6ae610bff4fb0ded8ea4af9fcc1207dd3179"
+    },
+    {
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/5-with-room-collapsed.png",
+      "sha256": "c355ab75c17684a0a308acb146af76297ddfd6993f1127d6af7f03165aa2db56"
+    },
+    {
+      "url": "https://gist.githubusercontent.com/cjber/45ed90f551998406367579f2201fd24c/raw/edc3e9756f88257915815a8e7d07166dcf651776/6-with-room-expanded.png",
+      "sha256": "93c1d173e94bebec8497a384ba2e13eb826ad2cd493b828fada54b289ca78ad1"
     }
   ]
 }

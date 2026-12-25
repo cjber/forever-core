@@ -23,6 +23,7 @@ local _, ns = ...
 ---@field usedBlocks? table<string, table<any, ForeverTrackerBlockFrame>> Blizzard's module model keeps its blocks here
 ---@field headerMenu? boolean
 ---@field trackerBuiltWidth? number the width the section's blocks were last built at
+---@field trackerMeasuring? boolean set while the section builds only for its floor
 ---@field SetTrackerContentsWidth fun(self: ForeverTrackerModule): number the contents width at the column's
 ---@field IsDirty? fun(self: ForeverTrackerModule): boolean whether the section's own data changed since its last build
 ---@field show? ForeverTrackerShowSetting the section's own show switch, when it has one
@@ -911,10 +912,11 @@ end
 -- Under screen pressure, keep the first objective and its title visible.
 local function UsableHeight(module)
 	local minimum = module:GetMinimumHeight()
-	if minimum == 0 then
-		return 0
-	end
 	local block = module.firstBlock
+	-- A section with no block to show is its header alone.
+	if minimum == 0 or not block then
+		return minimum
+	end
 	local ends = {}
 	local first = math.huge
 	for _, line in pairs(block.usedLines or {}) do
@@ -949,7 +951,8 @@ end
 
 -- Size the viewport within the section's cap and hold the view on the quest at the top.
 function Module:LayoutTrackerScroll()
-	if not self.scrollFrame or InCombatLockdown() then
+	-- A build only for the floor leaves the view alone: the pass that shares the column lays it out.
+	if not self.scrollFrame or self.trackerMeasuring or InCombatLockdown() then
 		return
 	end
 	local header = self.headerHeight or 0
@@ -1032,6 +1035,38 @@ function Module:LayoutTrackerScroll()
 		modifiers = modifiers + value
 	end
 	self:SetHeight(header + viewport + (self.bottomSpacing or 0) + modifiers)
+	self:HideHeaderOverhang(viewport == 0)
+end
+
+-- A section may hang its own row under its header, outside the viewport (Legacy's zone progress bar), so with no
+-- viewport that row would draw over the next section and take its clicks (#1354). It waits under a hidden frame of
+-- ours, which stops both for all it holds and leaves its Show state and mouse settings to its owner.
+function Module:HideHeaderOverhang(hide)
+	local header = self.Header
+	if not hide then
+		for child, level in pairs(self.trackerOverhang or {}) do
+			child:SetParent(header)
+			child:SetFrameLevel(level)
+		end
+		self.trackerOverhang = nil
+		return
+	end
+	local bottom = header.GetChildren and header:GetBottom()
+	if not bottom then
+		return
+	end
+	for _, child in ipairs({ header:GetChildren() }) do
+		local top = child:GetTop()
+		if top and top <= bottom then
+			if not self.trackerShelf then
+				self.trackerShelf = CreateFrame("Frame", nil, self)
+				self.trackerShelf:Hide()
+			end
+			self.trackerOverhang = self.trackerOverhang or {}
+			self.trackerOverhang[child] = child:GetFrameLevel()
+			child:SetParent(self.trackerShelf)
+		end
+	end
 end
 
 -- The module's own UpdateHeight still runs, so Blizzard's height modifiers and bottom spacing stay in one place.
@@ -1044,10 +1079,13 @@ function Module:UpdateHeight()
 	end
 end
 
--- Prefer the measured height of the first complete block.
+-- Prefer the measured height of the first complete block. A collapsed section with something to list is its header.
 function Module:GetMinimumHeight()
-	if not self.trackerScrollable or type(self.IsCollapsed) == "function" and self:IsCollapsed() then
+	if not self.trackerScrollable then
 		return 0
+	end
+	if type(self.IsCollapsed) == "function" and self:IsCollapsed() then
+		return type(self.IsDisplayable) == "function" and self:IsDisplayable() and self.headerHeight or 0
 	end
 	local block = self.firstBlock
 	if not block then
@@ -1197,6 +1235,17 @@ local function SectionCap(module, available)
 	return math.min(available, math.max(minimum, maximum))
 end
 
+-- The native header template starts at 260 units; it does not stretch with its module. The viewport follows that
+-- header, so both take the column's width before any scroll contents are measured.
+---@param module ForeverTrackerModule
+---@param width number
+local function SetSectionWidth(module, width)
+	module:SetWidth(width)
+	if module.Header then
+		module.Header:SetWidth(width)
+	end
+end
+
 -- Lays every section out from the host's top, each in the room the ones above it left, less the gap under it, so the
 -- column never runs past `available`. Returns whether any section drew. One section's layout error is recorded in its
 -- own journal and leaves the sections below it to lay out, instead of breaking the whole column.
@@ -1259,12 +1308,7 @@ local function LayoutPass(width, available)
 		if unlaidMinimum > 0 then
 			cap = math.min(cap, math.max(0, room - unlaidMinimum))
 		end
-		module:SetWidth(width)
-		-- The native header template starts at 260 units; it does not stretch with its module. The viewport
-		-- follows that header, so give both the same width before measuring any scroll contents.
-		if module.Header then
-			module.Header:SetWidth(width)
-		end
+		SetSectionWidth(module, width)
 		local previousMinimum = type(module.GetMinimumHeight) == "function" and module:GetMinimumHeight() or 0
 		local previousUsable = module.trackerScrollable and UsableHeight(module) or 0
 		local ok = RunSafe(module.safeCall, "tracker section update", TimedUpdate, module, cap)
@@ -1327,6 +1371,16 @@ end
 local MAX_PASSES = 3
 local function LayoutModules(width, available)
 	ns.TrackerOrder.Sort(modules)
+	-- A section turned on since its last build has no floor yet. It builds before the floors are shared out, or the
+	-- later sections' floors leave it no room, and with no room it never builds (#1352).
+	for _, module in ipairs(modules) do
+		if module.trackerScrollable and module:GetMinimumHeight() == 0 then
+			SetSectionWidth(module, width)
+			module.trackerMeasuring = true
+			RunSafe(module.safeCall, "tracker section update", TimedUpdate, module, SectionCap(module, available))
+			module.trackerMeasuring = nil
+		end
+	end
 	local hasSections, floorsMoved
 	for _ = 1, MAX_PASSES do
 		hasSections, floorsMoved = LayoutPass(width, available)
