@@ -78,3 +78,30 @@ for _, case in ipairs({
 		assert(table.concat(drawn, " ") == table.concat(assert(fromLogin), " "), table.concat(drawn, " "))
 	end)
 end
+
+-- The build for a floor runs with more room than the section gets, so it must not move a view the player scrolled.
+for _, height in ipairs({ 311, 344 }) do
+	scenario("late1352: under a Questie list " .. height .. " tall, reopening keeps the scrolled view", function(sim)
+		sim:login({ savedVariables = { ForeverCoreDB = { trackerHost = { stayUnder = true } } } })
+		sim:advance(3)
+		local G = sim.G
+		local scrolled = Section(G, "Scrolled1352", "Scrolled", 6, -7)
+		Section(G, "Below1352", "Below", 8, -6)
+		sim:runAs("Questie", [[CreateFrame("Frame", "Questie_BaseFrame", UIParent)]])
+		local questie = assert(G.Questie_BaseFrame)
+		questie:SetSize(260, height)
+		questie:SetPoint("TOPRIGHT", G.UIParent, "TOPRIGHT", -200, -260)
+		sim:event("ADDON_LOADED", "Questie")
+		sim:advance(3)
+		scrolled:OnTrackerWheel(-1)
+		scrolled:OnTrackerWheel(-1)
+		local offset = scrolled.scrollOffset
+		assert(offset > 0, "the section scrolls")
+		scrolled:SetCollapsed(true)
+		sim:advance(2)
+		scrolled:SetCollapsed(false)
+		sim:advance(2)
+		assert(scrolled.scrollOffset == offset, offset .. " became " .. scrolled.scrollOffset)
+		sim:expectNoErrors("ForeverCore")
+	end)
+end

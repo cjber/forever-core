@@ -23,6 +23,7 @@ local _, ns = ...
 ---@field usedBlocks? table<string, table<any, ForeverTrackerBlockFrame>> Blizzard's module model keeps its blocks here
 ---@field headerMenu? boolean
 ---@field trackerBuiltWidth? number the width the section's blocks were last built at
+---@field trackerMeasuring? boolean set while the section builds only for its floor
 ---@field SetTrackerContentsWidth fun(self: ForeverTrackerModule): number the contents width at the column's
 ---@field IsDirty? fun(self: ForeverTrackerModule): boolean whether the section's own data changed since its last build
 ---@field show? ForeverTrackerShowSetting the section's own show switch, when it has one
@@ -950,7 +951,8 @@ end
 
 -- Size the viewport within the section's cap and hold the view on the quest at the top.
 function Module:LayoutTrackerScroll()
-	if not self.scrollFrame or InCombatLockdown() then
+	-- A build only for the floor leaves the view alone: the pass that shares the column lays it out.
+	if not self.scrollFrame or self.trackerMeasuring or InCombatLockdown() then
 		return
 	end
 	local header = self.headerHeight or 0
@@ -1342,7 +1344,9 @@ local function LayoutModules(width, available)
 	for _, module in ipairs(modules) do
 		if module.trackerScrollable and module:GetMinimumHeight() == 0 then
 			SetSectionWidth(module, width)
+			module.trackerMeasuring = true
 			RunSafe(module.safeCall, "tracker section update", TimedUpdate, module, SectionCap(module, available))
+			module.trackerMeasuring = nil
 		end
 	end
 	local hasSections, floorsMoved
