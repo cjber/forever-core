@@ -1039,9 +1039,18 @@ function Module:LayoutTrackerScroll()
 end
 
 -- A section may hang its own row under its header, outside the viewport (Legacy's zone progress bar), so with no
--- viewport that row would draw over the next section (#1354). Alpha, not Show: the owner decides whether it is shown.
+-- viewport that row would draw over the next section and take its clicks (#1354). It waits under a hidden frame of
+-- ours, which stops both for all it holds and leaves its Show state and mouse settings to its owner.
 function Module:HideHeaderOverhang(hide)
 	local header = self.Header
+	if not hide then
+		for child, level in pairs(self.trackerOverhang or {}) do
+			child:SetParent(header)
+			child:SetFrameLevel(level)
+		end
+		self.trackerOverhang = nil
+		return
+	end
 	local bottom = header.GetChildren and header:GetBottom()
 	if not bottom then
 		return
@@ -1049,7 +1058,13 @@ function Module:HideHeaderOverhang(hide)
 	for _, child in ipairs({ header:GetChildren() }) do
 		local top = child:GetTop()
 		if top and top <= bottom then
-			child:SetAlpha(hide and 0 or 1)
+			if not self.trackerShelf then
+				self.trackerShelf = CreateFrame("Frame", nil, self)
+				self.trackerShelf:Hide()
+			end
+			self.trackerOverhang = self.trackerOverhang or {}
+			self.trackerOverhang[child] = child:GetFrameLevel()
+			child:SetParent(self.trackerShelf)
 		end
 	end
 end
