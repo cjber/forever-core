@@ -925,13 +925,13 @@ function M.build(sim)
 		end
 		return flavor.version, flavor.build or "", flavor.date or "", flavor.interface, "", "", flavor.interface
 	end
-	sim.impl.GetGameType = function()
-		return flavor.game:lower()
-	end
-	sim.impl.GetGameFamily = function()
-		return flavor.family:lower()
-	end
 	if flavor.key == "retail" then
+		sim.impl.GetGameType = function()
+			return flavor.game:lower()
+		end
+		sim.impl.GetGameFamily = function()
+			return flavor.family:lower()
+		end
 		sim.impl["C_GameRules.IsStandard"] = function()
 			return true
 		end

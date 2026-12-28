@@ -73,6 +73,21 @@ class FetchTest(unittest.TestCase):
                 atlas = (root / "data" / flavor.build / "atlas.lua").read_text()
                 self.assertIn(f'["mappin"]={{{size},{size}}},', atlas)
 
+    def test_a_checkout_missing_files_is_repaired_offline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "wow-ui-source"
+            target.mkdir()
+            source = target / "Documentation.lua"
+            source.write_text("documented")
+            fetch.git(target, "init", "-q")
+            fetch.git(target, "add", "Documentation.lua")
+            identity = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+            fetch.git(target, *identity, "commit", "-q", "-m", "source")
+            source.unlink()
+            revision = fetch.git(target, "rev-parse", "HEAD")
+            self.assertEqual(fetch.fetch_ui(Path(directory), True, revision), target)
+            self.assertEqual(source.read_text(), "documented")
+
     def test_lua_strings_escape_quotes_backslashes_and_newlines(self):
         self.assertEqual(fetch.lua_string('a "b"\\\n'), '"a \\"b\\"\\\\\\n"')
 

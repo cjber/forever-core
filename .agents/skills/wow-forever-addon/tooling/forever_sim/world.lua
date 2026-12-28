@@ -955,9 +955,13 @@ function M.build(sim)
 			return W.player.map
 		end
 	end
+	-- A boot without Blizzard's own Lua has no vector mixin.
+	local function vector(x, y)
+		return G.CreateVector2D and G.CreateVector2D(x, y) or { x = x, y = y }
+	end
 	impl["C_Map.GetPlayerMapPosition"] = function(mapID, u)
 		if Secret.unwrap(u) == "player" and mapID == W.player.map then
-			return G.CreateVector2D and G.CreateVector2D(W.player.x, W.player.y) or { x = W.player.x, y = W.player.y }
+			return vector(W.player.x, W.player.y)
 		end
 	end
 	if sim.flavor == "retail" then
@@ -1028,14 +1032,15 @@ function M.build(sim)
 	impl["C_Map.GetUserWaypoint"] = function()
 		local wp = W.waypoint
 		if wp then
-			return G.UiMapPoint.CreateFromCoordinates(wp.map, wp.x, wp.y, wp.z)
+			return { uiMapID = wp.map, position = vector(wp.x, wp.y), z = wp.z }
 		end
 	end
-	local tracking, trackingPending = false, false
-	local function trackWaypoint(enabled)
-		enabled = enabled and W.waypoint ~= nil
-		if tracking ~= enabled then
-			tracking = enabled
+	-- A tracked quest stays above a tracked waypoint, as SuperTrackingType orders them.
+	local tracking, trackedQuest, trackingPending = false, nil, false
+	local function track(waypoint, quest)
+		waypoint = waypoint and W.waypoint ~= nil
+		if tracking ~= waypoint or trackedQuest ~= quest then
+			tracking, trackedQuest = waypoint, quest
 			-- SUPER_TRACKING_CHANGED is a UniqueEvent, even when the selection changes twice in a frame.
 			if not trackingPending then
 				trackingPending = true
@@ -1049,25 +1054,39 @@ function M.build(sim)
 	impl["C_Map.ClearUserWaypoint"] = function()
 		if W.waypoint then
 			W.waypoint = nil
-			trackWaypoint(false)
+			track(false, trackedQuest)
 			sim.events.fire("USER_WAYPOINT_UPDATED")
 		end
 	end
-	impl["C_SuperTrack.SetSuperTrackedUserWaypoint"] = trackWaypoint
+	impl["C_SuperTrack.SetSuperTrackedUserWaypoint"] = function(enabled)
+		track(enabled, trackedQuest)
+	end
+	impl["C_SuperTrack.SetSuperTrackedQuestID"] = function(questID)
+		track(tracking, questID ~= 0 and questID or nil)
+	end
 	impl["C_SuperTrack.ClearAllSuperTracked"] = function()
-		trackWaypoint(false)
+		track(false, nil)
+	end
+	impl["C_SuperTrack.GetSuperTrackedQuestID"] = function()
+		return trackedQuest
+	end
+	impl["C_SuperTrack.IsSuperTrackingQuest"] = function()
+		return trackedQuest ~= nil
 	end
 	impl["C_SuperTrack.IsSuperTrackingUserWaypoint"] = function()
 		return tracking
 	end
-	impl["C_SuperTrack.IsSuperTrackingAnything"] = impl["C_SuperTrack.IsSuperTrackingUserWaypoint"]
+	impl["C_SuperTrack.IsSuperTrackingAnything"] = function()
+		return tracking or trackedQuest ~= nil
+	end
 	impl["C_SuperTrack.GetHighestPrioritySuperTrackingType"] = function()
-		return tracking and G.Enum.SuperTrackingType.UserWaypoint or nil
+		local types = G.Enum.SuperTrackingType
+		return trackedQuest and types.Quest or tracking and types.UserWaypoint or nil
 	end
 	impl["C_Map.GetUserWaypointPositionForMap"] = function(mapID)
 		local wp = W.waypoint
 		if wp and wp.map == mapID then
-			return G.CreateVector2D(wp.x, wp.y)
+			return vector(wp.x, wp.y)
 		end
 	end
 	impl["C_Map.HasUserWaypoint"] = function()

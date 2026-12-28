@@ -105,7 +105,7 @@ local boot = {
 	-- Standard commands and their registry share the addon's private table.
 	{
 		forever = "Blizzard_ChatFrameBase/Shared/SlashCommands.lua",
-		retail = "Blizzard_ChatFrameBase:Shared/SlashCommands",
+		retail = "Blizzard_ChatFrameBase:Shared/SlashCommands|SlashCommandsOverrides",
 	},
 	-- The map, quest log and fog-of-war pieces of Blizzard_UIPanels_Game, in its TOC order, plus the quest frame
 	-- the quest log's OnHide closes the quest portrait through.

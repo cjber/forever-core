@@ -75,6 +75,9 @@ def fetch_ui(root: Path, offline: bool, revision: str = UI_REVISION) -> Path:
     if (target / ".git").exists():
         try:
             if git(target, "rev-parse", "HEAD") == revision:
+                # A missing file would only weaken what the simulator checks, so restore it.
+                if git(target, "ls-files", "--deleted"):
+                    git(target, "checkout", "-q", "--force", "HEAD")
                 return target
         except subprocess.CalledProcessError:
             pass

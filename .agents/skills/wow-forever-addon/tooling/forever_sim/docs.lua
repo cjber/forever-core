@@ -92,11 +92,16 @@ function M.load(uiRoot, retail)
 		local file = line:match("^%s*([^#%s][^%s]*%.lua)")
 		if file then
 			local text = readFile(dir .. file:gsub("\\", "/"))
-			if text then
-				local chunk = assert(loadstring(text, "@Blizzard_APIDocumentationGenerated/" .. file))
-				setfenv(chunk, env)
-				chunk()
+			if not text then
+				local flavor = retail and " --flavor retail" or ""
+				error(
+					"missing API documentation " .. dir .. file .. ". Run python3 " .. here .. "fetch.py" .. flavor,
+					0
+				)
 			end
+			local chunk = assert(loadstring(text, "@Blizzard_APIDocumentationGenerated/" .. file))
+			setfenv(chunk, env)
+			chunk()
 		end
 	end
 	-- Only Forever has a restriction pin. Retail keeps the documented protection flags.
