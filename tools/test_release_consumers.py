@@ -761,6 +761,11 @@ class DispatchLimitsTest(unittest.TestCase):
         dispatched.assert_not_called()
         self.assertIn("::error::gh: Not Found (HTTP 404)", out)
 
+    def test_a_response_without_a_run_list_dispatches_nothing(self):
+        code, out, dispatched, _ = self.run_main(release_runs=lambda repo: {})
+        self.assertEqual(code, 1, out)
+        dispatched.assert_not_called()
+
     def test_an_unfinished_release_of_any_repository_blocks(self):
         for repo in (*self.CONSUMERS, release.CORE_REPO):
             for status in ("queued", "in_progress", "waiting"):

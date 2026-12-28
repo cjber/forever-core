@@ -323,6 +323,17 @@ class PublishedOnceTest(unittest.TestCase):
         self.assertIn("index=4&", requested[2][0])
         self.assertEqual([key for _url, key in requested], ["secret-key"] * 3)
 
+    def test_an_empty_listing_is_trusted_only_from_a_new_or_approved_project(self):
+        with patch.object(release_check, "curseforge_files", return_value=[]):
+            for status in (1, 4):
+                with patch.object(release_check, "curseforge_get", return_value={"data": {"status": status}}):
+                    self.assertEqual(release_check.store_file_names("42", "k"), [])
+            with (
+                patch.object(release_check, "curseforge_get", return_value={"data": {"status": 10}}),
+                self.assertRaisesRegex(ValueError, "status 10 and lists no files"),
+            ):
+                release_check.store_file_names("42", "k")
+
     def test_the_getter_sends_the_core_api_key_without_trailing_whitespace(self):
         with patch.object(
             release_check.urllib.request,

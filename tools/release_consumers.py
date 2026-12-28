@@ -135,7 +135,8 @@ def ci_state(runs: dict, sha: str) -> str:
 
 def has_pending_release(runs: dict) -> bool:
     """Whether a release run is queued or in progress, so a second dispatch would only duplicate it."""
-    return any(run.get("status") != "completed" for run in runs.get("workflow_runs", []))
+    # Indexed, not defaulted: a response without the list must raise, never read as "nothing is running".
+    return any(run.get("status") != "completed" for run in runs["workflow_runs"])
 
 
 def has_failed_release(runs: dict, sha: str) -> bool:
@@ -483,7 +484,7 @@ def main() -> int:
             try:
                 # Read last, right before the dispatch: a release may have started since the plan.
                 blocked = active_release([*repos, CORE_REPO])
-            except (SyncError, json.JSONDecodeError, OSError, KeyError, TypeError) as error:
+            except (SyncError, ValueError, OSError, KeyError, TypeError) as error:
                 failed += 1
                 print(f"::error::{error}")
                 blocked = "release runs could not be read"

@@ -224,6 +224,19 @@ def curseforge_files(project: str, key: str, get: Fetch = curseforge_get) -> lis
             raise ValueError(f"{url} stopped at {len(items)} of {total} items")
 
 
+def store_file_names(project: str, key: str) -> list[str]:
+    """The names of the project's files, or a ValueError when an empty listing may hide some.
+
+    The API hides the files of an unapproved project, so only a new (1) or approved (4) one has truly published none.
+    """
+    files = curseforge_files(project, key)
+    if not files:
+        status = curseforge_get(f"{CF_API}/mods/{project}", key)["data"]["status"]
+        if status not in (1, 4):
+            raise ValueError(f"project {project} has status {status} and lists no files")
+    return [item["fileName"] for item in files]
+
+
 def redacted(error: Exception, key: str) -> str:
     """`error` as text a public log may carry."""
     return str(error).replace(key, "***") or type(error).__name__
@@ -321,7 +334,7 @@ def main(argv: list[str] | None = None) -> None:
     store = {}
     for project in projects:
         try:
-            store[project] = [item["fileName"] for item in curseforge_files(project, key)]
+            store[project] = store_file_names(project, key)
         except Exception as error:
             sys.exit(f"Release blocked: cannot read the CurseForge files for project {project}: {redacted(error, key)}")
     refusal = published_refusal(tag, github_release_assets(repository, tag), store)
