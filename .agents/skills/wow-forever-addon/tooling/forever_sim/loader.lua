@@ -31,6 +31,7 @@ M.FLAVORS = {
 		game_types = { standard = true, mainline = true },
 		toc_suffixes = { "_Standard", "_Mainline", "" },
 		version = "12.1.7",
+		build = "71586",
 	},
 	mists = {
 		key = "mists",
