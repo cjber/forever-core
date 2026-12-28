@@ -448,7 +448,7 @@ function M.build(sim)
 		if override then
 			return type(override.class) == "table" and override.class or { override.class }
 		end
-		return sim.docs.restrictionClasses and sim.docs.restrictionClasses(name) or { "untagged" }
+		return sim.docs.restrictionClasses(name) or { "untagged" }
 	end
 
 	---------------------------------------------------------------------------

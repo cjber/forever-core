@@ -16,7 +16,11 @@ assert(G.GetFlyoutSlotInfo(1, 1) == 3567)
 assert(G.GetCVar("telemetryWowPackage") == nil)
 assert(G.Minimap and G.MinimapCluster.InstanceDifficulty and G.Minimap:IsShown())
 assert(not G.GamepadMainActionBarFrame)
-assert(sim.docs.restrictions == nil and next(sim.restrictionOverrides) == nil)
+assert(next(sim.restrictionOverrides) == nil)
+assert(sim.docs.applies(sim.restrictionClasses("C_AuctionHouse.PlaceBid"), false, false), "bids need a click")
+assert(not sim.docs.applies(sim.restrictionClasses("C_AuctionHouse.PlaceBid"), false, true))
+local _, realm = G.UnitName("player")
+assert(realm == nil and G.GetRealmName() == "Stormrage" and G.GetRealmID() == 60)
 for _, warning in ipairs(sim.templates.errors) do
 	assert(not warning:find("does not take script", 1, true), warning)
 end

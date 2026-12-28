@@ -7,14 +7,16 @@ local M = {}
 
 function M.build(sim)
 	local G, impl = sim.G, sim.impl
-	local orgrimmar = sim.flavor == "retail" and 85 or 1454
+	local retail = sim.flavor == "retail"
+	local orgrimmar = retail and 85 or 1454
 	local W = {
 		player = {
 			-- A Forever realm has no name (GetRealmName is "", GetRealmID 0) and UnitName's second return is the
-			-- surname; the GUID's server segment is the only realm-like value. A scenario on a named realm sets realm.
+			-- surname; the GUID's server segment is the only realm-like value. Retail's realms are named.
 			name = "Syrberus",
 			surname = "Ironhide",
-			realm = "",
+			realm = retail and "Stormrage" or "",
+			realmID = retail and 60 or nil,
 			level = 60,
 			race = "Orc",
 			raceFile = "Orc",

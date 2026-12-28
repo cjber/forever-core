@@ -104,11 +104,8 @@ function M.load(uiRoot, retail)
 			chunk()
 		end
 	end
-	-- Only Forever has a restriction pin. Retail keeps the documented protection flags.
-	if not retail then
-		out.restrictions = M.restrictions
-		out.restrictionClasses = M.restrictionClasses
-	end
+	out.restrictions = M.restrictions
+	out.restrictionClasses = M.restrictionClasses
 	out.applies = M.applies
 	return out
 end

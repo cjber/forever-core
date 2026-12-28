@@ -225,9 +225,9 @@ end)
 ## Limits
 
 - Mists, Anniversary and Classic change loader rules and client identity but use Forever's UI and tables.
-- Retail reads API signatures, protection flags and widget methods from its own generated docs. The
-  `restrictions.txt` classes and live restriction overrides apply only to Forever inputs. Retail uses the
-  combat fallback for unclassified `HasRestrictions` calls.
+- Retail reads API signatures, protection flags and widget methods from its own generated docs, and shares the
+  `restrictions.txt` classes, whose names come from Forever's docs. A restricted call only Retail has is refused
+  in combat alone. The live restriction overrides were seen on Forever and apply only there.
 - `client_surface.lua` is a Forever probe (16001). Retail reuses its script sets and CVar defaults as
   approximations. The Forever server URL and Camelot telemetry packages are omitted. Source references
   such as `simpleKeybinds` cannot establish a default or the full set of scripts a widget accepts.

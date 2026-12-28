@@ -217,9 +217,7 @@ function Sim.new(opts)
 	local docsKey = inputs.key .. ":" .. sim.ui
 	docsCache[docsKey] = docsCache[docsKey] or Docs.load(sim.ui, inputs.key == "retail")
 	sim.docs = docsCache[docsKey]
-	if sim.docs.restrictions then
-		sim.docs.restrictions()
-	end
+	sim.docs.restrictions()
 	sim.impl = {}
 	sim.started = os.clock()
 	require("client").build(sim)
