@@ -24,7 +24,7 @@ GAME_TYPES = {
     "standard": RETAIL_GAME_TYPES,
 }
 
-CONDITION_BRACKET = re.compile(r"\[([^\]]*)\]")
+CONDITION_BRACKET = re.compile(r"\[([^\[\]]*)\]")
 CONDITION_INNER = re.compile(r"([A-Za-z]+)(?:\s+(.*))?", re.DOTALL)
 GAME_TYPE_KINDS = ("AllowLoadGameType", "ExcludeLoadGameType")
 PRELOAD_BYTES = 10 * 1024 * 1024
@@ -84,7 +84,9 @@ def file_line(raw: str, number: int = 1) -> FileLine | None:
     stripped = raw.strip()
     if not stripped or stripped.startswith("#"):
         return None
-    token = stripped.split(None, 1)[0]
+    # A path may hold spaces, so only a bracket after whitespace ends it.
+    condition = re.search(r"\s+\[", stripped)
+    token = stripped[: condition.start()] if condition else stripped
     suffix = stripped[len(token) :]
     return FileLine(number, token.replace("\\", "/"), suffix.strip(), suffix, stripped)
 
@@ -104,7 +106,7 @@ def _tokens(value: str) -> set[str]:
 
 
 def _condition_parts(inner: str) -> tuple[str, str] | None:
-    match = CONDITION_INNER.fullmatch(inner.strip())
+    match = CONDITION_INNER.fullmatch(inner.rstrip())
     if match is None:
         return None
     return match.group(1), (match.group(2) or "").strip()

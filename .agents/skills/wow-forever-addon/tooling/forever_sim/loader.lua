@@ -236,8 +236,10 @@ function M.parseToc(text, value)
 				end
 			end
 		elseif line ~= "" and not line:match("^#") then
-			local file, conditions = line:match("^(%S+)%s*(.*)$")
-			if file and M.allowed(conditions or "", flavor) then
+			-- A path may hold spaces, so only a bracket after whitespace ends it.
+			local file, conditions = line:match("^(.-)%s+(%[.*)$")
+			file, conditions = file or line, conditions or ""
+			if M.allowed(conditions, flavor) then
 				file = file:gsub("%[Family%]", flavor.family):gsub("%[Game%]", flavor.game):gsub("\\", "/")
 				toc.files[#toc.files + 1] = file
 				if conditions:find("[Bootstrap]", 1, true) then

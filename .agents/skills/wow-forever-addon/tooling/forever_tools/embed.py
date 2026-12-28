@@ -471,11 +471,6 @@ def _graph(root: Path, loads: list[str]) -> LoadGraph:
     return LoadGraph(lua, len(client_lua["forever"]), len(client_lua["retail"]), conditioned)
 
 
-def _lua_graph(root: Path, loads: list[str]) -> list[str]:
-    """Every Lua file the TOC loads on any supported client, in first-seen load order, each listed once."""
-    return _graph(root, loads).lua
-
-
 # Loader revision 1 (ForeverCore 1.15.0) starts only at PLAYER_LOGIN and checks no copy before it starts it, so a
 # package built on it could own the registry and stay silent. The released 1.15.0 standalone is the only revision 1
 # registry a player can have; no embedded package carries one.

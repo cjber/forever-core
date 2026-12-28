@@ -21,6 +21,7 @@ Every addon Lua, XML and TOC file is read, outside tests/, tools/, types/, docs/
 """
 
 import argparse
+import importlib
 import re
 import sys
 from pathlib import Path
@@ -50,34 +51,19 @@ PATH_LIKE = re.compile(r"[\\/]|\.(?:ttf|otf)$", re.IGNORECASE)
 OPENERS = {"(": ")", "{": "}", "[": "]"}
 
 
-def _lua_tooling():
-    """forever_tools.lua: tools/forever_tools in a consumer, the skill pack's tooling in forever-core."""
+def _tooling(name):
+    """A forever_tools module: tools/forever_tools in a consumer, the skill pack's tooling in forever-core."""
     tools = Path(__file__).resolve().parent
     for base in (tools, tools.parent / ".agents/skills/wow-forever-addon/tooling"):
-        if (base / "forever_tools" / "lua.py").is_file():
+        if (base / "forever_tools" / f"{name}.py").is_file():
             if str(base) not in sys.path:
                 sys.path.insert(0, str(base))
             break
-    from forever_tools import lua
-
-    return lua
-
-
-def _toc_tooling():
-    """forever_tools.toc: tools/forever_tools in a consumer, the skill pack's tooling in forever-core."""
-    tools = Path(__file__).resolve().parent
-    for base in (tools, tools.parent / ".agents/skills/wow-forever-addon/tooling"):
-        if (base / "forever_tools" / "toc.py").is_file():
-            if str(base) not in sys.path:
-                sys.path.insert(0, str(base))
-            break
-    from forever_tools import toc
-
-    return toc
+    return importlib.import_module(f"forever_tools.{name}")
 
 
 def _tokenize(source):
-    return _lua_tooling().tokenize(source)[0]
+    return _tooling("lua").tokenize(source)[0]
 
 
 def _symbol(token, text):
@@ -241,7 +227,7 @@ def lua_uses(tokens):
 def toc_findings(source):
     findings = []
     for line, text in enumerate(source.splitlines(), 1):
-        entry = _toc_tooling().file_line(text)
+        entry = _tooling("toc").file_line(text)
         if entry is not None and entry.path.rsplit("/", 1)[-1].lower() == "bindings.xml":
             findings.append(
                 (
@@ -302,7 +288,7 @@ def check(files, known, root):
     sources, failed = {}, False
     for path in files:
         try:
-            sources[path] = _lua_tooling().read_source(path, bom=True)
+            sources[path] = _tooling("lua").read_source(path, bom=True)
         except OSError as error:
             print(f"{path}: {error}", file=sys.stderr)
             failed = True
@@ -310,7 +296,7 @@ def check(files, known, root):
     defined = set(known)
     for path in dict.fromkeys([*sources, *addon_files(root, (".lua", ".xml")), *library_files(root)]):
         try:
-            source = sources[path] if path in sources else _lua_tooling().read_source(path, bom=True)
+            source = sources[path] if path in sources else _tooling("lua").read_source(path, bom=True)
             defined |= _definitions(path, source)
         except (OSError, ValueError) as error:  # ValueError: forever_tools.lua.LuaSyntaxError
             print(f"{path}: {error}", file=sys.stderr)

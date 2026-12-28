@@ -440,7 +440,13 @@ class EmbedTest(unittest.TestCase):
         self.assertEqual(self.run_client(original, 120107, "retail"), ("COMPLETE", 1))
 
     def test_an_unknown_condition_kind_is_refused_naming_the_line(self):
-        for condition in ("[BogusKind camelot]", "[AllowLoad Game]", "[AllowLoadGameType"):
+        for condition in (
+            "[BogusKind camelot]",
+            "[AllowLoad Game]",
+            "[AllowLoadGameType",
+            "[ExcludeLoadGameType [standard]",
+            "[ AllowLoadGameType camelot]",
+        ):
             with self.subTest(condition=condition):
                 self.write_lua("Core/Planner.lua")
                 self.write_consumer_toc([r"Core\Planner.lua", rf"Main.lua {condition}"])
@@ -449,6 +455,13 @@ class EmbedTest(unittest.TestCase):
                 self.assertIn("DemoForever.toc:6", str(raised.exception))
                 self.assertIn(condition, str(raised.exception))
                 self.assertFalse((self.root / "Main.lua").read_bytes().startswith(embed.HEADER))
+
+    def test_a_path_may_hold_spaces(self):
+        self.write_lua("My Files/Core.lua")
+        self.write_consumer_toc([r"My Files\Core.lua", r"Main.lua"])
+        self.run_embed()
+        manifest = json.loads((self.root / "Libs/ForeverCore/bundle.json").read_text())
+        self.assertEqual(manifest["wrapped"], ["My Files/Core.lua", "Main.lua"])
 
     def test_an_unconditioned_toc_is_byte_identical_to_today(self):
         self.run_embed()

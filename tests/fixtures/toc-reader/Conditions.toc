@@ -4,3 +4,4 @@
 Files\Scripts\Root.lua [AllowLoadGameType camelot]
 Files\Scripts\Child.lua [AllowLoadGameType standard]
 Files\Last.lua
+Files\With Space.lua [ExcludeLoadGameType standard]

@@ -258,9 +258,10 @@ function M.files(root, tocName, allowed)
 	for line in toc:gmatch("[^\r\n]+") do
 		line = line:match("^%s*(.-)%s*$")
 		if line ~= "" and line:sub(1, 1) ~= "#" then
-			local file, conditions = line:match("^(%S+)%s*(.*)$")
-			if not allowed or allowed(conditions) then
-				expand(join(tocDirectory, file))
+			-- A path may hold spaces, so only a bracket after whitespace ends it.
+			local file, conditions = line:match("^(.-)%s+(%[.*)$")
+			if not allowed or allowed(conditions or "") then
+				expand(join(tocDirectory, file or line))
 			end
 		end
 	end
