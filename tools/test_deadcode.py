@@ -27,6 +27,28 @@ class CoreWorktreeTest(unittest.TestCase):
             with patch.object(deadcode, "ROOT", root):
                 self.assertEqual(deadcode.scan(), [("Orphan.lua", 1, "Lua file is not named by any TOC")])
 
+    def test_conditional_toc_lines_name_their_lua_and_xml_files(self):
+        with tempfile.TemporaryDirectory(prefix="cb-addon-") as directory:
+            root = Path(directory)
+            (root / "Addon.toc").write_text(
+                "## Interface: 16001, 120107\n"
+                "Main.lua [AllowLoadGameType camelot]\n"
+                "Retail\\Other.lua [AllowLoadGameType standard] [ExcludeLoadGameType classic]\n"
+                "Mesh\\Mesh.xml [AllowLoadGameType standard]\n",
+                encoding="utf-8",
+            )
+            (root / "Retail").mkdir()
+            (root / "Main.lua").write_text("local value = true\n")
+            (root / "Retail/Other.lua").write_text("local value = true\n")
+            (root / "Mesh").mkdir()
+            (root / "Mesh/Mesh.xml").write_text(
+                '<Ui xmlns="http://www.blizzard.com/wow/ui/"><Script file="Panel.lua"/></Ui>'
+            )
+            (root / "Mesh/Panel.lua").write_text("local value = true\n")
+            (root / "Orphan.lua").write_text("local orphan = true\n")
+            with patch.object(deadcode, "ROOT", root):
+                self.assertEqual(deadcode.scan(), [("Orphan.lua", 1, "Lua file is not named by any TOC")])
+
     def test_xml_errors_do_not_hide_orphan_scripts(self):
         with tempfile.TemporaryDirectory(prefix="cb-addon-") as directory:
             root = Path(directory)

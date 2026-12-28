@@ -47,6 +47,26 @@ class PackageTest(unittest.TestCase):
     def test_a_complete_package_passes(self):
         self.assertEqual(package.check(self.make(self.good()), POLICY), [])
 
+    def test_conditional_toc_lines_are_checked_by_their_file_path(self):
+        files = self.good()
+        files["Addon/Addon.toc"] = (
+            "## Title: A\n## IconTexture: Interface\\AddOns\\Addon\\media\\Icon\n"
+            "Core.lua [AllowLoadGameType camelot]\n"
+            "UI\\ui.xml [AllowLoadGameType standard] [ExcludeLoadGameType classic]\n"
+            "RetailOnly.lua [AllowLoadGameType standard]\n"
+        )
+        files["Addon/RetailOnly.lua"] = ""
+        self.assertEqual(package.check(self.make(files), POLICY), [])
+        for condition in ("[Unknown foo]", "[AllowLoadGameType classic]", "[AllowLoadGameType standard"):
+            toc = files["Addon/Addon.toc"].replace("[AllowLoadGameType camelot]", condition)
+            problems = package.check(self.make({**files, "Addon/Addon.toc": toc}), POLICY)
+            self.assertTrue(any("Addon/Addon.toc:3:" in p for p in problems), problems)
+        files.pop("Addon/RetailOnly.lua")
+        problems = package.check(self.make(files), POLICY)
+        self.assertTrue(
+            any("Addon/RetailOnly.lua: missing (loaded by Addon/Addon.toc)" in p for p in problems), problems
+        )
+
     def test_a_top_level_folder_the_policy_does_not_name_is_refused(self):
         files = self.good()
         files["ForeverCore/ForeverCore.toc"] = "Core.lua\n"

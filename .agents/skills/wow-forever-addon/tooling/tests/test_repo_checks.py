@@ -342,6 +342,54 @@ class TocTest(unittest.TestCase):
         names = [p.relative_to(root.resolve()).as_posix() for p in toc.runtime_files(root)]
         self.assertEqual(names, ["Child/child.lua", "a.lua"])
 
+    def test_file_lines_and_conditions_separate_paths_from_brackets(self):
+        lines = toc.file_lines(
+            "\ufeff## Interface: 16001, 120107\n# comment\nData\\Portals.lua [AllowLoadGameType camelot]\n"
+            "Core\\Both.lua  [AllowLoadGameType mainline] [ExcludeLoadGameType standard]\nCore\\All.lua\n\n"
+        )
+        self.assertEqual([line.number for line in lines], [3, 4, 5])
+        self.assertEqual(
+            [line.path for line in lines],
+            ["Data/Portals.lua", "Core/Both.lua", "Core/All.lua"],
+        )
+        self.assertEqual(lines[0].conditions, "[AllowLoadGameType camelot]")
+        self.assertEqual(lines[1].suffix, "  [AllowLoadGameType mainline] [ExcludeLoadGameType standard]")
+
+    def test_allowed_matches_game_type_tokens_and_combinations(self):
+        self.assertTrue(toc.allowed("[AllowLoadGameType camelot]", "forever"))
+        self.assertTrue(toc.allowed("[AllowLoadGameType forever]", "forever"))
+        self.assertTrue(toc.allowed("[AllowLoadGameType mainline]", "forever"))
+        self.assertFalse(toc.allowed("[AllowLoadGameType standard]", "forever"))
+        self.assertTrue(toc.allowed("[AllowLoadGameType standard]", "retail"))
+        self.assertFalse(toc.allowed("[AllowLoadGameType camelot]", "standard"))
+        combined = "[AllowLoadGameType camelot, standard] [ExcludeLoadGameType standard]"
+        self.assertTrue(toc.allowed(combined, "forever"))
+        self.assertFalse(toc.allowed(combined, "retail"))
+        self.assertIsNone(toc.condition_problem(combined, {"AllowLoadGameType", "ExcludeLoadGameType"}))
+        self.assertIn("unknown condition kind", toc.condition_problem("[Nope x]", {"AllowLoadGameType"}) or "")
+
+    def test_conditional_toc_lines_are_loaded_by_lints_and_orphan_checks(self):
+        root = self.make(
+            {
+                "A.toc": (
+                    "Data\\Forever.lua [AllowLoadGameType camelot]\n"
+                    "Data\\Retail.lua [AllowLoadGameType standard]\n"
+                    "UI\\Retail.xml [AllowLoadGameType standard] [ExcludeLoadGameType classic]\n"
+                ),
+                "Data/Forever.lua": "",
+                "Data/Retail.lua": "",
+                "UI/Retail.xml": '<Ui><Script file="FromXml.lua"/></Ui>',
+                "UI/FromXml.lua": "",
+            }
+        )
+        names = [p.relative_to(root.resolve()).as_posix() for p in toc.runtime_files(root, ("Data", "UI"))]
+        self.assertEqual(names, ["Data/Forever.lua", "Data/Retail.lua", "UI/FromXml.lua"])
+        toc_path = root / "A.toc"
+        self.assertEqual(
+            [p.relative_to(root.resolve()).as_posix() for p in toc.loaded_files(toc_path, root)],
+            ["Data/Forever.lua", "Data/Retail.lua", "UI/FromXml.lua", "UI/Retail.xml"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

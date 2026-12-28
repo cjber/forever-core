@@ -88,6 +88,14 @@ class TocTest(unittest.TestCase):
         source = "## Interface: 16001\nCore.lua\nBindings.xml\n# Bindings.xml\nUI\\bindings.XML [AllowLoad Game]\n"
         self.assertEqual([line for line, _ in gate.toc_findings(source)], [3, 5])
 
+    def test_game_type_conditions_are_stripped_without_touching_family_or_game_tokens(self):
+        source = (
+            "Bindings.xml [AllowLoadGameType camelot]\n"
+            "[Game]/Bindings.xml [ExcludeLoadGameType standard]\n"
+            "UI/[Game]/Bindings.xml [AllowLoadGameType mainline]\n"
+        )
+        self.assertEqual([line for line, _ in gate.toc_findings(source)], [1, 2, 3])
+
 
 class RunTest(unittest.TestCase):
     def run_in(self, files):

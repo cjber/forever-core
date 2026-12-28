@@ -94,6 +94,21 @@ equal(
 	"the fixture expands in document order"
 )
 
+-- Conditions stay out of the paths, and a client's `allowed` leaves out the lines it does not load.
+local Loader = dofile(".agents/skills/wow-forever-addon/tooling/forever_sim/loader.lua")
+local function conditioned(flavor)
+	return lines(Toc.files("tests/fixtures/toc-reader", "Conditions.toc", flavor and function(conditions)
+		return Loader.allowed(conditions, flavor)
+	end))
+end
+local rootLine = "lua tests/fixtures/toc-reader/Files/Scripts/Root.lua"
+local childLine = "lua tests/fixtures/toc-reader/Files/Scripts/Child.lua"
+local lastLine = "lua tests/fixtures/toc-reader/Files/Last.lua"
+local spacedLine = "lua tests/fixtures/toc-reader/Files/With Space.lua"
+equal(conditioned(), expected({ rootLine, childLine, lastLine, spacedLine }), "every line, without its conditions")
+equal(conditioned("forever"), expected({ rootLine, lastLine, spacedLine }), "the lines Forever loads")
+equal(conditioned("retail"), expected({ childLine, lastLine }), "the lines Retail loads")
+
 -- The fixture's templates come only from virtual elements, including one written with single quotes.
 local rootTemplates = Toc.templates("tests/fixtures/toc-reader/Files/Root.xml")
 equal(#rootTemplates, 2, "Root.xml defines two templates")

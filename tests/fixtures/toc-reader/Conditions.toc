@@ -1,0 +1,7 @@
+## Interface: 16001, 120107
+## Title: TOC Reader Conditions Fixture
+
+Files\Scripts\Root.lua [AllowLoadGameType camelot]
+Files\Scripts\Child.lua [AllowLoadGameType standard]
+Files\Last.lua
+Files\With Space.lua [ExcludeLoadGameType standard]
