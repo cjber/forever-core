@@ -6,20 +6,15 @@ from pathlib import Path
 
 TOOLING = Path(__file__).resolve().parent.parent / ".agents/skills/wow-forever-addon/tooling"
 sys.path.insert(0, str(TOOLING))
-from forever_tools import lua51, package, widget_handlers  # noqa: E402
+from forever_tools import lua51, package, toc, widget_handlers  # noqa: E402
 
 PACKAGE = Path(".release") / "ForeverCore"
 DEV = ("tests", "tools", "docs", "types")
 
 
 def toc_files():
-    files = []
-    for line in Path("ForeverCore.toc").read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        files.append(line.replace("\\", "/"))
-    return files
+    text = Path("ForeverCore.toc").read_text(encoding="utf-8-sig")
+    return [entry.path for entry in toc.file_lines(text)]
 
 
 def main():

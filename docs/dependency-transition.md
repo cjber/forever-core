@@ -19,6 +19,18 @@ loads, directly or through an XML `Script`, as a deferred chunk on the file's fi
 the source's, and orders the TOC as the copy, `ForeverCoreHost.lua`, the addon's files, `ForeverCoreRun.lua` and
 `ForeverCoreReady.lua`.
 
+The root TOC's file lines may carry `AllowLoadGameType` and `ExcludeLoadGameType` conditions, or both on one line, so
+one TOC can serve Forever (`camelot`, `forever`, `mainline`) and Retail (`standard`, `mainline`). Each condition
+stays on its rewritten line verbatim. Every Lua file loaded on at least one of the two clients is wrapped, linted and
+staged as before, listed once even when both clients load it; a file listed twice for the same client is refused.
+Any other condition kind on a file line raises `EmbedError` naming the line. When a TOC has file-line conditions,
+`ForeverCoreRun.lua` checks the registered chunk count against the per-client total the generator computed, choosing
+Retail's total when `select(4, GetBuildInfo())` (the interface number) is 100000 or above and Forever's below, and
+sets `ForeverCoreHostIncomplete` when a client loaded fewer files. A TOC without file-line conditions produces
+byte-identical output to before, runner included. Condition parsing and evaluation for the other checks live in
+`forever_tools/toc.py` (`file_line`, `file_lines`, `allowed`), so lints, locale and package checks and load-graph
+traversal never read a condition as part of a path.
+
 - With an older standalone folder installed (every standalone up to 1.15.4 shipped unwrapped and publishes its table at
   file load), the loader adopts it
   for the session, since a second runtime cannot start beside it, and the addon's files run inline during its own file

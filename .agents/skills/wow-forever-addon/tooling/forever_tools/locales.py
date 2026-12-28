@@ -31,6 +31,7 @@ from pathlib import Path
 
 from .lua import LuaSyntaxError, Token, read_source, tokenize
 from .luadata import LuaDataError, unescape
+from .toc import file_lines
 
 __all__ = ["LOCALES", "Policy", "check", "escapes", "main", "parse", "placeholders"]
 
@@ -244,11 +245,7 @@ def _toc_problems(root: Path, path: str, english: str) -> list[str]:
     """Why some root TOC doesn't load `path` after `english` (forward-slash paths), or nothing."""
     problems = []
     for toc in sorted(root.glob("*.toc")):
-        lines = [
-            line.strip().replace("\\", "/").lower()
-            for line in toc.read_text(encoding="utf-8-sig").splitlines()
-            if line.strip() and not line.startswith("#")
-        ]
+        lines = [entry.path.lower() for entry in file_lines(toc.read_text(encoding="utf-8-sig"))]
         if path.lower() not in lines:
             problems.append(f"not loaded by {toc.name}; list it after {english}")
         elif english.lower() not in lines or lines.index(english.lower()) > lines.index(path.lower()):

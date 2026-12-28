@@ -66,6 +66,18 @@ class LocalesTest(unittest.TestCase):
         self.assertIn("frFR: no file, so English", coverage)
         self.assertEqual(len(coverage), len(locales.LOCALES))
 
+    def test_conditional_toc_lines_still_load_locales_in_order(self):
+        root = self.make({"Locales/deDE.lua": translation("deDE", ['L["%d left"] = "%d übrig"'])})
+        (root / "Addon.toc").write_text(
+            "## Interface: 16001, 120107\n"
+            "Locales\\enUS.lua [AllowLoadGameType mainline]\n"
+            "Locales\\deDE.lua [AllowLoadGameType camelot]\n"
+            "Locales\\frFR.lua [AllowLoadGameType standard]\n",
+            encoding="utf-8",
+        )
+        problems, _ = locales.check(root)
+        self.assertFalse(any("Locales/deDE.lua: not loaded" in p or "loads it before" in p for p in problems), problems)
+
     def test_gaps_fall_back_to_english_and_only_lower_coverage(self):
         problems, coverage = self.check(['L["%d left"] = "%d übrig"'])
         self.assertEqual(problems, [])

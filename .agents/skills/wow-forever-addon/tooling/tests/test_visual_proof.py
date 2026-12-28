@@ -1544,6 +1544,22 @@ class VisualProofTest(unittest.TestCase):
                 self.assertTrue(source_tree.equivalent, source_tree)
                 self.assertIsNone(source_tree.embedded_core)
 
+    def test_a_conditional_toc_embedded_build_compares_equal(self):
+        source = self.embedded_checkout(
+            toc_extra="Data\\Portals.lua [AllowLoadGameType camelot]\n"
+            "Data\\Retail\\Portals.lua [AllowLoadGameType standard]\n"
+        )
+        for relative in ("Data/Portals.lua", "Data/Retail/Portals.lua"):
+            (source / relative).parent.mkdir(parents=True, exist_ok=True)
+            (source / relative).write_text("local _, ns = ...\nns.portal = true\n", encoding="utf-8")
+        installed = self.embedded_package(source, crlf=True)
+        comparison = visual_proof.compare_installed(source, installed, core=CORE)
+        self.assertTrue(comparison.equivalent, comparison)
+        self.assertEqual(comparison.embedded_core["candidate"], visual_proof.candidate_digest(installed))
+
+        (installed / "Data/Retail/Portals.lua").write_bytes(b"local tampered = true\n")
+        self.assertIn("Data/Retail/Portals.lua", visual_proof.compare_installed(source, installed).differing)
+
     def test_embedded_wrapped_file_body_change_differs(self):
         source = self.embedded_checkout()
         installed = self.embedded_package(source)

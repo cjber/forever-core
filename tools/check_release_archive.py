@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOOLING = ROOT / ".agents/skills/wow-forever-addon/tooling"
 sys.path.insert(0, str(TOOLING))
-from forever_tools import lua51, package, widget_handlers  # noqa: E402
+from forever_tools import lua51, package, toc, widget_handlers  # noqa: E402
 
 
 def check_archive(archive: Path, scratch: Path, cache: Path) -> list[str]:
@@ -42,9 +42,10 @@ def check_archive(archive: Path, scratch: Path, cache: Path) -> list[str]:
         # An unwrapped standalone publishes ForeverCore at file load, so the loader can only adopt it as legacy, and
         # a consumer embedding a newer core then runs on this older runtime (#946). Only the wrapped build that
         # tools/build_embedded_core.py --standalone writes joins the election.
-        toc = {line.strip() for line in (folder / "ForeverCore.toc").read_text(encoding="utf-8").splitlines()}
-        loader = any(line.startswith("## X-Forever-Core-Loader:") for line in toc)
-        if not loader or not {"Begin.lua", "End.lua"} <= toc:
+        raw_toc = (folder / "ForeverCore.toc").read_text(encoding="utf-8-sig")
+        loader = any(line.strip().startswith("## X-Forever-Core-Loader:") for line in raw_toc.splitlines())
+        files = {entry.path for entry in toc.file_lines(raw_toc)}
+        if not loader or not {"Begin.lua", "End.lua"} <= files:
             return [f"{archive}: ForeverCore.toc is not the wrapped standalone; package it with wrap_standalone.sh"]
         problems += lua51.check(folder)
         problems += widget_handlers.check_root(folder)

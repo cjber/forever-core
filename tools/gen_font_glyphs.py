@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents/skills/wow-forever-addon/tooling"))
 from forever_sim.fetch import BUILD as FONT_BUILD  # noqa: E402
 from forever_sim.fetch import UI_REVISION
+from forever_tools import toc as toc_reader  # noqa: E402
 
 
 def ranges(points):
@@ -31,17 +32,8 @@ def ranges(points):
 
 
 def allowed(conditions):
-    """Mirror forever_sim.loader.allowed for the Forever flavor (Camelot/Mainline)."""
-    game_types = {"camelot", "forever", "mainline"}
-    for kind, value in re.findall(r"\[([A-Za-z]+)\s+([^\]]*)\]", conditions):
-        tokens = set(re.split(r"[,\s]+", value.lower()))
-        if kind == "AllowLoadGameType" and not tokens & game_types:
-            return False
-        if kind == "ExcludeLoadGameType" and tokens & game_types:
-            return False
-        if kind == "AllowLoad" and value.lower() == "glue":
-            return False
-    return True
+    """forever_tools.toc.allowed for the Forever flavor (Camelot/Mainline)."""
+    return toc_reader.allowed(conditions, "forever")
 
 
 def xml_paths(ui):
@@ -68,10 +60,9 @@ def xml_paths(ui):
                 value = value[: condition.start()] if condition else value
                 key = key.strip()
                 metadata[key] = metadata.get(key, "") + ", " + value.strip()
-            elif line and not line.startswith("#"):
-                file, *conditions = line.split(maxsplit=1)
-                if allowed(" ".join(conditions)):
-                    files.append(file.replace("[Family]", "Mainline").replace("[Game]", "Camelot").replace("\\", "/"))
+            elif item := toc_reader.file_line(raw):
+                if allowed(item.conditions):
+                    files.append(item.path.replace("[Family]", "Mainline").replace("[Game]", "Camelot"))
         conditions = "".join(
             f"[{key} {metadata[key].strip(', ')}]"
             for key in ("AllowLoad", "AllowLoadGameType", "ExcludeLoadGameType")

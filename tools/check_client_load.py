@@ -63,6 +63,19 @@ def _lua_tooling():
     return lua
 
 
+def _toc_tooling():
+    """forever_tools.toc: tools/forever_tools in a consumer, the skill pack's tooling in forever-core."""
+    tools = Path(__file__).resolve().parent
+    for base in (tools, tools.parent / ".agents/skills/wow-forever-addon/tooling"):
+        if (base / "forever_tools" / "toc.py").is_file():
+            if str(base) not in sys.path:
+                sys.path.insert(0, str(base))
+            break
+    from forever_tools import toc
+
+    return toc
+
+
 def _tokenize(source):
     return _lua_tooling().tokenize(source)[0]
 
@@ -228,9 +241,8 @@ def lua_uses(tokens):
 def toc_findings(source):
     findings = []
     for line, text in enumerate(source.splitlines(), 1):
-        entry = text.split("#", 1)[0].strip() if not text.lstrip().startswith("#") else ""
-        entry = re.sub(r"\s*\[.*$", "", entry).replace("\\", "/")
-        if entry.rsplit("/", 1)[-1].lower() == "bindings.xml":
+        entry = _toc_tooling().file_line(text)
+        if entry is not None and entry.path.rsplit("/", 1)[-1].lower() == "bindings.xml":
             findings.append(
                 (
                     line,

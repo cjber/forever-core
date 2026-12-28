@@ -225,8 +225,9 @@ end
 
 -- The files the client loads from `tocName` under `root`, in order: `{ path, kind }`, with `kind` "lua" or "xml".
 -- Each XML is listed, then its Script and Include children in document order, each include resolved from its XML's
--- folder and expanded the same way.
-function M.files(root, tocName)
+-- folder and expanded the same way. `allowed` takes a file line's bracketed conditions and says whether the client
+-- loads it (`loader.lua`'s `allowed` with a flavor); without it every line is listed, whatever its conditions.
+function M.files(root, tocName, allowed)
 	if type(tocName) ~= "string" or tocName == "" then
 		error("tocName is required", 2)
 	end
@@ -257,7 +258,10 @@ function M.files(root, tocName)
 	for line in toc:gmatch("[^\r\n]+") do
 		line = line:match("^%s*(.-)%s*$")
 		if line ~= "" and line:sub(1, 1) ~= "#" then
-			expand(join(tocDirectory, line))
+			local file, conditions = line:match("^(%S+)%s*(.*)$")
+			if not allowed or allowed(conditions) then
+				expand(join(tocDirectory, file))
+			end
 		end
 	end
 	return output

@@ -23,7 +23,7 @@ version that either one proposes waits for review.
 | Module | Does |
 |---|---|
 | `lua` | Lua 5.1 lexer (`tokenize`, `Token`, `LuaSyntaxError`) |
-| `toc` | TOC and nested XML traversal, orphan Lua check per addon `runtime_dirs`, LuaLS coverage gate |
+| `toc` | TOC and nested XML traversal, shared file-line condition parsing and evaluation (`file_line`, `file_lines`, `allowed`, `condition_problem` for `AllowLoadGameType`/`ExcludeLoadGameType` and loader conditions), orphan Lua check per addon `runtime_dirs`, LuaLS coverage gate |
 | `identity` | One in-game identity icon per addon: the TOC's `X-Forever-Icon` is a client icon in the pinned build, and no shipped Lua repeats it |
 | `multivalue` | `select()` and multi-return expansion lint; `Rules` carries the addon's policy |
 | `art` | Art lint (WFA-27): raw texture, atlas and markup calls outside the addon's art helper files need an `art-ok` reason |

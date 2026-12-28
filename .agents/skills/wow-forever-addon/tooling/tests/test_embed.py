@@ -1,13 +1,16 @@
 import contextlib
+import hashlib
 import io
 import json
+import posixpath
 import shutil
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from forever_tools import embed
+from forever_tools import embed, toc
 
 CORE = Path(__file__).resolve().parents[5]
 
@@ -280,6 +283,188 @@ class EmbedTest(unittest.TestCase):
             self.assertEqual(embed.main(["--core", str(CORE), str(self.root)]), 0)
         self.assertEqual((self.root / "DemoForever.toc").read_text(), before)
         self.assertFalse((self.root / "Libs").exists())
+
+    def write_consumer_toc(self, lines):
+        fields = "## Interface: 16001, 120107\n## OptionalDeps: ForeverCore\n## X-Forever-Core-Embed: 1\n"
+        fields += "## SavedVariables: DemoForeverDB\n"
+        text = fields + "\n".join(lines) + "\n"
+        (self.root / "DemoForever.toc").write_text(text, encoding="utf-8")
+        return text
+
+    def write_lua(self, relative):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"local addon, ns = ...\nns[{relative!r}] = true\n", encoding="utf-8")
+
+    def client_lua(self, toc_text, game_types, skip=frozenset()):
+        """The consumer Lua files a client with `game_types` loads, through XML Script/Include."""
+        loaded = []
+
+        def visit(relative):
+            if relative in skip:
+                return
+            if relative.lower().endswith(".lua"):
+                loaded.append(relative)
+            elif relative.lower().endswith(".xml"):
+                for element in ET.parse(self.root / relative).iter():
+                    if element.tag.rsplit("}", 1)[-1] in {"Script", "Include"} and "file" in element.attrib:
+                        target = element.attrib["file"].replace("\\", "/")
+                        visit(posixpath.normpath(posixpath.join(posixpath.dirname(relative), target)))
+
+        for entry in toc.file_lines(toc_text):
+            if toc.allowed(entry.conditions, game_types):
+                visit(entry.path)
+        return loaded
+
+    @unittest.skipUnless(shutil.which("luajit"), "luajit not on PATH")
+    def run_client(self, toc_text, interface, game_types, skip=frozenset()):
+        """Load what `game_types` loads into one namespace, then run ForeverCoreRun.lua as that client."""
+        loaded = self.client_lua(toc_text, game_types, skip)
+        run = self.root / embed.HOST_RUN
+        script = (
+            "local runPath = arg[1] "
+            "local interface = tonumber(arg[2]) "
+            "GetBuildInfo = function() return '1.60.1', '70425', 'date', interface end "
+            "ForeverCoreLoader = { OnReady = function(callback) callback() end } "
+            "CreateFrame = function() "
+            "  return { SetScript = function() end, RegisterEvent = function() end, "
+            "  UnregisterEvent = function() end, Hide = function() end } "
+            "end "
+            "local ns = { ForeverCoreHostChunks = {} } "
+            "for i = 3, #arg do assert(loadfile(arg[i]))('DemoForever', ns) end "
+            "local count = #ns.ForeverCoreHostChunks "
+            "assert(loadfile(runPath))('DemoForever', ns) "
+            "io.write((ns.ForeverCoreHostIncomplete and 'INCOMPLETE' or 'COMPLETE') .. ':' .. count)"
+        )
+        paths = [str(self.root / relative) for relative in loaded]
+        result = subprocess.run(
+            ["luajit", "-", str(run), str(interface), *paths],
+            input=script,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        status, count = result.stdout.split(":")
+        return status, int(count)
+
+    @unittest.skipUnless(shutil.which("luajit"), "luajit not on PATH")
+    def test_conditional_lines_keep_conditions_wrap_every_branch_and_use_per_client_totals(self):
+        lines = [
+            r"Data\Portals.lua [AllowLoadGameType camelot]",
+            r"Data\Retail\Portals.lua [AllowLoadGameType standard]",
+            r"Core\Both.lua [AllowLoadGameType mainline] [ExcludeLoadGameType standard]",
+            r"Core\Planner.lua",
+            r"UI\UI.xml [ExcludeLoadGameType standard]",
+            "Main.lua",
+        ]
+        original = self.write_consumer_toc(lines)
+        for relative in ("Data/Portals.lua", "Data/Retail/Portals.lua", "Core/Both.lua", "Core/Planner.lua"):
+            self.write_lua(relative)
+
+        result = self.run_embed()
+        toc_lines = (self.root / "DemoForever.toc").read_text(encoding="utf-8").splitlines()
+        for line in ["## Interface: 16001, 120107", *lines]:
+            self.assertIn(line, toc_lines)
+        for entry in toc.file_lines(original):
+            if entry.path.lower().endswith(".lua"):
+                path = self.root / entry.path
+                self.assertTrue(path.read_bytes().startswith(embed.HEADER), f"{entry.path} wrapped")
+
+        manifest = json.loads((self.root / "Libs/ForeverCore/bundle.json").read_text())
+        expected_wrapped = [
+            "Data/Portals.lua",
+            "Data/Retail/Portals.lua",
+            "Core/Both.lua",
+            "Core/Planner.lua",
+            "UI/Window.lua",
+            "Main.lua",
+        ]
+        self.assertEqual(manifest["wrapped"], expected_wrapped)
+        self.assertEqual(result["wrapped"], 6)
+        run = (self.root / embed.HOST_RUN).read_text(encoding="utf-8")
+        self.assertIn("select(4, GetBuildInfo()) >= 100000", run)
+
+        # Forever loads camelot + mainline (and UI.xml) but not standard; Retail loads standard + planner + Main.
+        self.assertEqual(self.run_client(original, 16001, "forever"), ("COMPLETE", 5))
+        self.assertEqual(self.run_client(original, 120107, "retail"), ("COMPLETE", 3))
+
+    @unittest.skipUnless(shutil.which("luajit"), "luajit not on PATH")
+    def test_a_missing_conditional_file_sets_incomplete_on_each_client(self):
+        lines = [
+            r"Data\Portals.lua [AllowLoadGameType camelot]",
+            r"Data\Retail\Portals.lua [AllowLoadGameType standard]",
+            r"Core\Extra.lua [AllowLoadGameType forever]",
+            r"Core\Planner.lua",
+        ]
+        original = self.write_consumer_toc(lines)
+        for relative in ("Data/Portals.lua", "Data/Retail/Portals.lua", "Core/Extra.lua", "Core/Planner.lua"):
+            self.write_lua(relative)
+        self.run_embed()
+
+        # Forever (interface 16001 < 100000) loads 3 files; Retail (interface 120107 >= 100000) loads 2.
+        self.assertEqual(self.run_client(original, 16001, "forever"), ("COMPLETE", 3))
+        self.assertEqual(self.run_client(original, 120107, "retail"), ("COMPLETE", 2))
+        self.assertEqual(self.run_client(original, 16001, "forever", skip={"Data/Portals.lua"}), ("INCOMPLETE", 2))
+        self.assertEqual(self.run_client(original, 16001, "forever", skip={"Core/Extra.lua"}), ("INCOMPLETE", 2))
+        self.assertEqual(
+            self.run_client(original, 120107, "retail", skip={"Data/Retail/Portals.lua"}), ("INCOMPLETE", 1)
+        )
+        self.assertEqual(self.run_client(original, 120107, "retail", skip={"Core/Planner.lua"}), ("INCOMPLETE", 1))
+
+    def test_a_conditional_file_missing_from_the_checkout_is_refused(self):
+        self.write_consumer_toc([r"Data\OnlyRetail.lua [AllowLoadGameType standard]"])
+        with self.assertRaisesRegex(embed.EmbedError, "OnlyRetail.lua, which is not in the checkout"):
+            self.run_embed()
+
+    def test_a_retail_only_file_still_goes_through_embeds_lints(self):
+        self.write_consumer_toc([r"OnlyRetail.lua [AllowLoadGameType standard]"])
+        (self.root / "OnlyRetail.lua").write_text(
+            'local addon = ...\nEventUtil.ContinueOnAddOnLoaded("DemoForever", function() end)\n', encoding="utf-8"
+        )
+        with self.assertRaisesRegex(embed.EmbedError, r"OnlyRetail\.lua:2: .*ns\.OnFilesLoaded"):
+            self.run_embed()
+
+    @unittest.skipUnless(shutil.which("luajit"), "luajit not on PATH")
+    def test_one_file_allowed_for_each_client_loads_once_per_client_but_not_twice_for_one_client(self):
+        self.write_consumer_toc([r"Main.lua [AllowLoadGameType camelot]", r"Main.lua [AllowLoadGameType forever]"])
+        with self.assertRaisesRegex(embed.EmbedError, "Main.lua a second time"):
+            self.run_embed()
+
+        original = self.write_consumer_toc(
+            [r"Main.lua [AllowLoadGameType camelot]", r"Main.lua [AllowLoadGameType standard]"]
+        )
+        self.run_embed()
+        manifest = json.loads((self.root / "Libs/ForeverCore/bundle.json").read_text())
+        self.assertEqual(manifest["wrapped"], ["Main.lua"])
+        self.assertEqual(self.run_client(original, 16001, "forever"), ("COMPLETE", 1))
+        self.assertEqual(self.run_client(original, 120107, "retail"), ("COMPLETE", 1))
+
+    def test_an_unknown_condition_kind_is_refused_naming_the_line(self):
+        for condition in ("[BogusKind camelot]", "[AllowLoad Game]", "[AllowLoadGameType"):
+            with self.subTest(condition=condition):
+                self.write_lua("Core/Planner.lua")
+                self.write_consumer_toc([r"Core\Planner.lua", rf"Main.lua {condition}"])
+                with self.assertRaises(embed.EmbedError) as raised:
+                    self.run_embed()
+                self.assertIn("DemoForever.toc:6", str(raised.exception))
+                self.assertIn(condition, str(raised.exception))
+                self.assertFalse((self.root / "Main.lua").read_bytes().startswith(embed.HEADER))
+
+    def test_an_unconditioned_toc_is_byte_identical_to_today(self):
+        self.run_embed()
+        run = (self.root / embed.HOST_RUN).read_bytes()
+        self.assertEqual(run, embed.RUN_SOURCE.replace(b"__WRAPPED__", b"2"))
+        self.assertNotIn(b"GetBuildInfo", run)
+        hashes = {
+            str(path.relative_to(self.root)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in self.root.rglob("*")
+            if path.is_file()
+        }
+        combined = hashlib.sha256(
+            "\n".join(f"{name} {digest}" for name, digest in sorted(hashes.items())).encode()
+        ).hexdigest()
+        # Recorded from embed.transform before per-client conditions existed (all 83 output files).
+        self.assertEqual(combined, "b4bf103d6acae6dca6a29e22f745f8600e31c61c123a2d6b4ec678c40830ff67")
 
 
 if __name__ == "__main__":
