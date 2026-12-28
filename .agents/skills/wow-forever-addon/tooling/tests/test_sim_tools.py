@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from forever_sim import fetch, gen_client_surface, gen_undocumented_returns, sync
 
@@ -34,6 +35,59 @@ class SyncTest(unittest.TestCase):
 
 
 class FetchTest(unittest.TestCase):
+    def test_flavors_keep_their_own_checkout_and_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            forever = fetch.FLAVORS["forever"]
+            retail = fetch.FLAVORS["retail"]
+            self.assertEqual(forever.root(cache), cache)
+            self.assertEqual(forever.build, "1.60.1.70425")
+            self.assertEqual(forever.revision, "b401e0332adfbf0460d319b06d8ea29279a941f1")
+            self.assertEqual(retail.root(cache), cache / "retail")
+            self.assertEqual(retail.build, "12.1.7.71586")
+            self.assertEqual(retail.revision, "1b7e7107d1f403ecbffa334516e711861f8eb15e")
+            for flavor, args, size in ((forever, [], 42), (retail, ["--flavor", "retail"], 32)):
+                root = flavor.root(cache)
+                db2 = root / "db2" / flavor.build
+                db2.mkdir(parents=True)
+                self.write_atlas_tables(
+                    db2,
+                    "CommittedName,ID,UiTextureAtlasID,Width,Height,UiTextureAtlasElementID,OverrideWidth,OverrideHeight,"
+                    "UiCanvasID\nPin-c60,2,3944,42,42,9,0,0,0\nPin,1,3946,32,32,9,0,0,0\n",
+                    "Name,ID\nMapPin,9\n",
+                )
+                with (db2 / "UiTextureAtlas.csv").open("a") as file:
+                    file.write("3946,3,0,512,512,1\n")
+                self.write_flyout_and_item_tables(db2)
+                (db2 / "GlobalStrings.csv").write_text("ID,BaseTag,TagText_lang,Flags\n1,CANCEL,Cancel,1\n")
+                (db2 / "GlobalColor.csv").write_text("ID,LuaConstantName,Color\n1,NORMAL_FONT_COLOR,-11776\n")
+                ui = root / "wow-ui-source"
+                addons = ui / "Interface" / "AddOns"
+                addons.mkdir(parents=True)
+                (addons / "Example.lua").write_text(f"C_Test.Size{size}()")
+                with patch.object(fetch, "fetch_ui", return_value=ui) as checkout:
+                    self.assertEqual(fetch.main(["--offline", "--cache", directory, *args]), 0)
+                checkout.assert_called_once_with(root, True, flavor.revision)
+                calls = (root / "data" / flavor.build / "api-calls.lua").read_text()
+                self.assertIn(f"C_Test.Size{size}", calls)
+                atlas = (root / "data" / flavor.build / "atlas.lua").read_text()
+                self.assertIn(f'["mappin"]={{{size},{size}}},', atlas)
+
+    def test_a_checkout_missing_files_is_repaired_offline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "wow-ui-source"
+            target.mkdir()
+            source = target / "Documentation.lua"
+            source.write_text("documented")
+            fetch.git(target, "init", "-q")
+            fetch.git(target, "add", "Documentation.lua")
+            identity = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+            fetch.git(target, *identity, "commit", "-q", "-m", "source")
+            source.unlink()
+            revision = fetch.git(target, "rev-parse", "HEAD")
+            self.assertEqual(fetch.fetch_ui(Path(directory), True, revision), target)
+            self.assertEqual(source.read_text(), "documented")
+
     def test_lua_strings_escape_quotes_backslashes_and_newlines(self):
         self.assertEqual(fetch.lua_string('a "b"\\\n'), '"a \\"b\\"\\\\\\n"')
 

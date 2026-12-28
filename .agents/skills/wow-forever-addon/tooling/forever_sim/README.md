@@ -1,6 +1,6 @@
 # forever_sim
 
-A simulated WoW: Forever client API for scenario tests. Real Blizzard UI code runs under LuaJIT, with the addons under
+A simulated WoW: Forever and Retail client API for scenario tests. Real Blizzard UI code runs under LuaJIT, with the addons under
 test, so the bugs the offline specs miss show up: secret values, taint, gamepad-interface taint, broken saved
 states and frames covering each other. Each repo vendors this folder as `tools/forever_sim/`, byte for byte, in the
 same way as `forever_tools` (`python3 tools/forever_sim/sync.py check|update|pin`).
@@ -8,12 +8,13 @@ same way as `forever_tools` (`python3 tools/forever_sim/sync.py check|update|pin
 Nothing of Blizzard's or of a third-party addon is committed. `restrictions.txt` is the one committed list: the
 `restrictedapi` class of each documented function and method, derived from warcraft.wiki.gg (CC BY-SA 4.0), with the
 generator beside it. `fetch.py` downloads Blizzard's UI source (Gethe/wow-ui-source at
-the Forever build's revision, by commit hash) and the client's global strings, items, colours and atlas sizes
+the selected build's revision, by commit hash) and the client's global strings, items, colours and atlas sizes
 (wago.tools, at the pinned build) into `tools/.cache/forever_sim/`. The Questie, TomTom, Auctionator and Polestar
 in `stubs/` are our own stand-ins, written from what those addons do in public.
 
 ```sh
-python3 tools/forever_sim/fetch.py [--locale deDE]   # once; CI caches it
+python3 tools/forever_sim/fetch.py [--locale deDE]   # Forever
+python3 tools/forever_sim/fetch.py --flavor retail   # Retail
 python3 tools/forever_sim/fetch.py --refresh-restrictions   # after the wiki's classes change; commit restrictions.txt
 python3 tools/forever_sim/fetch.py --refresh-restrictions \
     --probe ~/path/SavedVariables/ForeverProbe.lua          # also merge every block the live client recorded
@@ -41,6 +42,13 @@ the runner's `--flavor=NAME`, or `FOREVER_SIM_FLAVOR`. The first of those that a
 Accepted aliases are `camelot` for `forever`, `standard` for `retail`, `mists_classic` for `mists`, `tbc` for
 `anniversary`, and `classic_era` or `vanilla` for `classic`; hyphens and spaces in a name are treated as underscores.
 An unknown name errors with the five choices. `Sim:reload` keeps the selected flavor.
+
+Forever 1.60.1.70425 uses the cache root (`FOREVER_SIM_CACHE` or `tools/.cache/forever_sim`). Retail
+12.1.7.71586 uses its own `retail/` subtree for the UI, generated API docs, DB2 tables and Lua data.
+The pins are in `fetch.py`. Fetch each flavor once and include `--locale` for extra languages.
+Retail uses the ordinary atlas set and starts in Orgrimmar (map 85). It boots the Mainline map, quest log,
+objective tracker, Settings and minimap with InstanceDifficulty. The Camelot alert override, gamepad action
+bars and their targeting controller are specific to Forever. Retail loads the shared gamepad navigation.
 
 An installed cache whose `atlas.lua` predates the current schema is rebuilt from the client tables by the same
 `fetch.py` command. With `--offline` it names the missing table instead of reading the stale keys.
@@ -209,17 +217,22 @@ end)
   return secrets. Tainted code that does arithmetic, comparisons, `#`, indexing or calls on a secret gets the client's
   error, naming the addon. Widget aspects work too: a secret argument adds the documented aspect, and getters on a region
   with that aspect, or anchored to one, return secrets.
-- **Gamepad-interface taint**: the gamepad UI is booted (`Blizzard_GamepadSharedUtility`,
+- **Forever gamepad-interface taint**: the gamepad UI is booted (`Blizzard_GamepadSharedUtility`,
   `Blizzard_GamepadActionBars`, `Blizzard_GamepadSmartNavigation`), so `UpdateInteractIcons` runs on a target
   change, a soft-interact change and a binding-set change and makes its protected call as in the client. Any
   field an addon wrote that secure Blizzard code reads is reported with the writer, the reader and the field.
 
 ## Limits
 
-- Only the Forever client's Blizzard UI source and client tables are fetched (`fetch.py`). A non-Forever flavor
-  switches TOC selection, `WOW_PROJECT_ID`, project constants and `GetBuildInfo`, so it exercises the loader rules
-  and client identity for that flavor; the full Blizzard UI boot still comes from the Forever source and is not that
-  flavor's UI.
+- Mists, Anniversary and Classic change loader rules and client identity but use Forever's UI and tables.
+- Retail reads API signatures, protection flags and widget methods from its own generated docs, and shares the
+  `restrictions.txt` classes, whose names come from Forever's docs. A restricted call only Retail has is refused
+  in combat alone. The live restriction overrides were seen on Forever and apply only there.
+- `client_surface.lua` is a Forever probe (16001). Retail reuses its script sets and CVar defaults as
+  approximations. The Forever server URL and Camelot telemetry packages are omitted. Source references
+  such as `simpleKeybinds` cannot establish a default or the full set of scripts a widget accepts.
+  Retail's build date, localized version and build info are unknown and return empty strings. Bag and
+  bank capacities follow the documented BagIndex ranges. Maps and player state are scenario fixtures.
 
 - Edit Mode layout events apply the Objective Tracker anchors from the active preset or saved layout. The other
   systems need frames outside the simulated boot. An event without layout data keeps the scenario's current anchor.
@@ -258,7 +271,7 @@ end)
   ```
 
   Layout checks (`sim:rect`, `sim:drawn`, `sim:expectOnScreen`, `sim:expectNoOverlap`) work on those frames. The
-  gamepad action bars and the action-button templates they inherit are booted.
+  gamepad action bars and the action-button templates they inherit are booted on Forever.
 - `secret == x` is always false, and a secret used as a table key is not caught.
 - Units, recipes and maps are scenario data, not the game's databases.
 - Scenario code must not call `debug.sethook`: the virtual CPU clock owns the VM's one hook, so the runner refuses
