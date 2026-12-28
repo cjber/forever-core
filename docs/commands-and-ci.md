@@ -68,8 +68,9 @@ gitleaks at the pinned version and verifies its sha256, each tool is cached with
 entry and from those two scripts, and the runner's apt mirror is never touched. The Python tools run from
 `tools/pyproject.toml`'s `uv` group with `uv run --project tools --frozen`.
 `.github/workflows/bump-toolchain.yml` runs `tools/bump_toolchain.py` daily and opens or refreshes one `toolchain-bump`
-PR, and `.github/workflows/dependabot-merge.yml` runs `tools/dependabot_merge.py` hourly: a Dependabot patch or minor
-gets squash auto-merge in core and every consumer, and a major waits for review with the `major` label.
+PR, and `.github/workflows/dependabot-merge.yml` runs `tools/dependabot_merge.py` hourly: a Dependabot patch, minor
+or bump of our own `cjber/forever-core/` actions gets squash auto-merge in core and every consumer, and a major waits
+for review with the `major` label.
 
 The toolchain bump and consumer sync publishers use `GH_TOKEN` (`CONSUMER_SYNC_TOKEN`) to push and
 `SYNC_SIGNING_KEY` (`CONSUMER_SYNC_SIGNING_KEY`) to sign commits locally as `cjber <cjberragan@gmail.com>`.

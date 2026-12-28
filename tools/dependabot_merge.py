@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Arm auto-merge for every Dependabot pull request whose updates are all patch or minor.
+"""Arm auto-merge for every Dependabot pull request whose updates are all patch or minor, or our own actions.
 
     python3 tools/dependabot_merge.py            # arm auto-merge, and label a major for review
     python3 tools/dependabot_merge.py --dry-run  # print what would happen and change nothing
@@ -14,8 +14,9 @@ sync does. A run triggered by Dependabot itself also cannot read Actions secrets
 For each repository it lists the open pull requests Dependabot opened, over REST, and reads each head commit's message.
 Dependabot's trailers name every dependency in the pull request with its `update-type`, so a grouped update is judged
 as a whole: auto-merge (squash) is armed only when every dependency is `version-update:semver-patch` or
-`version-update:semver-minor`. One `major` anywhere leaves the pull request for review, labelled `major`. A message
-without an `update-type` trailer, or with one this script does not know, is also left for review. Anything left for
+`version-update:semver-minor`, or is this repository's own action (`cjber/forever-core/...`) with no `update-type`
+at all. One `major` anywhere leaves the pull request for review, labelled `major`. Any other message without an
+`update-type` trailer, or with one this script does not know, is also left for review. Anything left for
 review has auto-merge taken back, so a pull request that was armed as a patch and later force-pushed to a major cannot
 land on the earlier decision.
 
@@ -38,6 +39,7 @@ LABEL = "major"
 LABEL_COLOR = "d73a4a"
 LABEL_DESCRIPTION = "A major dependency update that waits for review"
 KNOWN_TYPES = {"patch", "minor", "major"}
+CORE_ACTION_PREFIX = f"{OWNER}/{CORE_REPO}/"
 
 
 class GhError(RuntimeError):
@@ -49,7 +51,7 @@ class Dependency:
     """One entry of a Dependabot pull request's `updated-dependencies` trailer."""
 
     name: str
-    update: str = "unknown"
+    update: str | None = None
 
 
 @dataclass
@@ -84,11 +86,16 @@ def decide(message: str) -> Decision:
         return Decision("review", found, "no update-type trailer")
     if any(dependency.update == "major" for dependency in found):
         return Decision("major", found, "a major update")
-    unknown = [dependency for dependency in found if dependency.update not in KNOWN_TYPES]
+    unknown = [
+        dependency
+        for dependency in found
+        if dependency.update not in KNOWN_TYPES
+        and not (dependency.update is None and dependency.name.startswith(CORE_ACTION_PREFIX))
+    ]
     if unknown:
         names = ", ".join(dependency.name for dependency in unknown)
         return Decision("review", found, f"an update type this job does not know ({names})")
-    return Decision("merge", found, "every update is patch or minor")
+    return Decision("merge", found, "every update is patch or minor, or a core action bump")
 
 
 class Gh:
