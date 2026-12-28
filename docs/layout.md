@@ -167,14 +167,13 @@ Every runtime file and tool in ForeverCore, with what it owns. `AGENTS.md` holds
   `.github/workflows/dependabot-merge.yml`, not by a workflow in each addon.
 - `tools/dependabot_merge.py`: the central auto-merge behind that workflow. For forever-core and every consumer it
   lists Dependabot's open pull requests over REST, reads each head commit's Dependabot trailers, and arms squash
-  auto-merge only when every dependency in the pull request is a `semver-patch` or `semver-minor` update, or is
-  this repository's own `cjber/forever-core/...` action with no `update-type`; one `semver-major` anywhere leaves it
-  for review with the `major` label, and so does any other message it cannot read. A pull
+  auto-merge only when every dependency in the pull request is a `semver-patch` or `semver-minor` update, or is this
+  repository's own `cjber/forever-core/...` action with no `update-type`; one `semver-major` anywhere leaves it for
+  review with the `major` label, while any other message it cannot read is left for review without a label. A pull
   request left for review also has auto-merge taken back, so a force-pushed major cannot land on an earlier patch
-  decision. It runs
-  hourly with `CONSUMER_SYNC_TOKEN`, a PAT, because a merge enabled with `GITHUB_TOKEN` creates no push run on main
-  and `tools/release_check.py` releases only a commit with a green CI push run; a Dependabot-triggered run cannot
-  read Actions secrets either. The consumer list comes from `check_core_shared.VENDORED` and
+  decision. It runs hourly with `CONSUMER_SYNC_TOKEN`, a PAT, because a merge enabled with `GITHUB_TOKEN` creates no
+  push run on main and `tools/release_check.py` releases only a commit with a green CI push run; a Dependabot-triggered
+  run cannot read Actions secrets either. The consumer list comes from `check_core_shared.VENDORED` and
   `sync_consumer_prs.consumer_repos`, never a second list. `tools/test_dependabot_merge.py` runs it over recorded
   REST JSON.
 - `tools/bump_toolchain.py`: moves every `tools/toolchain.json` pin to its newest upstream release, one day after it

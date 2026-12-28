@@ -55,6 +55,16 @@ updated-dependencies:
 """
 
 
+def grouped_with_third_party(update_type):
+    return CORE_ACTIONS.replace(
+        "\n...\n",
+        f"\n- dependency-name: actions/checkout\n"
+        "  dependency-type: direct:production\n"
+        f"  update-type: version-update:semver-{update_type}\n"
+        "...\n",
+    )
+
+
 class FakeGh:
     """The recorded REST answers, with every write recorded instead of made."""
 
@@ -124,10 +134,28 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(dependabot_merge.decide(CORE_ACTIONS).action, "merge")
 
     def test_own_core_action_beside_a_third_party_patch_merges(self):
-        self.assertEqual(dependabot_merge.decide(CORE_ACTIONS + PATCH).action, "merge")
+        decision = dependabot_merge.decide(grouped_with_third_party("patch"))
+        self.assertEqual(decision.action, "merge")
+        self.assertEqual(
+            [(dependency.name, dependency.update) for dependency in decision.dependencies],
+            [
+                ("cjber/forever-core/.github/actions/toolchain", None),
+                ("cjber/forever-core/.github/actions/store-drift", None),
+                ("actions/checkout", "patch"),
+            ],
+        )
 
     def test_own_core_action_beside_a_third_party_major_is_a_major(self):
-        self.assertEqual(dependabot_merge.decide(CORE_ACTIONS + MAJOR).action, "major")
+        decision = dependabot_merge.decide(grouped_with_third_party("major"))
+        self.assertEqual(decision.action, "major")
+        self.assertEqual(
+            [(dependency.name, dependency.update) for dependency in decision.dependencies],
+            [
+                ("cjber/forever-core/.github/actions/toolchain", None),
+                ("cjber/forever-core/.github/actions/store-drift", None),
+                ("actions/checkout", "major"),
+            ],
+        )
 
     def test_a_third_party_dependency_without_an_update_type_waits_for_review(self):
         message = "\n".join(line for line in PATCH.splitlines() if "update-type:" not in line)

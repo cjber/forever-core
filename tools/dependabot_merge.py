@@ -80,7 +80,7 @@ def dependencies(message: str) -> list[Dependency]:
 
 
 def decide(message: str) -> Decision:
-    """Auto-merge when every dependency is patch or minor, label a major, and leave anything else for review."""
+    """Auto-merge patch, minor or an own action with no update type, label a major, and leave the rest for review."""
     found = dependencies(message)
     if not found:
         return Decision("review", found, "no update-type trailer")
