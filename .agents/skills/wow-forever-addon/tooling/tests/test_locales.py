@@ -77,6 +77,14 @@ class LocalesTest(unittest.TestCase):
         )
         problems, _ = locales.check(root)
         self.assertFalse(any("Locales/deDE.lua: not loaded" in p or "loads it before" in p for p in problems), problems)
+        (root / "Addon.toc").write_text(
+            "Locales\\enUS.lua [AllowLoadGameType camelot]\n"
+            "Locales\\deDE.lua\n"
+            "Locales\\enUS.lua [AllowLoadGameType standard]\n",
+            encoding="utf-8",
+        )
+        problems, _ = locales.check(root)
+        self.assertTrue(any("loads it before Locales/enUS.lua" in p for p in problems), problems)
 
     def test_gaps_fall_back_to_english_and_only_lower_coverage(self):
         problems, coverage = self.check(['L["%d left"] = "%d übrig"'])

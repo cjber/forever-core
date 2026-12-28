@@ -452,9 +452,13 @@ class EmbedTest(unittest.TestCase):
                 self.write_consumer_toc([r"Core\Planner.lua", rf"Main.lua {condition}"])
                 with self.assertRaises(embed.EmbedError) as raised:
                     self.run_embed()
-                self.assertIn("DemoForever.toc:6", str(raised.exception))
-                self.assertIn(condition, str(raised.exception))
+                self.assertIn(f"Main.lua {condition}", str(raised.exception))
                 self.assertFalse((self.root / "Main.lua").read_bytes().startswith(embed.HEADER))
+
+    def test_one_file_spelled_two_ways_is_refused(self):
+        self.write_consumer_toc([r"Main.lua [AllowLoadGameType camelot]", r"main.lua [AllowLoadGameType standard]"])
+        with self.assertRaisesRegex(embed.EmbedError, "loads main.lua, spelled Main.lua"):
+            self.run_embed()
 
     def test_a_path_may_hold_spaces(self):
         self.write_lua("My Files/Core.lua")

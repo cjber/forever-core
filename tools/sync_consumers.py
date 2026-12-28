@@ -58,6 +58,7 @@ from check_consumers import (
 )
 from check_core_shared import CONSUMER_ROOT, VENDORED, source
 from forever_tools import fleet, gazette
+from forever_tools.toc import file_line
 
 CORE_ROOT = Path(__file__).resolve().parent.parent
 TOOLING_MANIFESTS = ("tools/forever_tools/MANIFEST.json", "tools/forever_sim/MANIFEST.json")
@@ -115,7 +116,7 @@ def warning_toc_edit(root, repo, *, discovered=False):
         raise ValueError(f"{toc} must be a regular checkout file")
     text = toc.read_bytes().decode("utf-8")
     lines = text.splitlines(keepends=True)
-    entries = [line.strip().replace("\\", "/") for line in lines]
+    entries = [entry.path if (entry := file_line(line)) else "" for line in lines]
     try:
         guard = entries.index(LOAD_GUARD)
     except ValueError as error:

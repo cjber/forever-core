@@ -117,6 +117,8 @@ def condition_problem(conditions: str, kinds: Collection[str] | None = None) -> 
     list; None when they are well-formed."""
     if not conditions.strip():
         return None
+    if not conditions.isascii():  # the client splits only on ASCII whitespace
+        return f"malformed TOC condition {conditions!r}"
     pos = 0
     for match in CONDITION_BRACKET.finditer(conditions):
         if conditions[pos : match.start()].strip():
@@ -160,6 +162,14 @@ def allowed(conditions: str, game_types: str | Collection[str]) -> bool:
         if kind == "AllowLoad" and value.lower() == "glue":
             return False
     return True
+
+
+def client_problem(conditions: str) -> str | None:
+    """Why an addon's file line may not carry `conditions`: only game types, and Forever or Retail must load it."""
+    problem = condition_problem(conditions, GAME_TYPE_KINDS)
+    if problem is None and not any(allowed(conditions, client) for client in ("forever", "retail")):
+        return "neither Forever nor Retail loads it"
+    return problem
 
 
 def loaded_files(toc_path: Path, root: Path | None = None) -> list[Path]:

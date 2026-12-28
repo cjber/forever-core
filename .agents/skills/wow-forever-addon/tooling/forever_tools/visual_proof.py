@@ -264,7 +264,6 @@ def _matches_bundle_hash(name: str, data: bytes, expected_sha: str) -> bool:
 def _verify_embedded_files(
     root: Path,
     manifest: dict,
-    expected_wrapped: list[str],
     expected_run: bytes,
     *,
     core: Path | None = None,
@@ -368,7 +367,7 @@ def _read_embedded_build(root: Path) -> _EmbeddedBuild | None:
         graph = embed._graph(root, consumer_loads)
     except embed.EmbedError as error:
         raise ValueError(f"{toc_name}: {error}") from None
-    missing, differing, extra = _verify_embedded_files(root, manifest, manifest["wrapped"], graph.runner_bytes())
+    missing, differing, extra = _verify_embedded_files(root, manifest, graph.runner_bytes())
     problems = [
         *(f"{name}: missing from embedded ForeverCore" for name in sorted(missing)),
         *(f"{name}: disagrees with embedded ForeverCore bundle" for name in sorted(differing)),
@@ -907,9 +906,7 @@ def _compare_embedded_folder(
     except ValueError:
         return set(), {EMBEDDED_BUNDLE}, set(), set(), None
     embedded_core = {"version": manifest["version"], "source_digest": manifest["source_digest"]}
-    emb_missing, emb_differing, emb_extra = _verify_embedded_files(
-        installed, manifest, expected_wrapped, graph.runner_bytes(), core=core
-    )
+    emb_missing, emb_differing, emb_extra = _verify_embedded_files(installed, manifest, graph.runner_bytes(), core=core)
     if (
         manifest["folder"] != folder
         or manifest["saved_variable"] != saved_variable

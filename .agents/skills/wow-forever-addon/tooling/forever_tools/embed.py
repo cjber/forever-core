@@ -372,8 +372,7 @@ def _builder(core: Path):
     return module
 
 
-EMBED_CONDITION_KINDS = frozenset(toc.GAME_TYPE_KINDS)
-CLIENT_GAME_TYPES = (("forever", toc.FOREVER_GAME_TYPES), ("retail", toc.RETAIL_GAME_TYPES))
+CLIENTS = ("forever", "retail")
 
 
 def run_source(forever_count: int, retail_count: int | None = None) -> bytes:
@@ -414,29 +413,30 @@ def _graph(root: Path, loads: list[str]) -> LoadGraph:
     check, while `lua` lists every file loaded on at least one client once, in first-seen order, so each is wrapped
     on disk once.
     """
-    seen: dict[str, set[str]] = {key: set() for key, _ in CLIENT_GAME_TYPES}
-    client_lua: dict[str, list[str]] = {key: [] for key, _ in CLIENT_GAME_TYPES}
+    seen: dict[str, set[str]] = {client: set() for client in CLIENTS}
+    counts = dict.fromkeys(CLIENTS, 0)
+    spelled: dict[str, str] = {}
     lua: list[str] = []
-    union_keys: set[str] = set()
     parsed: list[tuple[str, tuple[str, ...]]] = []
     conditioned = False
 
     for item in loads:
         entry = toc.file_line(item)
-        problem = toc.condition_problem(entry.conditions, EMBED_CONDITION_KINDS)
+        problem = toc.client_problem(entry.conditions)
         if problem:
             raise EmbedError(f"TOC line `{item}`: {problem}")
         conditioned = conditioned or bool(entry.conditions)
-        active = tuple(client for client, game_types in CLIENT_GAME_TYPES if toc.allowed(entry.conditions, game_types))
-        if not active:
-            raise EmbedError(f"TOC line `{item}`: neither Forever nor Retail loads it")
-        parsed.append((entry.path, active))
+        parsed.append((entry.path, tuple(client for client in CLIENTS if toc.allowed(entry.conditions, client))))
 
     def visit(name: str, by: str, active: tuple[str, ...]) -> None:
         path = PurePosixPath(name)
         if any(part in ("", "..") for part in path.parts) or name.startswith("/"):
             raise EmbedError(f"{by}: loads {name}, outside the addon")
+        name = str(path)
         key = name.casefold()
+        new = key not in spelled
+        if spelled.setdefault(key, name) != name:
+            raise EmbedError(f"{by}: loads {name}, spelled {spelled[key]} on another line")
         for client in active:
             if key in seen[client]:
                 raise EmbedError(f"{by}: loads {name} a second time ({client})")
@@ -452,9 +452,8 @@ def _graph(root: Path, loads: list[str]) -> LoadGraph:
         suffix = path.suffix.lower()
         if suffix == ".lua":
             for client in active:
-                client_lua[client].append(name)
-            if key not in union_keys:
-                union_keys.add(key)
+                counts[client] += 1
+            if new:
                 lua.append(name)
         elif suffix == ".xml":
             for element in ET.parse(root / name).iter():
@@ -468,7 +467,7 @@ def _graph(root: Path, loads: list[str]) -> LoadGraph:
 
     for name, active in parsed:
         visit(name, "TOC", active)
-    return LoadGraph(lua, len(client_lua["forever"]), len(client_lua["retail"]), conditioned)
+    return LoadGraph(lua, counts["forever"], counts["retail"], conditioned)
 
 
 # Loader revision 1 (ForeverCore 1.15.0) starts only at PLAYER_LOGIN and checks no copy before it starts it, so a
@@ -533,10 +532,6 @@ def transform(root: Path, core: Path, version: str) -> dict[str, object]:
     core_loads = _loads(planned[folder + ".toc"].decode())
     if not core_loads or core_loads[-1] != READY:
         raise EmbedError("the pinned producer's TOC does not end with ForeverCoreReady.lua")
-    for entry in toc.file_lines(toc_text):
-        problem = toc.condition_problem(entry.conditions, EMBED_CONDITION_KINDS)
-        if problem:
-            raise EmbedError(f"{toc_path.name}:{entry.number}: {problem} ({entry.raw})")
     loads = _loads(toc_text)
     graph = _graph(root, loads)
     lua = graph.lua

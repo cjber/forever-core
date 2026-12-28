@@ -57,6 +57,10 @@ class PackageTest(unittest.TestCase):
         )
         files["Addon/RetailOnly.lua"] = ""
         self.assertEqual(package.check(self.make(files), POLICY), [])
+        for condition in ("[Unknown foo]", "[AllowLoadGameType classic]", "[AllowLoadGameType standard"):
+            toc = files["Addon/Addon.toc"].replace("[AllowLoadGameType camelot]", condition)
+            problems = package.check(self.make({**files, "Addon/Addon.toc": toc}), POLICY)
+            self.assertTrue(any("Addon/Addon.toc:3:" in p for p in problems), problems)
         files.pop("Addon/RetailOnly.lua")
         problems = package.check(self.make(files), POLICY)
         self.assertTrue(
