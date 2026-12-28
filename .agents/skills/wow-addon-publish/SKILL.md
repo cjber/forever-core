@@ -19,12 +19,7 @@ sweep (the mods workspace `AGENTS.md` `## Store safety` is the full rule).
   `/api/v1` endpoints from a script: Overwolf's terms forbid access "through automated or non-human means".
   Comments are the user's.
 - One project per addon; game flavors are files of that project, never projects of their own.
-- Any two CurseForge uploads are at least 2 hours apart across the whole account, every game together; the one
-  exception is the rollback of a regression two players reported. `release_check.py` and
-  `tools/release_consumers.py` check this against every project's newest file. Other upload routes are not
-  checked, two releases started close together can both pass, and the check has no rollback override, so start
-  one at a time. A consumer addon enforces it only once it has synced this tooling, so land the consumer syncs
-  before the store hold is lifted.
+- Established projects may release back to back. New projects are created one at a time and days apart.
 - Every release has a player-facing changelog entry. A release whose only change is the ForeverCore pin waits
   for the addon's next player-facing release.
 - Donation and portfolio links sit at the bottom of the description; comments never point at other projects.
@@ -93,8 +88,8 @@ and the player sees a notice once per standalone version to update or disable it
 `### Changed`, never a dated pin-only release entry, so the core ships in the addon's own next player-facing release (CurseForge
 Fair Play: none for a pin-only change). `tools/release_consumers.py` skips a consumer whose only pending change is that
 fragment. Otherwise it dispatches the addon's own `release.yml` once full CI on main is green, one consumer a run,
-skipping it while the tag exists or pending fragments remain in `changes/`, and waiting while the account's spacing
-is not met or any consumer's release is queued, running or under 2 hours old. A consumer whose `CHANGELOG.md` still has notes under
+skipping it while the tag exists or pending fragments remain in `changes/`, and waiting while any consumer's or
+ForeverCore's release is queued or running. A consumer whose `CHANGELOG.md` still has notes under
 `## [Unreleased]` also defers the release; the shared bullet joins those notes. Do not delete or edit a marked entry
 by hand; a release published without the new core
 leaves that addon's zip with an old copy. The `CONSUMER_SYNC_TOKEN` secret needs Actions write on the consumers, because

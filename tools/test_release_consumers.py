@@ -574,12 +574,6 @@ class PlanTest(unittest.TestCase):
 
 class MainTest(unittest.TestCase):
     def setUp(self):
-        env = mock.patch.dict(os.environ, {"CURSEFORGE_CORE_API_KEY": "core-key"})
-        env.start()
-        self.addCleanup(env.stop)
-        spacing = mock.patch.object(release.release_check, "spacing_refusal", return_value=None)
-        spacing.start()
-        self.addCleanup(spacing.stop)
         idle = mock.patch.object(release, "release_runs", return_value=runs())
         idle.start()
         self.addCleanup(idle.stop)
@@ -706,41 +700,43 @@ class MainTest(unittest.TestCase):
         self.assertIn("::error::no token access", out.getvalue())
 
 
-NOW = release.datetime(2026, 11, 12, 12, 0, tzinfo=release.timezone.utc)
-
-
-def finished_run(minutes_ago):
-    finished = NOW - release.release_check.timedelta(minutes=minutes_ago)
-    return {"status": "completed", "updated_at": finished.strftime("%Y-%m-%dT%H:%M:%SZ")}
-
-
-class AccountSpacingTest(unittest.TestCase):
-    """A run dispatches one consumer at most, and none while the account may not upload."""
+class DispatchLimitsTest(unittest.TestCase):
+    """A run dispatches one consumer at most, and none while any release.yml run is queued or running."""
 
     CONSUMERS = ["legacy-forever", "skillup-forever"]
 
-    def run_main(self, refusal=None, unreadable=None, release_runs=None, key="core-key", dispatch_error=None):
+    def run_main(self, release_runs=None, dispatch_error=None):
         out = io.StringIO()
-        env = {"GH_TOKEN": "token", "CURSEFORGE_CORE_API_KEY": key}
+        events = []
+
+        def plan(repo):
+            events.append("plan")
+            return release.Decision("1.4.3", SHA)
+
+        def read_runs(repo):
+            events.append(f"runs:{repo}")
+            return release_runs(repo) if release_runs else runs()
+
+        def dispatch(repo, version, commit, skip_visual_proof=False):
+            events.append("dispatch")
+            if dispatch_error is not None:
+                raise dispatch_error
+
         with (
-            mock.patch.dict(os.environ, env),
+            # Only GH_TOKEN is set: a dispatch needs no CurseForge key.
+            mock.patch.dict(os.environ, {"GH_TOKEN": "token"}, clear=True),
             mock.patch.object(release, "consumer_repos", return_value=self.CONSUMERS),
             mock.patch.object(release, "discover_tooling_repos", return_value=set()),
-            mock.patch.object(release, "plan", return_value=release.Decision("1.4.3", SHA)),
-            mock.patch.object(release.release_check, "account_projects", side_effect=unreadable)
-            if unreadable
-            else mock.patch.object(release.release_check, "spacing_refusal", return_value=refusal),
-            mock.patch.object(release, "release_runs", side_effect=release_runs or (lambda repo: runs())),
-            mock.patch.object(release, "datetime", wraps=release.datetime) as clock,
-            mock.patch.object(release, "dispatch", side_effect=dispatch_error) as dispatched,
+            mock.patch.object(release, "plan", side_effect=plan),
+            mock.patch.object(release, "release_runs", side_effect=read_runs),
+            mock.patch.object(release, "dispatch", side_effect=dispatch) as dispatched,
             contextlib.redirect_stdout(out),
         ):
-            clock.now.return_value = NOW
             code = release.main()
-        return code, out.getvalue(), dispatched
+        return code, out.getvalue(), dispatched, events
 
     def test_two_ready_consumers_yield_one_dispatch(self):
-        code, out, dispatched = self.run_main()
+        code, out, dispatched, _ = self.run_main()
         self.assertEqual(code, 0, out)
         dispatched.assert_called_once_with("legacy-forever", "1.4.3", SHA, skip_visual_proof=False)
         self.assertIn("skillup-forever: waiting: one release per run", out)
@@ -752,35 +748,21 @@ class AccountSpacingTest(unittest.TestCase):
             with self.assertRaises(release.SyncError) as raised:
                 release.dispatch("legacy-forever", "1.4.3", sha)
         self.assertNotIsInstance(raised.exception, release.DispatchForbidden)
-        _, out, dispatched = self.run_main(dispatch_error=error)
+        _, out, dispatched, _ = self.run_main(dispatch_error=error)
         dispatched.assert_called_once()
         self.assertIn("skillup-forever: waiting: one release per run", out)
 
-    def test_another_projects_recent_upload_blocks_every_consumer(self):
-        code, out, dispatched = self.run_main(refusal="CurseForge project 1879286 has a file from 11:00 UTC")
-        self.assertEqual(code, 0, out)
-        dispatched.assert_not_called()
-        for repo in self.CONSUMERS:
-            self.assertIn(f"{repo}: waiting: CurseForge project 1879286", out)
-
-    def test_an_unreadable_project_blocks_without_printing_the_key(self):
-        code, out, dispatched = self.run_main(unreadable=OSError("HTTP 403 for core-key"))
-        self.assertEqual(code, 1, out)
-        dispatched.assert_not_called()
-        self.assertIn("::error::cannot read the account's CurseForge uploads: HTTP 403 for ***", out)
-        self.assertNotIn("core-key", out)
-
-    def test_a_missing_core_api_key_blocks(self):
-        code, out, dispatched = self.run_main(key="")
-        self.assertEqual(code, 1, out)
-        dispatched.assert_not_called()
-        self.assertIn("CURSEFORGE_CORE_API_KEY is not set", out)
-
-    def test_an_unreadable_release_run_list_blocks(self):
+    def test_an_unreadable_release_run_list_dispatches_nothing_and_exits_1(self):
         def unreadable(repo):
             raise release.SyncError("gh: Not Found (HTTP 404)")
 
-        code, out, dispatched = self.run_main(release_runs=unreadable)
+        code, out, dispatched, _ = self.run_main(release_runs=unreadable)
+        self.assertEqual(code, 1, out)
+        dispatched.assert_not_called()
+        self.assertIn("::error::gh: Not Found (HTTP 404)", out)
+
+    def test_a_response_without_a_run_list_dispatches_nothing(self):
+        code, out, dispatched, _ = self.run_main(release_runs=lambda repo: {})
         self.assertEqual(code, 1, out)
         dispatched.assert_not_called()
 
@@ -788,7 +770,7 @@ class AccountSpacingTest(unittest.TestCase):
         for repo in (*self.CONSUMERS, release.CORE_REPO):
             for status in ("queued", "in_progress", "waiting"):
                 with self.subTest(repo=repo, status=status):
-                    code, out, dispatched = self.run_main(
+                    code, out, dispatched, _ = self.run_main(
                         release_runs=lambda read, repo=repo, status=status: (
                             runs({"status": status}) if read == repo else runs()
                         )
@@ -796,16 +778,35 @@ class AccountSpacingTest(unittest.TestCase):
                     self.assertEqual(code, 0, out)
                     dispatched.assert_not_called()
                     self.assertIn(f"{repo}'s release.yml is queued or running", out)
+                    for consumer in self.CONSUMERS:
+                        self.assertIn(f"{consumer}: waiting:", out)
 
-    def test_a_release_that_just_finished_blocks(self):
-        code, out, dispatched = self.run_main(release_runs=lambda repo: runs(finished_run(119)))
+    def test_a_finished_release_does_not_block(self):
+        code, out, dispatched, _ = self.run_main(release_runs=lambda repo: runs(release_run("completed", "success")))
         self.assertEqual(code, 0, out)
-        dispatched.assert_not_called()
-        self.assertIn("release.yml finished at 10:01 UTC, under 2 hours ago", out)
+        dispatched.assert_called_once()
 
-    def test_a_release_finished_2_hours_ago_does_not_block(self):
-        code, out, dispatched = self.run_main(release_runs=lambda repo: runs(finished_run(120)))
-        self.assertEqual(code, 0, out)
+    def test_the_run_lists_are_read_after_the_plan_and_before_the_dispatch(self):
+        code, _out, _dispatched, events = self.run_main()
+        self.assertEqual(code, 0)
+        last_plan = max(index for index, event in enumerate(events) if event == "plan")
+        expected_reads = [*(f"runs:{repo}" for repo in self.CONSUMERS), f"runs:{release.CORE_REPO}"]
+        self.assertEqual(events[last_plan + 1 : events.index("dispatch")], expected_reads)
+
+    def test_a_forbidden_dispatch_rechecks_the_run_lists_before_the_next_consumer(self):
+        reads = []
+
+        def release_runs(repo):
+            reads.append(repo)
+            if len(reads) > len(self.CONSUMERS) + 1 and repo == "legacy-forever":
+                return runs({"status": "queued"})
+            return runs()
+
+        code, _out, dispatched, _ = self.run_main(
+            release_runs=release_runs,
+            dispatch_error=release.DispatchForbidden("gh: Forbidden (HTTP 403)"),
+        )
+        self.assertEqual(code, 1)
         dispatched.assert_called_once()
 
 

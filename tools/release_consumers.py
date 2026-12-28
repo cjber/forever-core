@@ -25,14 +25,8 @@ minutes by `.github/workflows/release-consumers.yml`, reads each consumer's `mai
   folders. A commit with neither is reported as waiting and retried by the next run, never as failed, so a release
   waits for the smoke instead of turning the job red.
 
-A run dispatches one consumer at most, because any two CurseForge uploads are at least 2 hours apart across the whole
-account, every game together (the cjber/mods `## Store safety` rule). It dispatches none unless both of these hold,
-and a read they need that fails is an error that dispatches nothing:
-
-- the newest CurseForge file of every project the account owns is at least 2 hours old
-  (`forever_tools.release_check.spacing_refusal`, `CURSEFORGE_CORE_API_KEY`);
-- no `release.yml` run of any consumer or of ForeverCore is queued or running, or finished under 2 hours ago, since the
-  Core API may not list what it uploaded yet.
+A run dispatches one consumer at most, and none while a `release.yml` run of any consumer or of ForeverCore is queued
+or running. A failed read of those run lists dispatches nothing and exits 1.
 
 The consumers that were ready but not dispatched are reported as waiting, and a later run takes the next one.
 
@@ -41,8 +35,8 @@ here. The run dispatches only, never tags or writes, so it is idempotent and saf
 whose release is queued, running or published is reported as waiting, and one whose release already failed at main's
 head is reported as failed and turns the job red, so the cron does not retry that failure every 20 minutes. `main`'s
 head is read first and the changelog at that exact commit, then the same commit is dispatched, so a merge landing
-mid-run cannot release notes it does not carry. The release runs are read after the CurseForge files, immediately
-before the dispatch, so a release that started since the plan makes it wait instead of starting beside it.
+mid-run cannot release notes it does not carry. The release run lists of every consumer and of ForeverCore are read
+immediately before a dispatch, so a release that started since the plan makes it wait instead of starting beside it.
 
     python3 tools/release_consumers.py
 
@@ -60,7 +54,6 @@ import sys
 import tarfile
 import tempfile
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 from pathlib import Path
 
 # Run as a script, nothing has put the addon skill pack's tooling on the path yet.
@@ -142,7 +135,8 @@ def ci_state(runs: dict, sha: str) -> str:
 
 def has_pending_release(runs: dict) -> bool:
     """Whether a release run is queued or in progress, so a second dispatch would only duplicate it."""
-    return any(run.get("status") != "completed" for run in runs.get("workflow_runs", []))
+    # Indexed, not defaulted: a response without the list must raise, never read as "nothing is running".
+    return any(run.get("status") != "completed" for run in runs["workflow_runs"])
 
 
 def has_failed_release(runs: dict, sha: str) -> bool:
@@ -410,27 +404,15 @@ def plan(repo: str) -> Decision:
     return replace(decision, skip_visual_proof=True) if decision.release and skip_visual_proof else decision
 
 
-def recent_release(repos: list[str], now: datetime) -> str | None:
-    """Why no release may start yet: a `release.yml` run of one of `repos` is unfinished or under 2 hours old."""
+def active_release(repos: list[str]) -> str | None:
+    """Why no release may start: a `release.yml` run of one of `repos` is queued or running, or None when all are idle.
+
+    Reads each repository's run list when called. A read that fails raises, so the caller dispatches nothing.
+    """
     for repo in repos:
-        runs = release_runs(repo)
-        if has_pending_release(runs):
+        if has_pending_release(release_runs(repo)):
             return f"{repo}'s {RELEASE_WORKFLOW} is queued or running"
-        for run in runs["workflow_runs"]:
-            finished = datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00"))
-            if now - finished < release_check.CF_SPACING:
-                return f"{repo}'s {RELEASE_WORKFLOW} finished at {finished:%H:%M} UTC, under 2 hours ago"
     return None
-
-
-def account_wait(consumers: list[str]) -> str | None:
-    """Why the account may not upload now, or None. A read that fails raises, so the run dispatches nothing."""
-    key = os.environ.get("CURSEFORGE_CORE_API_KEY")
-    if not key:
-        raise SyncError("CURSEFORGE_CORE_API_KEY is not set; cannot check the account's newest CurseForge file")
-    now = datetime.now(timezone.utc)
-    # The runs last: they are what can change between the plan and the dispatch.
-    return release_check.spacing_refusal(key, now) or recent_release([*consumers, CORE_REPO], now)
 
 
 def dispatch(repo: str, version: str, commit: str, *, skip_visual_proof: bool = False) -> None:
@@ -492,21 +474,27 @@ def main() -> int:
 
     if not ready:
         return int(failed > 0)
-    try:
-        wait = account_wait(repos)
-    except (SyncError, OSError, KeyError, TypeError, ValueError) as error:
-        failed += 1
-        print(f"::error::{error}")
-        wait = "the account's uploads could not be read"
-
+    attempted = False
+    blocked: str | None = None
     for repo, decision in ready:
-        if wait:
-            print(f"{repo}: waiting: {wait}")
+        if attempted:
+            print(f"{repo}: waiting: one release per run")
+            continue
+        if blocked is None:
+            try:
+                # Read last, right before the dispatch: a release may have started since the plan.
+                blocked = active_release([*repos, CORE_REPO])
+            except (SyncError, ValueError, OSError, KeyError, TypeError) as error:
+                failed += 1
+                print(f"::error::{error}")
+                blocked = "release runs could not be read"
+        if blocked:
+            print(f"{repo}: waiting: {blocked}")
             continue
         try:
             dispatch(repo, decision.version, decision.commit, skip_visual_proof=decision.skip_visual_proof)
         except DispatchForbidden:
-            # Nothing started, so the next ready consumer may have the slot.
+            # Nothing started, so the next ready consumer may have the slot and rechecks the runs first.
             failed += 1
             print(f"::error::CONSUMER_SYNC_TOKEN lacks Actions: Read and write on {OWNER}/{repo}")
             continue
@@ -516,7 +504,7 @@ def main() -> int:
         else:
             print(f"{repo}: dispatched {RELEASE_WORKFLOW} for v{decision.version} at {decision.commit}")
         # One attempt per run, since a dispatch that reported an error may still have started.
-        wait = "one release per run"
+        attempted = True
     return int(failed > 0)
 
 
