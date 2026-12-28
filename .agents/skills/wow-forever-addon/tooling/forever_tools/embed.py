@@ -422,6 +422,8 @@ def _graph(root: Path, loads: list[str]) -> LoadGraph:
 
     for item in loads:
         entry = toc.file_line(item)
+        if entry is None:
+            continue
         problem = toc.client_problem(entry.conditions)
         if problem:
             raise EmbedError(f"TOC line `{item}`: {problem}")
