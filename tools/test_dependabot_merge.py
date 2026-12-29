@@ -39,6 +39,31 @@ updated-dependencies:
 
 GROUPED_ONE_MAJOR = GROUPED_MINOR.replace("semver-minor", "semver-major")
 
+CORE_ACTIONS = """Bump cjber/forever-core/.github/actions/toolchain and cjber/forever-core/.github/actions/store-drift
+
+---
+updated-dependencies:
+- dependency-name: cjber/forever-core/.github/actions/toolchain
+  dependency-version: a9257487b678aa2aaf7bc8725de2bda7d15ce47b
+  dependency-type: direct:production
+  dependency-group: actions
+- dependency-name: cjber/forever-core/.github/actions/store-drift
+  dependency-version: a9257487b678aa2aaf7bc8725de2bda7d15ce47b
+  dependency-type: direct:production
+  dependency-group: actions
+...
+"""
+
+
+def grouped_with_third_party(update_type):
+    return CORE_ACTIONS.replace(
+        "\n...\n",
+        f"\n- dependency-name: actions/checkout\n"
+        "  dependency-type: direct:production\n"
+        f"  update-type: version-update:semver-{update_type}\n"
+        "...\n",
+    )
+
 
 class FakeGh:
     """The recorded REST answers, with every write recorded instead of made."""
@@ -104,6 +129,52 @@ class DecideTest(unittest.TestCase):
     def test_an_unknown_update_type_is_left_for_review(self):
         message = PATCH.replace("version-update:semver-patch", "version-update:semver-0")
         self.assertEqual(dependabot_merge.decide(message).action, "review")
+
+    def test_own_core_actions_without_an_update_type_merge(self):
+        self.assertEqual(dependabot_merge.decide(CORE_ACTIONS).action, "merge")
+
+    def test_own_core_action_beside_a_third_party_patch_merges(self):
+        decision = dependabot_merge.decide(grouped_with_third_party("patch"))
+        self.assertEqual(decision.action, "merge")
+        self.assertEqual(
+            [(dependency.name, dependency.update) for dependency in decision.dependencies],
+            [
+                ("cjber/forever-core/.github/actions/toolchain", None),
+                ("cjber/forever-core/.github/actions/store-drift", None),
+                ("actions/checkout", "patch"),
+            ],
+        )
+
+    def test_own_core_action_beside_a_third_party_major_is_a_major(self):
+        decision = dependabot_merge.decide(grouped_with_third_party("major"))
+        self.assertEqual(decision.action, "major")
+        self.assertEqual(
+            [(dependency.name, dependency.update) for dependency in decision.dependencies],
+            [
+                ("cjber/forever-core/.github/actions/toolchain", None),
+                ("cjber/forever-core/.github/actions/store-drift", None),
+                ("actions/checkout", "major"),
+            ],
+        )
+
+    def test_a_third_party_dependency_without_an_update_type_waits_for_review(self):
+        message = "\n".join(line for line in PATCH.splitlines() if "update-type:" not in line)
+        self.assertEqual(dependabot_merge.decide(message).action, "review")
+
+    def test_an_own_core_action_with_an_unrecognised_update_type_waits_for_review(self):
+        message = CORE_ACTIONS.replace(
+            "  dependency-type: direct:production",
+            "  dependency-type: direct:production\n  update-type: version-update:semver-0",
+        )
+        self.assertEqual(dependabot_merge.decide(message).action, "review")
+
+    def test_lookalike_core_action_names_wait_for_review(self):
+        for name in ("cjber/forever-core-evil/x", "evil/cjber/forever-core/x"):
+            with self.subTest(name=name):
+                message = CORE_ACTIONS.replace("cjber/forever-core/.github/actions/toolchain", name).replace(
+                    "cjber/forever-core/.github/actions/store-drift", name
+                )
+                self.assertEqual(dependabot_merge.decide(message).action, "review")
 
 
 class MainTest(unittest.TestCase):
