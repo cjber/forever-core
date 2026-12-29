@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.19.0] - 2026-12-29
+
+<!-- discord-image: docs/screenshots/tracker.png -->
+
+### Fixed
+
+- **Other addons' errors no longer list ForeverCore in their stack.** Core passed every error on through two calls of its own, so an error in another addon looked like ours. Thanks to mmfw13 for the report. (#1344)
+- **A tracker section you turn on while the column is full now appears.** It takes its place by rank and the sections below it give way, and a section you left collapsed keeps its header after you log in. (#1353)
+- **A tracker section squeezed to its header no longer draws its progress bar over the next section.** (#1354)
+
+### For addon authors
+
+- `ForeverCore.flavor` names the client core is running on: `forever`, `retail`, `mists`, `anniversary` or `classic`, or nil on an unknown client. Check `(ForeverCore.minor or 0) >= 5`. (#1261)
+- `SettingsPage.AddCheck` and `AddSlider` take an optional trailing default after the tooltip, and a canvas settings page adds one Defaults button when any row has one; it restores those rows through their own setters. Check `(page.minor or 0) >= 2`. (#1336)
+- **An addon can load different files on Forever and Retail from one folder.** File lines in its TOC may carry game type conditions, and packaging, the embedded copy and the checks follow them. (#1357)
+- **Scenario tests can run on Retail's own Blizzard UI.** `Sim.new({ flavor = "retail" })` boots Retail's map, quest log, objective tracker, Settings and minimap; `fetch.py --flavor retail` downloads what it needs. (#1358)
+
 ## [1.18.13] - 2026-12-17
 
 ### Changed
