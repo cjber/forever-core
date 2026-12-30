@@ -1007,6 +1007,7 @@ def workflow_steps(text):
             "ARCHIVE",
             "ARCHIVE_SHA256",
             "BASE",
+            "CURSEFORGE_CORE_API_KEY",
             "GH_TOKEN",
             "GITHUB_TOKEN",
         ):
@@ -1078,15 +1079,15 @@ def release_hold_edit(text):
 
 
 def release_key_edit(text):
-    """`text` with CORE_API_KEY_LINE in the `env:` of every step that runs the release check."""
+    """`text` with CURSEFORGE_CORE_API_KEY in the `env:` of every step that runs the release check."""
     lines = text.splitlines(keepends=True)
     matches = [step for job in workflow_steps(text) for step in job if RELEASE_CHECK_IMPORT in step.get("run", "")]
     for step in reversed(matches):
+        if "CURSEFORGE_CORE_API_KEY" in step:
+            continue
         start = step["line"]
         end = _step_end(lines, start)
         block = lines[start:end]
-        if any(CORE_API_KEY_LINE in line for line in block):
-            continue
         indent = lines[start][: len(lines[start]) - len(lines[start].lstrip(" \t"))] + "  "
         env = next((i for i, line in enumerate(block) if line.startswith(f"{indent}env:")), None)
         if env is not None:
