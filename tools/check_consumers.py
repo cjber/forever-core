@@ -930,7 +930,7 @@ def yaml_value(value):
 def workflow_steps(text):
     """Every job's steps under top-level `jobs:`, with each step's line number and selected fields.
 
-    A `run: |` or `run: >` block is the lines indented under it. Comment lines are dropped. A workflow with no
+    A run or release key block is the lines indented under it. Comment lines are dropped. A workflow with no
     `jobs:` key has no jobs.
     """
     lines = [line.rstrip() for line in text.splitlines()]
@@ -952,12 +952,12 @@ def workflow_steps(text):
     for line_number, line in enumerate(lines[start + 1 :], start + 1):
         if not line.strip():
             if block is not None:
-                step["run"] += "\n"
+                step[block[1]] += "\n"
             continue
         width = len(line) - len(line.lstrip())
         if block is not None:
-            if width > block:
-                step["run"] += line.strip() + "\n"
+            if width > block[0]:
+                step[block[1]] += line.strip() + "\n"
                 continue
             block = None
         if line.lstrip().startswith("#"):
@@ -1007,6 +1007,7 @@ def workflow_steps(text):
             "ARCHIVE",
             "ARCHIVE_SHA256",
             "BASE",
+            "CURSEFORGE_CORE_API_KEY",
             "GH_TOKEN",
             "GITHUB_TOKEN",
         ):
@@ -1014,9 +1015,9 @@ def workflow_steps(text):
         else:
             continue
         value = value.strip()
-        if key == "run" and value[:1] in ("|", ">"):
-            step["run"] = ""
-            block = width
+        if key in ("run", "CURSEFORGE_CORE_API_KEY") and value[:1] in ("|", ">"):
+            step[key] = ""
+            block = (width, key)
         else:
             step[key] = yaml_value(value)
     return jobs
@@ -1077,16 +1078,19 @@ def release_hold_edit(text):
     return "".join(lines)
 
 
+def release_check_steps(text):
+    return [step for job in workflow_steps(text) for step in job if RELEASE_CHECK_IMPORT in step.get("run", "")]
+
+
 def release_key_edit(text):
-    """`text` with CORE_API_KEY_LINE in the `env:` of every step that runs the release check."""
+    """`text` with CURSEFORGE_CORE_API_KEY in the `env:` of every step that runs the release check."""
     lines = text.splitlines(keepends=True)
-    matches = [step for job in workflow_steps(text) for step in job if RELEASE_CHECK_IMPORT in step.get("run", "")]
-    for step in reversed(matches):
+    for step in reversed(release_check_steps(text)):
+        if "CURSEFORGE_CORE_API_KEY" in step:
+            continue
         start = step["line"]
         end = _step_end(lines, start)
         block = lines[start:end]
-        if any(CORE_API_KEY_LINE in line for line in block):
-            continue
         indent = lines[start][: len(lines[start]) - len(lines[start].lstrip(" \t"))] + "  "
         env = next((i for i, line in enumerate(block) if line.startswith(f"{indent}env:")), None)
         if env is not None:
@@ -1118,6 +1122,25 @@ def check_release_steps(repo, revision, local):
         failures.append(
             f"{repo}: {path}: the release check step must set `CURSEFORGE_CORE_API_KEY`; run tools/sync_consumers.py"
         )
+    for step in release_check_steps(text):
+        binding = step.get("CURSEFORGE_CORE_API_KEY")
+        if binding is None:
+            continue
+        # Never replace a consumer's condition with an unconditional secret. Check the
+        # reference here and leave verification of its runtime value to release_check.
+        # Consume quoted strings as units. A closing delimiter outside a
+        # string ends the expression, so literal text between expressions cannot count.
+        expression = re.fullmatch(r"\$\{\{(.*)}}", binding.strip(), re.DOTALL)
+        tokens = re.findall(
+            r"'(?:[^']|'')*'|}}|(?<![\w.-])secrets\s*"
+            r"(?:\.\s*CURSEFORGE_CORE_API_KEY(?![\w-])|\[\s*'CURSEFORGE_CORE_API_KEY'\s*\])",
+            expression[1] if expression else "",
+        )
+        if "}}" in tokens or not any(token.startswith("secrets") for token in tokens):
+            failures.append(
+                f"{repo}: {path}: release check at line {step['line'] + 1} must reference "
+                "secrets.CURSEFORGE_CORE_API_KEY in its CURSEFORGE_CORE_API_KEY binding"
+            )
     for name in RELEASE_STEPS:
         found = workflow_step(text, name)
         if found is None:

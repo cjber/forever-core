@@ -735,11 +735,11 @@ class ReleaseKeyTest(unittest.TestCase):
         self.root = self.checkouts / "legacy-forever"
         self.workflow = self.root / sync.RELEASE_WORKFLOW
         self.workflow.parent.mkdir(parents=True)
-        core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
+        self.core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
         self.key_line = f"          {check_consumers.CORE_API_KEY_LINE}\n"
-        self.assertIn(self.key_line, core)
-        self.stale = core.replace(self.key_line, "", 1)
-        self.assertNotEqual(self.stale, core)
+        self.assertIn(self.key_line, self.core)
+        self.stale = self.core.replace(self.key_line, "", 1)
+        self.assertNotEqual(self.stale, self.core)
 
     def check(self):
         return check_consumers.check_release_steps("legacy-forever", "main", self.checkouts)
@@ -761,8 +761,7 @@ class ReleaseKeyTest(unittest.TestCase):
         self.assertEqual(self.workflow.read_text(encoding="utf-8"), text)
 
     def test_cores_own_release_workflow_is_a_fixed_point(self):
-        core = (check_consumers.CORE_ROOT / sync.RELEASE_WORKFLOW).read_text(encoding="utf-8")
-        self.assertEqual(check_consumers.release_key_edit(core), core)
+        self.assertEqual(check_consumers.release_key_edit(self.core), self.core)
 
     def test_a_release_check_step_with_no_env_gains_one(self):
         workflow = (
@@ -797,6 +796,66 @@ class ReleaseKeyTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "line 4"):
             check_consumers.release_key_edit(workflow)
+
+    def test_a_conditional_key_binding_stays_unchanged(self):
+        conditional_line = (
+            "          CURSEFORGE_CORE_API_KEY: "
+            "${{ steps.curseforge.outputs.enabled == 'true' && secrets.CURSEFORGE_CORE_API_KEY || '' }}\n"
+        )
+        conditional = self.core.replace(self.key_line, conditional_line, 1)
+        self.assertNotEqual(conditional, self.core)
+        self.workflow.write_text(conditional, encoding="utf-8")
+        self.assertEqual(check_consumers.release_key_edit(conditional), conditional)
+        self.assertEqual(self.check(), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sync.sync_release_key(self.root, "legacy-forever", dry_run=False), 0)
+        self.assertEqual(self.workflow.read_text(encoding="utf-8"), conditional)
+
+    def test_folded_conditional_secret_reference(self):
+        line = (
+            "          CURSEFORGE_CORE_API_KEY: >-\n"
+            "            ${{ steps.curseforge.outputs.enabled == 'true' &&\n"
+            "            secrets.CURSEFORGE_CORE_API_KEY || '' }}\n"
+        )
+        self.workflow.write_text(self.core.replace(self.key_line, line, 1), encoding="utf-8")
+        self.assertEqual(self.check(), [])
+
+    def test_indexed_secret_reference(self):
+        line = "          CURSEFORGE_CORE_API_KEY: ${{ secrets['CURSEFORGE_CORE_API_KEY'] }}\n"
+        self.workflow.write_text(self.core.replace(self.key_line, line, 1), encoding="utf-8")
+        self.assertEqual(self.check(), [])
+
+    def test_an_invalid_binding_needs_correction_without_overwriting_it(self):
+        for value in (
+            "",
+            "literal",
+            "${{ secrets.CURSEFORGE_CORE_API_KEY_OTHER }}",
+            "${{ secrets.CURSEFORGE_CORE_API_KEY-OLD }}",
+            "${{ my-secrets.CURSEFORGE_CORE_API_KEY }}",
+            "${{ '' }}secrets.CURSEFORGE_CORE_API_KEY${{ '' }}",
+            "${{ 'secrets.CURSEFORGE_CORE_API_KEY' }}",
+        ):
+            with self.subTest(value=value):
+                workflow = self.core.replace(self.key_line, f"          CURSEFORGE_CORE_API_KEY: {value}\n", 1)
+                self.workflow.write_text(workflow, encoding="utf-8")
+                self.assertEqual(check_consumers.release_key_edit(workflow), workflow)
+                self.assertIn("secrets.CURSEFORGE_CORE_API_KEY", " ".join(self.check()))
+
+    def test_a_commented_key_does_not_suppress_insertion(self):
+        commented = self.core.replace(self.key_line, f"          # {check_consumers.CORE_API_KEY_LINE}\n", 1)
+        self.assertNotEqual(commented, self.core)
+        self.workflow.write_text(commented, encoding="utf-8")
+        failures = self.check()
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("CURSEFORGE_CORE_API_KEY", failures[0])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sync.sync_release_key(self.root, "legacy-forever", dry_run=False), 1)
+        text = self.workflow.read_text(encoding="utf-8")
+        self.assertIn(self.key_line, text)
+        self.assertEqual(self.check(), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sync.sync_release_key(self.root, "legacy-forever", dry_run=False), 0)
+        self.assertEqual(self.workflow.read_text(encoding="utf-8"), text)
 
 
 if __name__ == "__main__":
