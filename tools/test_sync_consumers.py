@@ -830,6 +830,9 @@ class ReleaseKeyTest(unittest.TestCase):
             "",
             "literal",
             "${{ secrets.CURSEFORGE_CORE_API_KEY_OTHER }}",
+            "${{ secrets.CURSEFORGE_CORE_API_KEY-OLD }}",
+            "${{ my-secrets.CURSEFORGE_CORE_API_KEY }}",
+            "${{ '' }}secrets.CURSEFORGE_CORE_API_KEY${{ '' }}",
             "${{ 'secrets.CURSEFORGE_CORE_API_KEY' }}",
         ):
             with self.subTest(value=value):
