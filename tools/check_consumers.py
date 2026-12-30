@@ -1078,11 +1078,14 @@ def release_hold_edit(text):
     return "".join(lines)
 
 
+def release_check_steps(text):
+    return [step for job in workflow_steps(text) for step in job if RELEASE_CHECK_IMPORT in step.get("run", "")]
+
+
 def release_key_edit(text):
     """`text` with CURSEFORGE_CORE_API_KEY in the `env:` of every step that runs the release check."""
     lines = text.splitlines(keepends=True)
-    matches = [step for job in workflow_steps(text) for step in job if RELEASE_CHECK_IMPORT in step.get("run", "")]
-    for step in reversed(matches):
+    for step in reversed(release_check_steps(text)):
         if "CURSEFORGE_CORE_API_KEY" in step:
             continue
         start = step["line"]
@@ -1119,6 +1122,20 @@ def check_release_steps(repo, revision, local):
         failures.append(
             f"{repo}: {path}: the release check step must set `CURSEFORGE_CORE_API_KEY`; run tools/sync_consumers.py"
         )
+    for step in release_check_steps(text):
+        binding = step.get("CURSEFORGE_CORE_API_KEY")
+        if binding is None:
+            continue
+        # Never replace a consumer's condition with an unconditional secret. Check the
+        # reference here and leave verification of its runtime value to release_check.
+        expression = re.fullmatch(r"\$\{\{(.*)\}\}", binding)
+        # Ignore strings inside the Actions expression, including escaped single quotes.
+        code = re.sub(r"'(?:[^']|'')*'", " ", expression[1]) if expression else ""
+        if not re.search(r"(?<![\w.])secrets\.CURSEFORGE_CORE_API_KEY\b", code):
+            failures.append(
+                f"{repo}: {path}: release check at line {step['line'] + 1} must reference "
+                "secrets.CURSEFORGE_CORE_API_KEY in its CURSEFORGE_CORE_API_KEY binding"
+            )
     for name in RELEASE_STEPS:
         found = workflow_step(text, name)
         if found is None:
