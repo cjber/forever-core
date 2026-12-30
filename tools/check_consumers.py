@@ -930,7 +930,7 @@ def yaml_value(value):
 def workflow_steps(text):
     """Every job's steps under top-level `jobs:`, with each step's line number and selected fields.
 
-    A `run: |` or `run: >` block is the lines indented under it. Comment lines are dropped. A workflow with no
+    A run or release key block is the lines indented under it. Comment lines are dropped. A workflow with no
     `jobs:` key has no jobs.
     """
     lines = [line.rstrip() for line in text.splitlines()]
@@ -952,12 +952,12 @@ def workflow_steps(text):
     for line_number, line in enumerate(lines[start + 1 :], start + 1):
         if not line.strip():
             if block is not None:
-                step["run"] += "\n"
+                step[block[1]] += "\n"
             continue
         width = len(line) - len(line.lstrip())
         if block is not None:
-            if width > block:
-                step["run"] += line.strip() + "\n"
+            if width > block[0]:
+                step[block[1]] += line.strip() + "\n"
                 continue
             block = None
         if line.lstrip().startswith("#"):
@@ -1015,9 +1015,9 @@ def workflow_steps(text):
         else:
             continue
         value = value.strip()
-        if key == "run" and value[:1] in ("|", ">"):
-            step["run"] = ""
-            block = width
+        if key in ("run", "CURSEFORGE_CORE_API_KEY") and value[:1] in ("|", ">"):
+            step[key] = ""
+            block = (width, key)
         else:
             step[key] = yaml_value(value)
     return jobs
@@ -1128,7 +1128,7 @@ def check_release_steps(repo, revision, local):
             continue
         # Never replace a consumer's condition with an unconditional secret. Check the
         # reference here and leave verification of its runtime value to release_check.
-        expression = re.fullmatch(r"\$\{\{(.*)\}\}", binding)
+        expression = re.fullmatch(r"\$\{\{(.*)\}\}", binding.strip(), re.DOTALL)
         # Match quoted strings first so a literal that names the secret cannot count.
         tokens = re.finditer(
             r"'(?:[^']|'')*'|(?<![\w.])secrets\s*(?:\.\s*CURSEFORGE_CORE_API_KEY\b|\[\s*'CURSEFORGE_CORE_API_KEY'\s*\])",
