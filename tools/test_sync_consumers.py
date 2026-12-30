@@ -811,6 +811,11 @@ class ReleaseKeyTest(unittest.TestCase):
             self.assertEqual(sync.sync_release_key(self.root, "legacy-forever", dry_run=False), 0)
         self.assertEqual(self.workflow.read_text(encoding="utf-8"), conditional)
 
+    def test_indexed_secret_reference(self):
+        line = "          CURSEFORGE_CORE_API_KEY: ${{ secrets['CURSEFORGE_CORE_API_KEY'] }}\n"
+        self.workflow.write_text(self.core.replace(self.key_line, line, 1), encoding="utf-8")
+        self.assertEqual(self.check(), [])
+
     def test_an_invalid_binding_needs_correction_without_overwriting_it(self):
         for value in (
             "",

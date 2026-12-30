@@ -1129,9 +1129,12 @@ def check_release_steps(repo, revision, local):
         # Never replace a consumer's condition with an unconditional secret. Check the
         # reference here and leave verification of its runtime value to release_check.
         expression = re.fullmatch(r"\$\{\{(.*)\}\}", binding)
-        # Ignore strings inside the Actions expression, including escaped single quotes.
-        code = re.sub(r"'(?:[^']|'')*'", " ", expression[1]) if expression else ""
-        if not re.search(r"(?<![\w.])secrets\.CURSEFORGE_CORE_API_KEY\b", code):
+        # Match quoted strings first so a literal that names the secret cannot count.
+        tokens = re.finditer(
+            r"'(?:[^']|'')*'|(?<![\w.])secrets\s*(?:\.\s*CURSEFORGE_CORE_API_KEY\b|\[\s*'CURSEFORGE_CORE_API_KEY'\s*\])",
+            expression[1] if expression else "",
+        )
+        if not any(token[0].startswith("secrets") for token in tokens):
             failures.append(
                 f"{repo}: {path}: release check at line {step['line'] + 1} must reference "
                 "secrets.CURSEFORGE_CORE_API_KEY in its CURSEFORGE_CORE_API_KEY binding"
