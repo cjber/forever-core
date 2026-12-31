@@ -378,6 +378,58 @@ assert(#hideWorld.created == createdBefore, "an unknown key built a frame")
 assert(tabI.shown and tabJ.shown and tabK.shown, "an unknown key hid a tab")
 assert(#hideMap.sizeCalls == 0, "SetTabShown resized QuestMapFrame")
 
+-- The replacement Quests tab only shows while some registered tab is shown or selected, so hiding every
+-- addon tab never leaves the Quests tab alone on the map.
+local aloneWorld = newWorld(true)
+local nsL = {}
+local aloneApi = load(nsL)
+local aloneMap = aloneWorld.map
+local panelL = newFrame("ForeverPanelL")
+local panelM = newFrame("ForeverPanelM")
+local tabL = aloneApi.Register("l", { name = "AddonLTab", tooltip = "L", panel = panelL, order = 10 })
+local tabM = aloneApi.Register("m", { name = "AddonMTab", tooltip = "M", panel = panelM, order = 20 })
+local aloneQuests = _G.ForeverQuestLogQuestsTab
+assert(aloneQuests.shown, "Quests tab did not start shown with visible addon tabs")
+
+-- One of two hidden keeps the Quests tab shown.
+assert(aloneApi.SetTabShown("l", false) == true, "hiding first tab answered false")
+assert(not tabL.shown and tabM.shown, "only the hidden tab should disappear")
+assert(aloneQuests.shown, "Quests tab hid while another tab was still shown")
+assert(tabM.points[2] == aloneQuests, "remaining tab did not move up under the Quests tab")
+
+-- All tabs hidden hides the Quests tab too.
+assert(aloneApi.SetTabShown("m", false) == true, "hiding last visible tab answered false")
+assert(not tabM.shown, "second tab stayed shown")
+assert(not aloneQuests.shown, "Quests tab stayed shown with every addon tab hidden")
+
+-- Re-showing a tab brings the Quests tab back.
+assert(aloneApi.SetTabShown("l", true) == true, "re-showing a tab answered false")
+assert(tabL.shown and aloneQuests.shown, "Quests tab did not return when a tab was shown again")
+
+-- Selecting a hidden tab shows the Quests tab so the player can get back, and ShowQuests hides it again.
+assert(aloneApi.SetTabShown("l", false) == true, "hiding the tab again answered false")
+assert(not aloneQuests.shown, "Quests tab did not hide again when all tabs were hidden")
+aloneApi.Select("l")
+assert(panelL.shown and aloneApi.Selected() == "l", "Select did not open the hidden tab's panel")
+assert(aloneQuests.shown and not aloneQuests.checked, "Quests tab did not show while a hidden tab was selected")
+aloneApi.ShowQuests()
+assert(aloneApi.Selected() == nil and not panelL.shown, "ShowQuests did not close the hidden tab's panel")
+assert(not aloneQuests.shown, "Quests tab stayed shown after ShowQuests with no visible tabs")
+
+-- The SetDisplayMode callback returning to quests with no visible tabs hides the Quests tab too.
+aloneApi.Select("m")
+assert(aloneQuests.shown, "Quests tab did not show when selecting the second hidden tab")
+_G.EventRegistry:TriggerEvent("QuestLog.SetDisplayMode", aloneMap.displayMode)
+assert(aloneApi.Selected() == nil and not aloneQuests.shown, "SetDisplayMode left the Quests tab shown alone")
+
+-- Hiding the only visible tab while it is selected keeps the Quests tab shown until ShowQuests clears it.
+assert(aloneApi.SetTabShown("l", true) == true, "showing tab l answered false")
+aloneApi.Select("l")
+assert(aloneApi.SetTabShown("l", false) == true, "hiding the selected tab answered false")
+assert(aloneQuests.shown, "hiding the selected tab removed the Quests tab while its panel stayed open")
+aloneApi.ShowQuests()
+assert(not aloneQuests.shown, "ShowQuests left the Quests tab shown after closing the last tab's panel")
+
 -- `shown` reports each visibility change once, and the map's own callbacks tell a panel when it opens or closes,
 -- so no frame under the world map needs an OnShow or OnHide script.
 local eventWorld = newWorld(false)
@@ -552,19 +604,33 @@ local function assertNoShowScripts(frames)
 end
 
 local allFrames = {}
-for _, oneWorld in ipairs({ world, openWorld, eventWorld, hideWorld }) do
+for _, oneWorld in ipairs({ world, openWorld, eventWorld, hideWorld, aloneWorld }) do
 	allFrames[#allFrames + 1] = oneWorld.worldMap
 	for _, frame in ipairs(oneWorld.created) do
 		allFrames[#allFrames + 1] = frame
 	end
 end
-for _, frame in ipairs({ panelA, panelB, panelC, panelD, panelE, panelF, panelG, panelH, panelI, panelJ, panelK }) do
+for _, frame in ipairs({
+	panelA,
+	panelB,
+	panelC,
+	panelD,
+	panelE,
+	panelF,
+	panelG,
+	panelH,
+	panelI,
+	panelJ,
+	panelK,
+	panelL,
+	panelM,
+}) do
 	allFrames[#allFrames + 1] = frame
 end
 assertNoShowScripts(allFrames)
 
 -- Every tab the module builds is a Button, so the gamepad's SmartNavigation scan never reads its mouse scripts.
-for _, oneWorld in ipairs({ world, openWorld, eventWorld, hideWorld }) do
+for _, oneWorld in ipairs({ world, openWorld, eventWorld, hideWorld, aloneWorld }) do
 	for _, frame in ipairs(oneWorld.created) do
 		if frame.template == "LargeSideTabButtonTemplate" then
 			assert(frame.frameType == "Button", "a tab was not created as a Button: " .. tostring(frame.name))
