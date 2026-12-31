@@ -92,6 +92,7 @@ One row per shipped contribution: a player with five shipped items has five rows
 | forleong | Tracker section headers stay readable under EllesmereUI | Discord; #1182 |
 | leepeque | Addon profession tabs under a replacement Professions window | CurseForge; thread 100079215; cjber/skillup-forever#1152 |
 | mmfw13 | Other addons' errors no longer list ForeverCore in their stack | CurseForge, #1344 |
+| TT_El_Barto | World map Quests tab hides when every addon tab beside it is hidden | CurseForge; thread 100223340; cjber/shortest-path-forever#1875 |
 
 ## Inspired by
 

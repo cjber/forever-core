@@ -156,6 +156,24 @@ local function ClampOffset(map, stockTab, entries, offset)
 	return math.max(bottomLimit, math.min(0, defaultTop + offset)) - defaultTop
 end
 
+---@return boolean
+local function HasShownTab()
+	for _, entry in pairs(tabs) do
+		if not entry.hidden then
+			return true
+		end
+	end
+	return false
+end
+
+-- The one rule for the replacement Quests tab: show it only while some registered tab is shown or selected, so
+-- hiding every addon tab never leaves the Quests tab alone, while Select on a hidden tab still leaves a way back.
+local function SyncQuestsTab()
+	if questsTab then
+		questsTab:SetShown(selectedKey ~= nil or HasShownTab())
+	end
+end
+
 -- A hidden entry retains its order, and the visible tabs close the gap.
 ---@param dragOffset number?
 local function Anchor(dragOffset)
@@ -171,6 +189,7 @@ local function Anchor(dragOffset)
 	if questsTab then
 		questsTab:ClearAllPoints()
 		questsTab:SetPoint("TOPLEFT", map, "TOPRIGHT", 0, tabOffsetY + appliedOffset)
+		SyncQuestsTab()
 	end
 	for _, entry in ipairs(entries) do
 		local tab = entry.tab
@@ -395,6 +414,7 @@ function api.Select(key)
 	if questsTab then
 		questsTab:SetChecked(false)
 	end
+	SyncQuestsTab()
 	Sync()
 end
 
@@ -411,6 +431,7 @@ function api.ShowQuests()
 	if questsTab then
 		questsTab:SetChecked(true)
 	end
+	SyncQuestsTab()
 	Sync()
 end
 
