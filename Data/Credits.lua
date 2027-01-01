@@ -55,6 +55,7 @@ ns.Credits = {
 		{ name = "AlexVMD", what = "Error capture survives secret values" },
 		{ name = "jonasherfort", what = "The Forever tracker follows FlareUI's custom quest tracker" },
 		{ name = "BulletProof187", what = "The issue window fits its text in every locale" },
+		{ name = "wheelbarrel00", what = "The Forever tracker follows EQ Objective Tracker again (code)" },
 		{ name = "forleong", what = "Tracker section headers stay readable under EllesmereUI" },
 		{ name = "leepeque", what = "Addon profession tabs under a replacement Professions window" },
 		{ name = "mmfw13", what = "Other addons' errors no longer list ForeverCore in their stack" },
