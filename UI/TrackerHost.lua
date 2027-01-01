@@ -1492,10 +1492,11 @@ local customRectScale
 local customRectHostScale
 ---@type ("ellesmere"|"flareui"|"eqot")?
 local customKind
--- The list as the column was last placed by it: left, top, right, bottom, scale, shown, kind and blizzardVisible, or
--- nil while the column follows none.
+-- The reading of the list that needs no layout: the one the last layout used, or the one a sample has already asked a
+-- layout for. Nil when the next sample has to ask. Holds left, top, right, bottom, scale, shown, kind and
+-- blizzardVisible.
 ---@type (number|boolean|string|nil)[]?
-local customPlaced
+local customSettled
 ---@type table?
 local customRect
 ---@type Frame?
@@ -1571,12 +1572,12 @@ local function CustomRect(list, spec)
 	return customRect[1], customRect[2], customRect[3], customRect[4]
 end
 
--- The reads the placement itself uses, or nil with no custom list.
----@return (number|boolean|string|nil)[]?
+-- The reads the placement itself uses, empty with no custom list.
+---@return (number|boolean|string|nil)[]
 local function ReadCustom()
 	local list, spec = CustomFrame()
 	if not list or not spec then
-		return nil
+		return {}
 	end
 	return {
 		Coordinate(list:GetLeft()),
@@ -1590,21 +1591,28 @@ local function ReadCustom()
 	}
 end
 
--- One sample, compared with what the column was last placed by rather than with the sample before: an event can place
--- the column between two samples. A layout runs only when the list has actually moved, resized, shown, hidden, been
--- rescaled, yielded to Blizzard's tracker or gone.
-local function SampleCustom()
-	local now, placed = ReadCustom(), customPlaced
-	if now and placed then
-		local same = true
-		for index = 1, 8 do
-			same = same and now[index] == placed[index]
-		end
-		if same then
-			return
+---@param reading (number|boolean|string|nil)[]
+---@return boolean
+local function CustomIsSettled(reading)
+	if not customSettled then
+		return false
+	end
+	for index = 1, 8 do
+		if reading[index] ~= customSettled[index] then
+			return false
 		end
 	end
-	host:MarkDirty()
+	return true
+end
+
+-- One sample: a layout runs only when the list has actually moved, resized, shown, hidden, been rescaled, yielded to
+-- Blizzard's tracker or gone. Each reading asks once, so one that combat or a header drag defers never asks again.
+local function SampleCustom()
+	local reading = ReadCustom()
+	if not CustomIsSettled(reading) then
+		customSettled = reading
+		host:MarkDirty()
+	end
 end
 
 local function WatchCustom()
@@ -1634,7 +1642,7 @@ local function StopWatchCustom()
 	end
 	customWatcher:SetScript("OnUpdate", nil)
 	customWatcher = nil
-	customSince, customPlaced = 0, nil
+	customSince, customSettled = 0, nil
 end
 
 -- Active custom tracker list while it is placed. With no custom tracker active, every caller below falls straight
@@ -2037,7 +2045,14 @@ local function FollowTracker(settings, allowLayout)
 		return
 	end
 	WatchCustom()
-	customPlaced = ReadCustom()
+	-- A layout settles the reading it used. An event that only moves the column lays out no section, so a new reading
+	-- leaves the next sample to ask for that layout, even when the list is back where the last layout saw it by then.
+	local reading = ReadCustom()
+	if not allowLayout then
+		customSettled = reading
+	elseif not CustomIsSettled(reading) then
+		customSettled = nil
+	end
 	if settings.placement == "left" then
 		PinLeft()
 		return
