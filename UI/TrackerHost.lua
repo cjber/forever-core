@@ -1512,7 +1512,7 @@ local function BlizzardTrackerVisible()
 end
 
 -- What custom list is present, when one exists at all: another addon's frame, read by name. Prefers a shown list when
--- more than one exists, otherwise the first known frame in priority order.
+-- more than one exists, then the hidden one whose place the column holds, then the first in priority order.
 ---@return Frame? list, CustomTrackerSpec? spec
 local function CustomFrame()
 	local hidden, hiddenSpec
@@ -1527,7 +1527,7 @@ local function CustomFrame()
 			if ns.Readable(list:IsShown()) then
 				return list, spec
 			end
-			if not hidden then
+			if not hidden or spec.kind == customKind then
 				hidden, hiddenSpec = list, spec
 			end
 		end

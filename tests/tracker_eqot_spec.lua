@@ -201,6 +201,20 @@ ellesmere.shown = false
 broken.recheck("QUEST_LOG_UPDATE")
 broken.check(Kind(broken) == "ellesmere", "and takes nothing from EllesmereUI's held place")
 
+-- With EQOT drawing nothing, EllesmereUI hiding its own list still holds that list's place.
+local both, bothEqot = New({ attached = true, placement = "under" }, START)
+bothEqot.bounds = nil
+ellesmere = both.env.CreateFrame("Frame", "EUI_CustomQuestTracker", both.parent)
+ellesmere.left, ellesmere.top, ellesmere.height = 700, 700, 100
+both.env.EUI_CustomQuestTracker = ellesmere
+both.recheck("QUEST_LOG_UPDATE")
+local heldX, heldY = both.host.point[4], both.host.point[5]
+both.check(heldX == 700 and Kind(both) == "ellesmere", "the column sits under EllesmereUI's list")
+ellesmere.shown = false
+both.recheck("QUEST_LOG_UPDATE")
+both.check(Kind(both) == "ellesmere", "a hidden EQOT does not take over from it")
+both.check(both.host.point[4] == heldX and both.host.point[5] == heldY, "and the column stays put")
+
 -- A dragged column reads nothing once the login burst has settled: not on a timer, a click or an Edit Mode frame.
 local dragged, draggedEqot = New({ attached = false, placement = "under", x = 100, y = -300 }, START)
 dragged.settle()
