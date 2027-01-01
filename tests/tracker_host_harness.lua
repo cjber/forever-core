@@ -37,8 +37,9 @@ function harness.new(options)
 			return nil
 		end
 		local scale = parent:GetEffectiveScale() / self:GetEffectiveScale()
-		local x = Along(p[3]:gsub("TOP", ""):gsub("BOTTOM", ""), 0, parent:GetWidth() * scale) + (p[4] or 0)
-		local y = Along(p[3]:gsub("LEFT", ""):gsub("RIGHT", ""), 0, parent:GetHeight() * scale) + (p[5] or 0)
+		local originX, originY = (parent.left or 0) * scale, (parent.bottom or 0) * scale
+		local x = Along(p[3]:gsub("TOP", ""):gsub("BOTTOM", ""), originX, parent:GetWidth() * scale) + (p[4] or 0)
+		local y = Along(p[3]:gsub("LEFT", ""):gsub("RIGHT", ""), originY, parent:GetHeight() * scale) + (p[5] or 0)
 		local horizontal = p[1]:gsub("TOP", ""):gsub("BOTTOM", "")
 		local vertical = p[1]:gsub("LEFT", ""):gsub("RIGHT", "")
 		local left = x - (Along(horizontal, 0, self:GetWidth()))
@@ -345,6 +346,12 @@ function harness.new(options)
 	parent.width = 1200
 	parent:SetHeight(1080)
 	parent.effectiveScale = 1
+	-- UIParent fills the screen from its bottom left corner, unless `options.inset` moves that corner in.
+	local inset = options.inset or {}
+	parent.left, parent.bottom = inset.left or 0, inset.bottom or 0
+	function parent.GetTop(self)
+		return self.bottom + self:GetHeight()
+	end
 	local ns = options.ns or {
 		L = setmetatable({}, {
 			__index = function(_, key)
