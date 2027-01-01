@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.19.1] - 2027-01-01
+
+### Fixed
+
+- The world map's Quests tab now hides when every addon tab beside it is hidden, and returns when a tab is shown or opened, thanks to TT_El_Barto for the report.
+
 ## [1.19.0] - 2026-12-29
 
 <!-- discord-image: docs/screenshots/tracker.png -->
