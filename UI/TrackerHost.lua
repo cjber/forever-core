@@ -1409,6 +1409,8 @@ end
 --     builds EUI_CustomQuestTracker only while its Custom Quest Tracker option is on.
 --   - FlareUI (`FlareUI_ObjectiveTracker`): parks the game's tracker at scale 0.001 and alpha 0 without hiding it,
 --     and draws its own list in FlareUI_ObjectiveTracker.
+--   - EQ Objective Tracker (`EQObjectiveTracker`): hides the game's tracker and draws its own list, whose place its
+--     public API answers (EqotList).
 -- No client API names a replacement tracker, so the column knows each one by its frame's name, as it does Questie's.
 -- Reads only: nothing here writes to or hooks another addon's frame.
 --
@@ -1420,19 +1422,65 @@ end
 -- Mouseover mode is not covered: a tracker that keeps the frame shown at alpha 0 still answers IsShown() == true. Left
 -- as it is here rather than guessed at with an alpha test, which would also catch a frame fading in.
 --
--- Both addons render on their own timers, so a quest arriving, a filter changing and the list folding all resize or
+-- These addons render on their own timers, so a quest arriving, a filter changing and the list folding all resize or
 -- hide the frame after QUEST_LOG_UPDATE has already returned: there is no client event for any of it. This column
 -- never listens to another addon's frame, so it samples the rect itself, from a frame of its own, and lays out only
 -- when the sample differs -- the same shape as reading a tracker nobody hands events for.
 local SAMPLE_INTERVAL = 0.25
 -- FlareUI parks ObjectiveTrackerFrame at scale 0.001 instead of hiding it; a native tracker above this scale is live.
 local PARKED_TRACKER_SCALE = 0.05
+-- EQ Objective Tracker's window is a box its quests need not fill, and it can hide by alpha alone, so neither its
+-- bottom nor its IsShown() says where the list ends or whether it is drawn. Its GetListBounds() answers both, in
+-- UIParent's units and nil while nothing is drawn, so it is read once here and handed on as the frame reads below.
+-- With its option for the game's tracker on, EQOT draws no list and is not a source at all.
+local EqotList
+do
+	local left, right, top, bottom
+	local list = {
+		IsShown = function()
+			return left ~= nil
+		end,
+		GetLeft = function()
+			return left
+		end,
+		GetRight = function()
+			return right
+		end,
+		GetTop = function()
+			return top
+		end,
+		GetBottom = function()
+			return bottom
+		end,
+		GetEffectiveScale = function()
+			return UIParent:GetEffectiveScale()
+		end,
+	}
+	local function Read()
+		local addon = rawget(_G, "EQObjectiveTracker")
+		local eqot = addon and addon:GetModule("API")
+		if not (eqot and eqot.GetListBounds) or (eqot.UsesBlizzardTracker and eqot:UsesBlizzardTracker()) then
+			return false
+		end
+		return true, eqot:GetListBounds()
+	end
+	---@return Frame?
+	function EqotList()
+		-- An error leaves its message in `present` and no bounds, which reads as a hidden list.
+		local _, present, l, r, t, b = pcall(Read)
+		left, right, top, bottom = l, r, t, b
+		return present and list --[[@as Frame]] or nil
+	end
+end
 ---@class CustomTrackerSpec
----@field kind "ellesmere"|"flareui"
----@field global string
+---@field kind "ellesmere"|"flareui"|"eqot"
+---@field global? string
+---@field find? fun(): Frame? the list, for an addon whose frame alone does not say where it is
 ---@field yieldToVisibleBlizzard? boolean
 ---@type CustomTrackerSpec[]
 local CUSTOM_TRACKERS = {
+	-- First: EQOT asks EllesmereUI to hide its list, and while both are hidden the column holds the place EQOT's had.
+	{ kind = "eqot", find = EqotList, yieldToVisibleBlizzard = true },
 	{ kind = "ellesmere", global = "EUI_CustomQuestTracker" },
 	{ kind = "flareui", global = "FlareUI_ObjectiveTracker", yieldToVisibleBlizzard = true },
 }
@@ -1442,11 +1490,13 @@ local customSince
 local customRectScale
 ---@type number?
 local customRectHostScale
----@type ("ellesmere"|"flareui")?
+---@type ("ellesmere"|"flareui"|"eqot")?
 local customKind
--- The last sample: left, top, right, bottom, scale, shown, kind and blizzardVisible, or nil before the first one.
+-- The reading of the list that needs no layout: the one the last layout used, or the one a sample has already asked a
+-- layout for. Nil when the next sample has to ask. Holds left, top, right, bottom, scale, shown, kind and
+-- blizzardVisible.
 ---@type (number|boolean|string|nil)[]?
-local customLast
+local customSettled
 ---@type table?
 local customRect
 ---@type Frame?
@@ -1462,17 +1512,22 @@ local function BlizzardTrackerVisible()
 end
 
 -- What custom list is present, when one exists at all: another addon's frame, read by name. Prefers a shown list when
--- more than one exists, otherwise the first known frame in priority order.
+-- more than one exists, then the hidden one whose place the column holds, then the first in priority order.
 ---@return Frame? list, CustomTrackerSpec? spec
 local function CustomFrame()
 	local hidden, hiddenSpec
 	for _, spec in ipairs(CUSTOM_TRACKERS) do
-		local list = rawget(_G, spec.global)
+		local list
+		if spec.find then
+			list = spec.find()
+		else
+			list = rawget(_G, spec.global)
+		end
 		if type(list) == "table" and type(list.GetLeft) == "function" and type(list.IsShown) == "function" then
 			if ns.Readable(list:IsShown()) then
 				return list, spec
 			end
-			if not hidden then
+			if not hidden or spec.kind == customKind then
 				hidden, hiddenSpec = list, spec
 			end
 		end
@@ -1517,38 +1572,47 @@ local function CustomRect(list, spec)
 	return customRect[1], customRect[2], customRect[3], customRect[4]
 end
 
--- One sample: the reads the placement itself uses, compared with the last one, so a layout runs only when the list the
--- column follows has actually moved, resized, shown, hidden, been rescaled or yielded to Blizzard's tracker.
-local function SampleCustom()
+-- The reads the placement itself uses, empty with no custom list.
+---@return (number|boolean|string|nil)[]
+local function ReadCustom()
 	local list, spec = CustomFrame()
 	if not list or not spec then
-		if customWatcher then
-			customWatcher:SetScript("OnUpdate", nil)
-			customWatcher = nil
+		return {}
+	end
+	return {
+		Coordinate(list:GetLeft()),
+		Coordinate(list:GetTop()),
+		Coordinate(list:GetRight()),
+		Coordinate(list:GetBottom()),
+		Coordinate(list:GetEffectiveScale()),
+		ns.Readable(list:IsShown()),
+		spec.kind,
+		spec.yieldToVisibleBlizzard and BlizzardTrackerVisible() or false,
+	}
+end
+
+---@param reading (number|boolean|string|nil)[]
+---@return boolean
+local function CustomIsSettled(reading)
+	if not customSettled then
+		return false
+	end
+	for index = 1, 8 do
+		if reading[index] ~= customSettled[index] then
+			return false
 		end
-		customLast = nil
-		return
 	end
-	local left, top = Coordinate(list:GetLeft()), Coordinate(list:GetTop())
-	local right, bottom = Coordinate(list:GetRight()), Coordinate(list:GetBottom())
-	local scale, shown = Coordinate(list:GetEffectiveScale()), ns.Readable(list:IsShown())
-	local blizzVisible = spec.yieldToVisibleBlizzard and BlizzardTrackerVisible() or false
-	local last = customLast
-	if
-		last
-		and last[1] == left
-		and last[2] == top
-		and last[3] == right
-		and last[4] == bottom
-		and last[5] == scale
-		and last[6] == shown
-		and last[7] == spec.kind
-		and last[8] == blizzVisible
-	then
-		return
+	return true
+end
+
+-- One sample: a layout runs only when the list has actually moved, resized, shown, hidden, been rescaled, yielded to
+-- Blizzard's tracker or gone. Each reading asks once, so one that combat or a header drag defers never asks again.
+local function SampleCustom()
+	local reading = ReadCustom()
+	if not CustomIsSettled(reading) then
+		customSettled = reading
+		host:MarkDirty()
 	end
-	customLast = { left, top, right, bottom, scale, shown, spec.kind, blizzVisible }
-	host:MarkDirty()
 end
 
 local function WatchCustom()
@@ -1578,16 +1642,16 @@ local function StopWatchCustom()
 	end
 	customWatcher:SetScript("OnUpdate", nil)
 	customWatcher = nil
-	customSince, customLast = 0, nil
+	customSince, customSettled = 0, nil
 end
 
 -- Active custom tracker list while it is placed. With no custom tracker active, every caller below falls straight
 -- through to Questie or the game's tracker as it always did.
----@return Frame? list, number? left, number? top, number? right, number? bottom, ("ellesmere"|"flareui")? kind
+---@return Frame? list, number? left, number? top, number? right, number? bottom, ("ellesmere"|"flareui"|"eqot")? kind
 local function CustomList()
 	local list, spec = CustomFrame()
 	if not list or not spec then
-		customRect, customRectScale, customRectHostScale, customKind, customLast = nil, nil, nil, nil, nil
+		customRect, customRectScale, customRectHostScale, customKind = nil, nil, nil, nil
 		StopWatchCustom()
 		return nil
 	end
@@ -1598,10 +1662,10 @@ local function CustomList()
 	return list, left, top, right, bottom, spec.kind
 end
 
--- What the quest tracker on screen shows, which decides its last visible line: "ellesmere", "flareui" or "questie" for
--- a list another addon draws in the game tracker's place, or for the game's tracker "hidden" with nothing to list,
--- "collapsed" to its header, or "list". Custom trackers are read before Questie (#332). Reads only.
----@return "ellesmere"|"flareui"|"questie"|"hidden"|"collapsed"|"list"
+-- What the quest tracker on screen shows, which decides its last visible line: "ellesmere", "flareui", "eqot" or
+-- "questie" for a list another addon draws in the game tracker's place, or for the game's tracker "hidden" with nothing
+-- to list, "collapsed" to its header, or "list". Custom trackers are read before Questie (#332). Reads only.
+---@return "ellesmere"|"flareui"|"eqot"|"questie"|"hidden"|"collapsed"|"list"
 local function TrackerShows()
 	-- The list itself, not just its frame: a custom tracker this session never saw placed cannot say where its last
 	-- line is, so the game's tracker is still the one the column goes by.
@@ -1645,10 +1709,10 @@ end
 -- while the player has it collapsed, since its sections hide then but the NineSlice keeps their old anchor; or the
 -- tracker's top while it is hidden with nothing to show. Returns that x and y in the host's own units, nil before the
 -- client has placed the tracker. These are reads only; nothing here writes to the tracker or hooks it.
----@param shows "ellesmere"|"flareui"|"questie"|"hidden"|"collapsed"|"list"
+---@param shows "ellesmere"|"flareui"|"eqot"|"questie"|"hidden"|"collapsed"|"list"
 ---@return number? x, number? top, number? right
 local function TrackerEdge(shows)
-	if shows == "ellesmere" or shows == "flareui" then
+	if shows == "ellesmere" or shows == "flareui" or shows == "eqot" then
 		-- The custom frame's height is the filtered content's height, capped and then scrolled, so its bottom edge is
 		-- where the list the player reads ends in either Grow Direction: a frame growing up keeps that edge still.
 		local _, left, _, right, bottom = CustomList()
@@ -1775,7 +1839,7 @@ local function UnderX(x, width, right)
 	return math.max(0, math.min(x, right - width))
 end
 
----@param shows "ellesmere"|"flareui"|"questie"|"hidden"|"collapsed"|"list"
+---@param shows "ellesmere"|"flareui"|"eqot"|"questie"|"hidden"|"collapsed"|"list"
 ---@param width number
 ---@param height number
 ---@return number? x, number? top, number? floor
@@ -1904,11 +1968,11 @@ local function CoversList(list)
 end
 -- A locked column keeps its position until a growing list or the minimap takes that space.
 --
--- One exception, for EllesmereUI's and FlareUI's lists: their custom trackers resize in place on their own timers, so
--- folding a quest or a zone moves the last line the column is under with nothing else on screen changing. A locked
--- column that refused to rise would hang below where the folded list ends, and the player would have to unlock and
--- re-place it. The game's tracker and Questie keep the one-way rule below -- never up -- so a list that shrinks under
--- them cannot drag the column around.
+-- One exception, for EllesmereUI's, FlareUI's and EQ Objective Tracker's lists: they resize in place on their own
+-- timers, so folding a quest or a zone moves the last line the column is under with nothing else on screen changing.
+-- A locked column that refused to rise would hang below where the folded list ends, and the player would have to
+-- unlock and re-place it. The game's tracker and Questie keep the one-way rule below -- never up -- so a list that
+-- shrinks under them cannot drag the column around.
 --
 -- Only the rise is handled here. Unfolding pushes the line back down past the held top, and the column takes Under's
 -- no-room fallback to the side instead of following it down; a locked column has no way back from the pin, which is a
@@ -1923,7 +1987,7 @@ local function LockedUnderPosition(shows, width, height)
 		end
 	end
 	local _, line = TrackerEdge(shows)
-	local following = (shows == "ellesmere" or shows == "flareui") and line
+	local following = (shows == "ellesmere" or shows == "flareui" or shows == "eqot") and line
 	local top = MinimapTop(x, width, following or (line and math.min(heldTop, line)) or heldTop)
 	local floor = BarRoom(x, width, top, height)
 	return x, top, floor
@@ -1981,6 +2045,14 @@ local function FollowTracker(settings, allowLayout)
 		return
 	end
 	WatchCustom()
+	-- A layout settles the reading it used. An event that only moves the column lays out no section, so a new reading
+	-- leaves the next sample to ask for that layout, even when the list is back where the last layout saw it by then.
+	local reading = ReadCustom()
+	if not allowLayout then
+		customSettled = reading
+	elseif not CustomIsSettled(reading) then
+		customSettled = nil
+	end
 	if settings.placement == "left" then
 		PinLeft()
 		return
@@ -2014,7 +2086,7 @@ local function FollowTracker(settings, allowLayout)
 			-- because taking the side fallback on the way down strands the column beside the list with no way home.
 			-- The game's tracker and Questie keep the one-way rule: a list shrinking under them never drags the column
 			-- up.
-			local follows = shows == "ellesmere" or shows == "flareui"
+			local follows = shows == "ellesmere" or shows == "flareui" or shows == "eqot"
 			local top = MinimapTop(x, width, follows and (line or heldTop) or heldTop)
 			local floor = BarRoom(x, width, top, height)
 			local covered = CoversList(CustomList() or QuestieList())
@@ -2693,8 +2765,12 @@ local function Listen()
 			return
 		end
 		elapsed, frames = elapsed + delta, frames + 1
-		local shows = TrackerShows()
-		local left, line, right = TrackerEdge(shows)
+		-- A dragged column follows no list, so only its fonts settle.
+		local shows, left, line, right
+		if Placed() then
+			shows = TrackerShows()
+			left, line, right = TrackerEdge(shows)
+		end
 		if shows ~= lastShows or left ~= lastLeft or line ~= lastLine or right ~= lastRight then
 			lastShows, lastLeft, lastLine, lastRight = shows, left, line, right
 			needsPlacement, quiet = true, 0
@@ -2735,6 +2811,9 @@ local function Listen()
 		if InCombatLockdown() then
 			dragWatching = false
 			watch:SetScript("OnUpdate", nil)
+			return
+		end
+		if not Placed() then
 			return
 		end
 		local dragging = ObjectiveTrackerFrame.isDragging

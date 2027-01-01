@@ -604,14 +604,38 @@ function harness.new(options)
 	function ctx.editMode(event)
 		env.EventRegistry:TriggerEvent(event)
 	end
-	-- Runs every armed OnUpdate handler once, then returns how many frames have one.
-	function ctx.stepUpdates()
+	-- Runs every armed OnUpdate handler once, as one frame of `elapsed` seconds (1/60 by default).
+	function ctx.stepUpdates(elapsed)
 		for _, f in ipairs(frames) do
 			local handler = f.scripts.OnUpdate
 			if handler then
-				handler(f, 1 / 60)
+				handler(f, elapsed or 1 / 60)
 			end
 		end
+	end
+	-- Two seconds of frames, past every settling burst, so only a standing sampler stays armed.
+	function ctx.settle()
+		for _ = 1, 120 do
+			ctx.stepUpdates()
+			ctx.drain()
+		end
+	end
+	-- One 0.25 s interval of the sampler that follows another addon's list, and the layout it queues.
+	function ctx.pollList()
+		ctx.stepUpdates(0.25)
+		ctx.drain()
+	end
+	-- A list that moves with a click, then moves back with no client event before the sampler reads it again.
+	function ctx.moveAndReturn(move, moveBack)
+		ctx.settle()
+		ctx.pollList()
+		move()
+		ctx.fire("GLOBAL_MOUSE_UP")
+		ctx.advanceUpdates(6) -- the click's settling burst, which ends well inside one sampler interval
+		local followed = ctx.host.point[5]
+		moveBack()
+		ctx.pollList()
+		return followed
 	end
 	function ctx.advanceUpdates(passes)
 		for _ = 1, passes or 2 do

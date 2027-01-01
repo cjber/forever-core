@@ -273,3 +273,90 @@ restricted.check(UnderList(restricted, restrictedList), "an unreadable native sc
 restricted.nativeRect.scale = 1
 Sample(restricted)
 restricted.check(UnderNative(), "a readable native scale resumes following Blizzard")
+
+-- A click moves the list and its place is followed at once, then the list moves back with no client event.
+local returned = harness.new({ hostSettings = { attached = true, placement = "under" } })
+local returnedList = returned.env.CreateFrame("Frame", "FlareUI_ObjectiveTracker", returned.parent)
+returnedList.left, returnedList.top, returnedList.height = 900, 860, 240
+returned.showTracker(false)
+returned.env.FlareUI_ObjectiveTracker = returnedList
+returned.tickDelayed()
+local foldedLine = returned.moveAndReturn(function()
+	returnedList.height = 40
+end, function()
+	returnedList.height = 240
+end)
+returned.check(foldedLine == 820, "a click that folds FlareUI's list moves the column")
+returned.check(UnderList(returned, returnedList), "and unfolding before the next sample moves it back")
+
+-- A click that only repositions the column still gets the layout its sections need: one pinned beside a low list had
+-- little height, and a list moved up leaves room for all of them.
+local raised = harness.new({ hostSettings = { attached = false, placement = "left" } })
+local raisedList = raised.env.CreateFrame("Frame", "FlareUI_ObjectiveTracker", raised.parent)
+raisedList.left, raisedList.top, raisedList.height = 700, 210, 100
+raised.nativeRect.scale = 0.001
+raised.env.FlareUI_ObjectiveTracker = raisedList
+for order = 3, 6 do
+	raised.scrollModule(order, 6, 25, 1000)
+end
+raised.tickDelayed()
+raised.settle()
+raised.pollList()
+local lowHeight = raised.host:GetHeight()
+raisedList.top = 1060
+raised.fire("GLOBAL_MOUSE_UP")
+raised.advanceUpdates(6)
+raised.check(raised.host.point[5] == 1060, "the click moves the column up with the list")
+raised.pollList()
+local raisedHeight = raised.host:GetHeight()
+raised.check(raisedHeight > lowHeight, "and the next sample lays its sections out in the new room")
+raised.host:MarkDirty()
+raised.drain()
+raised.check(raised.host:GetHeight() == raisedHeight, "as tall as an explicit layout makes it")
+local raisedUpdates = raised.first.updates
+for _ = 1, 20 do
+	raised.pollList()
+end
+raised.check(raised.first.updates == raisedUpdates, "then a still list lays out nothing more")
+
+-- While combat or a header drag defers the placement, one reading of the list asks for one layout, not one a sample.
+for _, deferral in ipairs({ "combat", "a header drag" }) do
+	local deferred = harness.new({ hostSettings = { attached = true, placement = "under" } })
+	local deferredList = deferred.env.CreateFrame("Frame", "FlareUI_ObjectiveTracker", deferred.parent)
+	deferredList.left, deferredList.top, deferredList.height = 500, 800, 100
+	deferred.nativeRect.scale = 0.001
+	deferred.env.FlareUI_ObjectiveTracker = deferredList
+	deferred.tickDelayed()
+	deferred.settle()
+	deferred.pollList()
+	local asked, markDirty = 0, deferred.host.MarkDirty
+	deferred.host.MarkDirty = function(...)
+		asked = asked + 1
+		return markDirty(...)
+	end
+	if deferral == "combat" then
+		deferred.setCombat(true)
+	else
+		deferred.drag(deferred.first.Header)
+	end
+	for reading, height in ipairs({ 150, 180 }) do
+		deferredList.height = height
+		for _ = 1, 20 do
+			deferred.pollList()
+		end
+		deferred.check(asked == reading, "in " .. deferral .. " reading " .. reading .. " asks once")
+	end
+	deferred.env.FlareUI_ObjectiveTracker = nil
+	for _ = 1, 20 do
+		deferred.pollList()
+	end
+	deferred.check(asked == 3, "in " .. deferral .. " a list that goes away asks once")
+	deferred.env.FlareUI_ObjectiveTracker = deferredList
+	if deferral == "combat" then
+		deferred.pollList()
+		deferred.setCombat(false)
+		deferred.fire("PLAYER_REGEN_ENABLED")
+		deferred.drain()
+		deferred.check(UnderList(deferred, deferredList), "and the end of combat puts the column under the list")
+	end
+end
