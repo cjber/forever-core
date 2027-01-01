@@ -295,7 +295,12 @@ relog.nativeRect.left, relog.nativeRect.top, relog.nativeRect.line = 1200 - 260,
 -- build rather than passing quietly.
 local reads =
 	{ ".isDragging", ":GetTop()", ":GetLeft()", ":GetRight()", ":GetEffectiveScale()", ":IsShown()", ":IsCollapsed()" }
-local TRACKER_FRAMES = { "ObjectiveTrackerFrame", "EUI_CustomQuestTracker", "FlareUI_ObjectiveTracker" }
+local TRACKER_FRAMES = {
+	"ObjectiveTrackerFrame",
+	"EUI_CustomQuestTracker",
+	"FlareUI_ObjectiveTracker",
+	"EQOTTrackerFrame",
+}
 -- A hook is a write in everything but name: it stays on the frame for the session and cannot be taken off, so the scan
 -- rejects it even though it reads nothing.
 local HOOKS = { ":HookScript(", ":SetScript(" }
