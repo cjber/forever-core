@@ -273,3 +273,18 @@ restricted.check(UnderList(restricted, restrictedList), "an unreadable native sc
 restricted.nativeRect.scale = 1
 Sample(restricted)
 restricted.check(UnderNative(), "a readable native scale resumes following Blizzard")
+
+-- A click moves the list and its place is followed at once, then the list moves back with no client event.
+local returned = harness.new({ hostSettings = { attached = true, placement = "under" } })
+local returnedList = returned.env.CreateFrame("Frame", "FlareUI_ObjectiveTracker", returned.parent)
+returnedList.left, returnedList.top, returnedList.height = 900, 860, 240
+returned.showTracker(false)
+returned.env.FlareUI_ObjectiveTracker = returnedList
+returned.tickDelayed()
+local foldedLine = returned.moveAndReturn(function()
+	returnedList.height = 40
+end, function()
+	returnedList.height = 240
+end)
+returned.check(foldedLine == 820, "a click that folds FlareUI's list moves the column")
+returned.check(UnderList(returned, returnedList), "and unfolding before the next sample moves it back")

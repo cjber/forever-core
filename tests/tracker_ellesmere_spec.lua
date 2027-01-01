@@ -177,3 +177,18 @@ both.showTracker(false)
 both.env.EUI_CustomQuestTracker, both.env.Questie_BaseFrame = eui, questie
 both.tickDelayed()
 both.check(UnderList(both, eui), "EllesmereUI's list is read before Questie's")
+
+-- A click moves the list and its place is followed at once, then the list moves back with no client event.
+local returned = harness.new({ hostSettings = { attached = true, placement = "under" } })
+local returnedList = returned.env.CreateFrame("Frame", "EUI_CustomQuestTracker", returned.parent)
+returnedList.left, returnedList.top, returnedList.height = 900, 860, 240
+returned.showTracker(false)
+returned.env.EUI_CustomQuestTracker = returnedList
+returned.tickDelayed()
+local foldedLine = returned.moveAndReturn(function()
+	returnedList.height = 40
+end, function()
+	returnedList.height = 240
+end)
+returned.check(foldedLine == 820, "a click that folds EllesmereUI's list moves the column")
+returned.check(UnderList(returned, returnedList), "and unfolding before the next sample moves it back")

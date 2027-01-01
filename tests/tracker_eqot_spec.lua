@@ -86,18 +86,41 @@ host.SetPlacement("left")
 t.drain()
 t.check(LeftOf(t, START), "Left of the quest tracker pins it to EQOT's top left corner")
 
--- Growing, shrinking and moving are followed with no client event.
+-- Growing, shrinking and moving are followed with no client event, by the sampler alone.
 host.SetPlacement("under")
 t.drain()
+t.settle()
+t.check(#t.updateFrames() == 1, "only the list's sampler still runs")
 for _, bounds in ipairs({
 	{ left = 500, right = 815, top = 800, bottom = 450 },
 	{ left = 500, right = 815, top = 800, bottom = 780 },
 	{ left = 300, right = 615, top = 900, bottom = 700 },
 }) do
 	eqot.bounds = bounds
-	Sample(t)
+	t.pollList()
 	t.check(Under(t, bounds), "the column follows EQOT's list to " .. bounds.left .. "," .. bounds.bottom)
 end
+
+local folded = { left = 300, right = 615, top = 900, bottom = 880 }
+local unfolded = eqot.bounds
+local followed = t.moveAndReturn(function()
+	eqot.bounds = folded
+end, function()
+	eqot.bounds = unfolded
+end)
+t.check(followed == folded.bottom, "a click that folds the list moves the column")
+t.check(Under(t, unfolded), "and unfolding it by key before the next sample moves it back")
+
+-- Turning on EQOT's option for the game's tracker gives the column back to it, with no client event.
+t.settle()
+eqot.native = true
+t.showTracker(true)
+t.pollList()
+t.check(UnderGame(t), "the column returns under the game's tracker")
+eqot.native = false
+t.showTracker(false)
+t.recheck("QUEST_LOG_UPDATE")
+t.check(Under(t, unfolded), "and back under EQOT's list with the option off")
 
 -- With no room under the list the column goes beside it, and Always stay under keeps it below.
 local low = { left = 500, right = 815, top = 800, bottom = 20 }
@@ -178,21 +201,26 @@ ellesmere.shown = false
 broken.recheck("QUEST_LOG_UPDATE")
 broken.check(Kind(broken) == "ellesmere", "and takes nothing from EllesmereUI's held place")
 
--- A dragged column samples nothing once the login burst has settled.
+-- A dragged column reads nothing once the login burst has settled: not on a timer, a click or an Edit Mode frame.
 local dragged, draggedEqot = New({ attached = false, placement = "under", x = 100, y = -300 }, START)
-for _ = 1, 10 do
-	Sample(dragged)
-end
+dragged.settle()
 local reads = 0
 local bounds = draggedEqot.api.GetListBounds
 draggedEqot.api.GetListBounds = function(self)
 	reads = reads + 1
 	return bounds(self)
 end
-for _ = 1, 5 do
-	Sample(dragged)
-end
+dragged.settle()
 dragged.check(reads == 0, "a dragged column does not read EQOT's list")
+dragged.fire("GLOBAL_MOUSE_UP")
+dragged.settle()
+dragged.check(reads == 0, "nor after a click")
+dragged.editMode("EditMode.Enter")
+dragged.settle()
+dragged.check(reads == 0, "nor while Edit Mode is open")
+dragged.editMode("EditMode.Exit")
+dragged.settle()
+dragged.check(reads == 0, "nor after it closes")
 dragged.ns.TrackerHost.SetPlacement("under")
 dragged.drain()
 Sample(dragged)

@@ -1492,9 +1492,10 @@ local customRectScale
 local customRectHostScale
 ---@type ("ellesmere"|"flareui"|"eqot")?
 local customKind
--- The last sample: left, top, right, bottom, scale, shown, kind and blizzardVisible, or nil before the first one.
+-- The list as the column was last placed by it: left, top, right, bottom, scale, shown, kind and blizzardVisible, or
+-- nil while the column follows none.
 ---@type (number|boolean|string|nil)[]?
-local customLast
+local customPlaced
 ---@type table?
 local customRect
 ---@type Frame?
@@ -1570,37 +1571,39 @@ local function CustomRect(list, spec)
 	return customRect[1], customRect[2], customRect[3], customRect[4]
 end
 
--- One sample: the reads the placement itself uses, compared with the last one, so a layout runs only when the list the
--- column follows has actually moved, resized, shown, hidden, been rescaled or yielded to Blizzard's tracker.
-local function SampleCustom()
+-- The reads the placement itself uses, or nil with no custom list.
+---@return (number|boolean|string|nil)[]?
+local function ReadCustom()
 	local list, spec = CustomFrame()
 	if not list or not spec then
-		if customWatcher then
-			customWatcher:SetScript("OnUpdate", nil)
-			customWatcher = nil
+		return nil
+	end
+	return {
+		Coordinate(list:GetLeft()),
+		Coordinate(list:GetTop()),
+		Coordinate(list:GetRight()),
+		Coordinate(list:GetBottom()),
+		Coordinate(list:GetEffectiveScale()),
+		ns.Readable(list:IsShown()),
+		spec.kind,
+		spec.yieldToVisibleBlizzard and BlizzardTrackerVisible() or false,
+	}
+end
+
+-- One sample, compared with what the column was last placed by rather than with the sample before: an event can place
+-- the column between two samples. A layout runs only when the list has actually moved, resized, shown, hidden, been
+-- rescaled, yielded to Blizzard's tracker or gone.
+local function SampleCustom()
+	local now, placed = ReadCustom(), customPlaced
+	if now and placed then
+		local same = true
+		for index = 1, 8 do
+			same = same and now[index] == placed[index]
 		end
-		customLast = nil
-		return
+		if same then
+			return
+		end
 	end
-	local left, top = Coordinate(list:GetLeft()), Coordinate(list:GetTop())
-	local right, bottom = Coordinate(list:GetRight()), Coordinate(list:GetBottom())
-	local scale, shown = Coordinate(list:GetEffectiveScale()), ns.Readable(list:IsShown())
-	local blizzVisible = spec.yieldToVisibleBlizzard and BlizzardTrackerVisible() or false
-	local last = customLast
-	if
-		last
-		and last[1] == left
-		and last[2] == top
-		and last[3] == right
-		and last[4] == bottom
-		and last[5] == scale
-		and last[6] == shown
-		and last[7] == spec.kind
-		and last[8] == blizzVisible
-	then
-		return
-	end
-	customLast = { left, top, right, bottom, scale, shown, spec.kind, blizzVisible }
 	host:MarkDirty()
 end
 
@@ -1631,7 +1634,7 @@ local function StopWatchCustom()
 	end
 	customWatcher:SetScript("OnUpdate", nil)
 	customWatcher = nil
-	customSince, customLast = 0, nil
+	customSince, customPlaced = 0, nil
 end
 
 -- Active custom tracker list while it is placed. With no custom tracker active, every caller below falls straight
@@ -1640,7 +1643,7 @@ end
 local function CustomList()
 	local list, spec = CustomFrame()
 	if not list or not spec then
-		customRect, customRectScale, customRectHostScale, customKind, customLast = nil, nil, nil, nil, nil
+		customRect, customRectScale, customRectHostScale, customKind = nil, nil, nil, nil
 		StopWatchCustom()
 		return nil
 	end
@@ -2034,6 +2037,7 @@ local function FollowTracker(settings, allowLayout)
 		return
 	end
 	WatchCustom()
+	customPlaced = ReadCustom()
 	if settings.placement == "left" then
 		PinLeft()
 		return
@@ -2746,8 +2750,12 @@ local function Listen()
 			return
 		end
 		elapsed, frames = elapsed + delta, frames + 1
-		local shows = TrackerShows()
-		local left, line, right = TrackerEdge(shows)
+		-- A dragged column follows no list, so only its fonts settle.
+		local shows, left, line, right
+		if Placed() then
+			shows = TrackerShows()
+			left, line, right = TrackerEdge(shows)
+		end
 		if shows ~= lastShows or left ~= lastLeft or line ~= lastLine or right ~= lastRight then
 			lastShows, lastLeft, lastLine, lastRight = shows, left, line, right
 			needsPlacement, quiet = true, 0
@@ -2788,6 +2796,9 @@ local function Listen()
 		if InCombatLockdown() then
 			dragWatching = false
 			watch:SetScript("OnUpdate", nil)
+			return
+		end
+		if not Placed() then
 			return
 		end
 		local dragging = ObjectiveTrackerFrame.isDragging
