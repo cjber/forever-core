@@ -200,6 +200,17 @@ class EmbedTest(unittest.TestCase):
         self.assertIn("Libs/ForeverCore/Core/Loader.lua", tracked)
         self.assertIn(embed.HOST_RUN, tracked)
 
+    @unittest.skipUnless(shutil.which("git"), "git not on PATH")
+    def test_a_plain_folder_inside_another_repository_stages_nothing_there(self):
+        outer = self.root.parent
+        subprocess.run(["git", "init", "-q", str(outer)], check=True)
+        (outer / ".gitignore").write_text("/DemoForever/\n")
+        self.run_embed()
+        staged = subprocess.run(
+            ["git", "-C", str(outer), "ls-files"], capture_output=True, text=True, check=True
+        ).stdout
+        self.assertEqual(staged, "")
+
     def test_a_required_core_is_refused(self):
         self.toc("## Dependencies: ForeverCore\n## X-Forever-Core-Embed: 1\n## SavedVariables: DemoForeverDB\n")
         with self.assertRaisesRegex(embed.EmbedError, "OptionalDeps"):
