@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.3] - 2027-01-02
+
+### Fixed
+
+- **The Forever tracker no longer vanishes when you drop it at the bottom of the screen.** It keeps enough room for its first header, so you can always drag it back.
+- **The Forever tracker stays in place when another addon narrows the interface on an ultrawide monitor.** Dragging the column made it jump sideways, and it could sit away from the quest tracker it follows. Thanks to jakobdylanc.
+
 ## [1.19.2] - 2027-01-01
 
 ### Fixed

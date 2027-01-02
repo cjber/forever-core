@@ -44,7 +44,12 @@ function TrackerLock.Drag(host, source)
 		end
 		host:StopMovingOrSizing()
 		local scale = host:GetEffectiveScale() / UIParent:GetEffectiveScale()
-		source.SavePosition((host:GetLeft() or 0) * scale, (host:GetTop() or 0) * scale - UIParent:GetHeight())
+		-- Edges count from the screen's corner and the saved place from UIParent's, which an addon can move in.
+		local left, bottom = ns.Readable(UIParent:GetLeft()) or 0, ns.Readable(UIParent:GetBottom()) or 0
+		source.SavePosition(
+			(host:GetLeft() or 0) * scale - left,
+			(host:GetTop() or 0) * scale - (bottom + UIParent:GetHeight())
+		)
 	end
 	-- Finish moving the column while the combat-entry event can still move protected frames.
 	local combatEvents = CreateFrame("Frame")

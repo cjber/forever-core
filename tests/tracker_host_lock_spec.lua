@@ -117,6 +117,7 @@ minimap.left, minimap.right, minimap.top, minimap.bottom, minimap.shown = 900, 1
 parent = frame()
 parent.width = 1200
 parent:SetHeight(1080)
+parent.top = 1080
 native.height = 300
 native.NineSlice = {
 	GetBottom = function()
