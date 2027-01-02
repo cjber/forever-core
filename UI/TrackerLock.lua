@@ -45,7 +45,7 @@ function TrackerLock.Drag(host, source)
 		host:StopMovingOrSizing()
 		local scale = host:GetEffectiveScale() / UIParent:GetEffectiveScale()
 		-- Edges count from the screen's corner and the saved place from UIParent's, which an addon can move in.
-		local left, bottom = UIParent:GetLeft() or 0, UIParent:GetBottom() or 0
+		local left, bottom = ns.Readable(UIParent:GetLeft()) or 0, ns.Readable(UIParent:GetBottom()) or 0
 		source.SavePosition(
 			(host:GetLeft() or 0) * scale - left,
 			(host:GetTop() or 0) * scale - (bottom + UIParent:GetHeight())

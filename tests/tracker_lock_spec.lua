@@ -92,6 +92,9 @@ local env = setmetatable({
 	end,
 }, { __index = _G })
 env._G = env
+function ns.Readable(value)
+	return value
+end
 setfenv(assert(loadfile("UI/TrackerLock.lua")), env)("Test", ns)
 local module = assert(ns.TrackerLock, "the module registers itself on the namespace")
 

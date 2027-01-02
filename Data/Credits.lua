@@ -59,6 +59,7 @@ ns.Credits = {
 		{ name = "forleong", what = "Tracker section headers stay readable under EllesmereUI" },
 		{ name = "leepeque", what = "Addon profession tabs under a replacement Professions window" },
 		{ name = "mmfw13", what = "Other addons' errors no longer list ForeverCore in their stack" },
+		{ name = "jakobdylanc", what = "The tracker column stays put when the interface is narrowed (code)" },
 		{ name = "TT_El_Barto", what = "World map Quests tab hides when every addon tab beside it is hidden" },
 	},
 	inspired = {
