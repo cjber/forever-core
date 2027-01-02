@@ -139,6 +139,15 @@ end)
 Same("a larger column", { placement = "under", scale = 1.25 }, 700, Start)
 Same("a dragged column", { placement = "under", x = 300, y = -200 }, 940, Start)
 
+-- Dropped at the very bottom, the column keeps the room its first header needs and stays there to be dragged back.
+for _, scale in ipairs({ 1, 2 }) do
+	local ctx = New(INSET, { placement = "under", scale = scale, x = 300, y = -10000 }, 940)
+	ctx.first.contentHeight, ctx.second.contentHeight = 0, 0
+	local section = ctx.scrollModule(3, 1, 20)
+	Start(ctx)
+	check(ctx.host:IsShown() and section:IsShown(), "a column dropped at the bottom stays on show")
+end
+
 -- Another addon's quest list is read in the same coordinates.
 Same("under Questie's list", UNDER, 940, function(ctx)
 	local list = ctx.env.CreateFrame("Frame")

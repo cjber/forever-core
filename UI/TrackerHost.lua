@@ -1877,6 +1877,9 @@ local under = false
 local limitedPlacement = false
 -- The vertical room the last layout pass gave the column's sections.
 local lastAvailable
+-- The least room a dragged column keeps above UIParent's bottom: a section's header and the gap over it. With less
+-- the column would hide, and leave nothing to drag it back by.
+local DROP_ROOM = 36
 -- Puts the column's `point` at screen coordinates x and y. `relativePoint` is always UIParent's BOTTOMLEFT.
 local function SetColumnPoint(point, relativePoint, x, y)
 	local originX, originY = Origin()
@@ -2163,7 +2166,7 @@ local function Anchor(settings)
 	if settings.x and settings.y then
 		host:ClearAllPoints()
 		local x = math.max(0, math.min(settings.x / scale, math.max(0, screenWidth - width)))
-		local y = math.min(0, math.max(settings.y / scale, 24 - screenHeight))
+		local y = math.min(0, math.max(settings.y / scale, DROP_ROOM - screenHeight))
 		host:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, y)
 		under = false
 		return width, select(2, Origin()) + screenHeight + y
