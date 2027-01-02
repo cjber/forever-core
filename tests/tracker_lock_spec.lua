@@ -70,11 +70,15 @@ local function frame()
 		assert(not combat, "GetTop called in lockdown")
 		return self.top
 	end
+	function f:GetBottom()
+		assert(not combat, "GetBottom called in lockdown")
+		return self.top - self.height
+	end
 	frames[#frames + 1] = f
 	return f
 end
 local parent = frame()
-parent.height = 1080
+parent.height, parent.top = 1080, 1080
 local ns = {}
 local env = setmetatable({
 	UIParent = parent,
@@ -173,6 +177,14 @@ combat = true
 header.scripts.OnDragStop(header)
 check(column.stops == stops + 1 and #saved == saves + 1, "releasing in lockdown does not stop or save again")
 check(drag.Dragged(), "combat entry preserves click suppression")
+
+-- A UIParent moved in from the screen's corner, as on an ultrawide monitor: the place counts from UIParent's corner.
+combat = false
+parent.left, parent.top = 400, 1180
+press()
+column.left, column.top = 900, 1000
+header.scripts.OnDragStop(header)
+check(saved[#saved][1] == 500 and saved[#saved][2] == -180, "the drag saves the place inside a moved UIParent")
 
 check(#frames == created + 3, "the drag adds only its event frame")
 

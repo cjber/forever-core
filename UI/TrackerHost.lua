@@ -1750,6 +1750,19 @@ local function TrackerEdge(shows)
 	return left * trackerScale / hostScale, bottom * scale / hostScale, right and right * trackerScale / hostScale
 end
 local AddPlacementMenu
+-- Where UIParent's bottom left corner is on the screen, in the host's units. Frames report their edges from the
+-- screen's corner, and every placement below is worked out in those coordinates. UIParent starts there too unless an
+-- addon moves it in, as one that centres the interface on an ultrawide monitor does, so its edges bound the room and
+-- an offset from it leaves this corner out.
+---@return number left, number bottom
+local function Origin()
+	local left, bottom = Coordinate(UIParent:GetLeft()) or 0, Coordinate(UIParent:GetBottom()) or 0
+	if left == 0 and bottom == 0 then
+		return 0, 0
+	end
+	local toHost = UIParent:GetEffectiveScale() / host:GetEffectiveScale()
+	return left * toHost, bottom * toHost
+end
 -- Action bar obstacles, keyed by frame name. End caps are children of MainActionBar.EndCaps and can sit outside
 -- the main bar's rectangle. Their visibility depends on the whole parent chain.
 local ACTION_BARS = {
@@ -1767,10 +1780,10 @@ local ACTION_BARS = {
 -- How far down and how far right the column may reach from `top` without covering an action bar, both in the host's own
 -- units: `floor` is the top of the highest bar under the column's width, so the column stops above the bars the way
 -- TrackerEdge stops it at the tracker's line, and `right` is the left edge of the nearest bar beside the column's
--- height, so a right-hand bar is never grown over. No bar in the way leaves `floor` at 0 and `right` at the screen's
--- width, which is the room the column had before it read them. Bars are read through their own scale, as the tracker
--- is, and nothing here anchors to one or hooks one: the column holds protected quest item buttons, so an anchor to a
--- bar would bring the bar into the column's protected chain.
+-- height, so a right-hand bar is never grown over. No bar in the way leaves `floor` at UIParent's bottom and `right`
+-- at its right edge, which is the room the column had before it read them. Bars are read through their own scale, as
+-- the tracker is, and nothing here anchors to one or hooks one: the column holds protected quest item buttons, so an
+-- anchor to a bar would bring the bar into the column's protected chain.
 ---@param left number the column's left edge
 ---@param width number
 ---@param top number the column's top edge
@@ -1778,7 +1791,8 @@ local ACTION_BARS = {
 ---@return number floor, number right
 local function BarRoom(left, width, top, height)
 	local hostScale = host:GetEffectiveScale()
-	local floor, right = 0, UIParent:GetWidth() / (hostScale / UIParent:GetEffectiveScale())
+	local originX, floor = Origin()
+	local right = originX + UIParent:GetWidth() / (hostScale / UIParent:GetEffectiveScale())
 	-- A column the client has not placed yet has no rect to measure against, and takes no room from itself.
 	if type(left) ~= "number" or type(width) ~= "number" or type(top) ~= "number" or type(height) ~= "number" then
 		return floor, right
@@ -1836,7 +1850,7 @@ local function MinimapTop(left, width, top)
 end
 
 local function UnderX(x, width, right)
-	return math.max(0, math.min(x, right - width))
+	return math.max((Origin()), math.min(x, right - width))
 end
 
 ---@param shows "ellesmere"|"flareui"|"eqot"|"questie"|"hidden"|"collapsed"|"list"
@@ -1863,7 +1877,10 @@ local under = false
 local limitedPlacement = false
 -- The vertical room the last layout pass gave the column's sections.
 local lastAvailable
+-- Puts the column's `point` at screen coordinates x and y. `relativePoint` is always UIParent's BOTTOMLEFT.
 local function SetColumnPoint(point, relativePoint, x, y)
+	local originX, originY = Origin()
+	x, y = x - originX, y - originY
 	local current, relative, anchor, offsetX, offsetY = host:GetPoint()
 	if current ~= point or relative ~= UIParent or anchor ~= relativePoint or offsetX ~= x or offsetY ~= y then
 		host:ClearAllPoints()
@@ -1909,7 +1926,7 @@ local function PinLeft()
 	end
 end
 local function SideRoom(x, width, top, height)
-	if not x or x < 0 then
+	if not x or x < (Origin()) then
 		return nil
 	end
 	local capped = MinimapTop(x, width, top)
@@ -1994,7 +2011,7 @@ local function LockedUnderPosition(shows, width, height)
 end
 
 local function AvailableHeight(top, floor)
-	return math.max(24, top - (floor or 0))
+	return math.max(24, top - (floor or select(2, Origin())))
 end
 
 -- With no section to show, the column hides until the next layout finds content.
@@ -2141,7 +2158,7 @@ local function Anchor(settings)
 	host:SetWidth(width)
 	-- Keep the column in place while our own header is being dragged. Blizzard's Edit Mode drag is followed above.
 	if Drag.Dragging() then
-		return width, host:GetTop() or screenHeight
+		return width, host:GetTop() or select(2, Origin()) + screenHeight
 	end
 	if settings.x and settings.y then
 		host:ClearAllPoints()
@@ -2149,7 +2166,7 @@ local function Anchor(settings)
 		local y = math.min(0, math.max(settings.y / scale, 24 - screenHeight))
 		host:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, y)
 		under = false
-		return width, screenHeight + y
+		return width, select(2, Origin()) + screenHeight + y
 	end
 	if settings.placement == "under" then
 		local height = host:GetHeight() or screenHeight
@@ -2166,15 +2183,16 @@ local function Anchor(settings)
 			return width, underTop, underFloor
 		end
 		if top then
-			x = holding and host:GetLeft() or x or left or 0
+			x = holding and host:GetLeft() or x or left or (Origin())
 			local capped = MinimapTop(x, width, top)
 			local floor = BarRoom(x, width, capped, height)
 			return width, capped, floor
 		end
 	end
 	PinLeft()
-	local pinnedLeft = host:GetLeft() or 0
-	local pinnedTop = MinimapTop(pinnedLeft, width, host:GetTop() or screenHeight)
+	local originX, originY = Origin()
+	local pinnedLeft = host:GetLeft() or originX
+	local pinnedTop = MinimapTop(pinnedLeft, width, host:GetTop() or originY + screenHeight)
 	local pinnedFloor = BarRoom(pinnedLeft, width, pinnedTop, host:GetHeight() or screenHeight)
 	return width, pinnedTop, pinnedFloor
 end
